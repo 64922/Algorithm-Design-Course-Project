@@ -1,0 +1,76 @@
+.sx{font-size:14px;container-type:inline-size}
+.sxWrap{max-width:1440px;padding:26px clamp(22px,3vw,50px) 60px;margin:auto}
+.sxLine,.sxTabs,.sxSearch,.sx h3,.sxRow,.sxAsk form,.sxExamples,.sxFlow,.sxLab{display:flex;align-items:center;gap:10px}
+.sxLine,.sxRow,.sxLab{justify-content:space-between}
+.sxTabs{background:#eaf0fa;gap:4px;border-radius:12px;width:fit-content;padding:4px;margin-bottom:20px}
+.sxLine .sxTabs{margin-bottom:0}
+.sxWrap>.sxLine{margin-bottom:20px}
+.sx button{padding:0 14px;font-weight:500;color:#43546e;min-height:36px}
+.sx svg.lucide{width:17px;height:17px}
+.sx button[aria-pressed=true]{background:white;color:var(--blue);box-shadow:0 2px 5px #20375712;font-weight:600}
+.sx input,.sxSearch{background:white;border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-width:0;flex:1}
+.sxSearch{max-width:300px;color:var(--muted)}
+.sxSearch input,.sxAsk input{padding:0;border:none;outline:none}
+.sxSearch:focus-within,.sxAsk form:focus-within{outline:2px solid #8bb2fc}
+.sxSplit,.sxPair{display:grid;grid-template-columns:minmax(240px,28%) minmax(0,1fr);gap:22px;align-items:start}
+.sxDocs{grid-template-columns:minmax(310px,34%) minmax(0,1fr)}
+.sxPair{grid-template-columns:1.2fr 1fr}
+.sxList,.sxBox{padding:22px;background:white;border:1px solid var(--line);border-radius:17px;box-shadow:0 4px 20px #162c5004;margin-bottom:18px;overflow-wrap:anywhere}
+.sxList{padding:9px;display:grid;gap:4px}
+.sxList button{justify-content:flex-start;text-align:left;padding:13px 10px;border-radius:11px;gap:13px;border:1px solid transparent}
+.sxList button[aria-pressed=true]{background:#edf4ff;border-color:#c3d9ff;box-shadow:none}
+.sxList img{width:68px;height:62px;border-radius:9px;object-fit:cover}
+.sx small{display:block;font-size:12px;color:var(--muted);font-weight:400;margin-top:3px}
+.sxHero,.sxAsk,.sxLab{position:relative;isolation:isolate;overflow:hidden;border-radius:19px;background:#10376e;color:white;padding:29px 32px;margin-bottom:20px}
+.sxHero img,.sxHero:after{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.sxHero:after{content:'';background:linear-gradient(100deg,#081e42f2,#17386488 60%,#081d3c11);z-index:-1}
+.sxHero small,.sxLab small,.sxLab p{color:#d6e7ff}
+.sx h2{margin:9px 0;font-size:28px;letter-spacing:0}
+.sx h3{font-weight:650;font-size:17px;margin:0 0 13px}
+.sx h3 svg{color:var(--blue)}
+.sx h3 small{margin-left:auto}
+.sxTicket{display:grid;grid-template-columns:1.15fr 1.1fr .48fr auto;align-items:center;gap:10px;border-top:1px dashed var(--line);padding:14px 0}
+.sxTicket button{color:var(--blue);background:#edf4ff;padding:0 12px;margin-left:5px}
+.sxTicket button:last-child{background:#f5f7fa;color:var(--muted)}
+.sxTicket svg{margin:0 6px;color:#7b8ba7}
+.sxQuote,.sx blockquote{padding:18px;background:#eff5ff;border-radius:12px;color:#13478c}
+.sxBox p{margin:9px 0;color:var(--muted);line-height:1.9}
+.sxBox p:empty{display:none}
+.sx button.sxBlue{background:var(--blue);color:white;white-space:nowrap}
+.sx button.sxBlue:hover{background:var(--hover)}
+.sxAsk{background:linear-gradient(110deg,#deecff,#ebf5ff 60%,#c3dcff);color:#123564}
+.sxAsk h2{margin-top:0}
+.sxAsk>svg.lucide{position:absolute;right:7%;width:180px;height:180px;top:20%;color:#94b6ed;transform:rotate(-12deg);stroke-width:1}
+.sxAsk form{background:white;border-radius:14px;padding:8px 9px 8px 18px;width:74%;margin-top:20px;box-shadow:0 6px 20px #234f8c10;position:relative}
+.sxDocs .sxList svg{color:var(--blue)}
+.sxRead{padding:32px}
+.sxRead h2{font-size:23px;margin-bottom:20px}
+.sxRead p,.sxRead blockquote{font-size:16px;line-height:2}
+.sxRead h3{margin-top:30px}
+.sxRead a,.sxRead button{color:var(--blue);display:flex;align-items:center;gap:9px;padding:0}
+.sxRead small{margin-top:10px}
+.sxLab{background:linear-gradient(110deg,#102955,#1549a9 80%,#175acb)}
+.sxLab>svg{width:38%;height:116px}
+.sxExamples{margin-top:10px;flex-wrap:wrap}
+.sxExamples button{background:#f3f7fc;font-size:13px;min-height:30px}
+.sxMarked{font-size:19px;line-height:2.4;margin:20px 0 30px}
+.sx mark{color:#114da1;background:#dfedff;padding:5px 1px}
+.sx mark[data-c="1"]{color:#087c57;background:#defff2}
+.sx mark[data-c="2"]{color:#6148b7;background:#ede7ff}
+.sx code{font:600 13px var(--time);color:#1954ab;background:#edf4ff;display:inline-block;border-radius:6px;padding:6px 9px;margin:3px 6px 3px 0}
+.sxRow,.sx details,.sx td,.sx th{border-top:1px solid var(--line);padding:14px 6px}
+.sxFlow{flex-wrap:wrap;margin:20px 0}
+.sxFlow button{background:#f5f8fd;display:grid;grid-template-columns:1fr auto;text-align:left;padding:11px 15px;border:1px solid var(--line)}
+.sxFlow small{grid-column:1/-1}
+.sxFlow button[aria-pressed=true]{border-color:#88b4ff;background:#edf5ff}
+.sx summary b{float:right;color:var(--blue)}
+.sx table{width:100%;text-align:left}
+.sx th{background:#f5f8fc}
+@container(max-width:990px){
+ .sxWrap{padding:18px}
+ .sxSplit{gap:12px}
+ .sxBox{padding:15px}
+ .sxTicket{grid-template-columns:1fr 1fr}
+ .sxList img{width:48px;height:48px}
+ .sxAsk>svg.lucide{width:130px}
+}

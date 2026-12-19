@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>RailMind · 全局样式对照</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1500px;min-width:1000px;padding:26px 4%;background:#f0f3f8;color:#182840;font:15px/1.6 "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif}
+header,.row,nav,.route,footer,form{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:23px;margin:0}small,summary,footer{font-size:13px;color:#53647c}
+main{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:20px}
+article{--blue:#124cbe;--tint:#e6efff;--curve:8px;--gap:18px;--panel:#f5f9ff;--rule:#cdddf2;--pad:16px;--radius:14px}
+article+article{--blue:#255eda;--tint:#edf3ff;--curve:16px;--gap:26px;--panel:white;--rule:#dee5ee;--pad:20px;--radius:24px}
+h2{font-size:17px;margin:0 0 12px;display:flex;align-items:center;gap:12px}
+h2 small{font-weight:400}
+section{background:white;border:1px solid #dce3ef;border-radius:15px;overflow:hidden}
+nav{padding:14px 5%;border-bottom:1px solid #e3eaf4}
+.brand{display:flex;align-items:center;gap:8px;font:bold 22px "Segoe UI",sans-serif;letter-spacing:-.8px}
+svg{color:var(--blue);width:32px;height:32px}
+button,input{font:inherit;color:inherit;border:none;background:none}
+button{cursor:pointer;border-radius:var(--curve);padding:7px 14px;font-weight:600;font-size:14px;transition:background .16s,transform .16s}
+button:hover{background:var(--tint)}button:active{transform:scale(.97)}
+button:focus-visible,summary:focus-visible,form:focus-within{outline:2px solid var(--blue);outline-offset:2px}
+.active{background:var(--tint);color:var(--blue)}
+.content{padding:22px 5%}
+.ask{margin:0 0 var(--gap) auto;width:fit-content;padding:10px 16px;background:var(--tint);border-radius:var(--radius) var(--radius) 4px var(--radius)}
+summary{cursor:pointer}details{color:#53647c;font-size:13px}
+p{font-size:16px;line-height:1.85;margin:9px 0 var(--gap)}
+.plan{padding:var(--pad);background:var(--panel);border:1px solid var(--rule);border-radius:var(--curve);border-left:4px solid var(--blue)}
+article+article .plan{border-left:1px solid var(--rule);box-shadow:0 4px 14px #182f5009}
+.route{margin:12px 0 0;align-items:start}
+.route div:last-child{text-align:right}
+.route b{font:600 27px/1.2 Consolas,monospace;display:block}
+article+article .route b{font-family:"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+.track{flex:1;text-align:center;max-width:46%}
+.track div{height:2px;background:var(--blue);margin:5px 0;display:flex;justify-content:space-between;align-items:center}
+.track div:before,.track div:after{content:"";width:9px;height:9px;border:2px solid var(--blue);background:white;border-radius:50%}
+footer{margin-top:14px;padding-top:12px;border-top:1px dashed var(--rule)}
+footer b{font-size:19px;color:#172a46;font-variant-numeric:tabular-nums}
+.primary{background:var(--blue);color:white}.primary:hover{background:#103d99}
+form{padding:10px 12px 10px 17px;margin-top:var(--gap);border:1px solid #cbd7e7;box-shadow:0 3px 12px #12336109;border-radius:var(--radius)}
+input{outline:none;flex:1;min-width:0;font-size:16px}input::placeholder{color:#607088}
+form button{border-radius:50%;width:36px;height:36px;padding:0;font-size:20px}
+output{color:var(--blue);font-size:14px}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+<header><h1>RailMind　/　全局样式对照</h1><small>Q97　 ·　 模拟行程　 /　 可展开进度、试填输入框和保存计划</small></header>
+<main>
+<article><h2>01　线路手册 · 标准 <small>深蓝　/　紧凑票面　/　等宽时刻</small></h2></article>
+<article><h2>02　线路手册 · 舒展 <small>亮蓝　/　宽松留白　/　柔和圆角</small></h2></article>
+</main>
+<template>
+<section>
+<nav><div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M4 9Q4 3 11 3H30Q36 3 36 10V25Q36 32 29 32H19L10 39V32Q4 32 4 26Z" fill="currentColor"/><path d="M11 24 19 13H29" fill="none" stroke="white" stroke-width="3"/><circle cx="12" cy="23" r="4" fill="white"/><circle cx="28" cy="13" r="4" fill="white"/></svg>RailMind</div><span class="active" style="padding:5px 12px;border-radius:var(--curve);font-weight:600">智能出行</span></nav>
+<div class="content">
+<div class="ask">两个人周末去上海，中午前能到吗？</div>
+<details><summary>已完成 3 项操作</summary>查询直达车次　·　筛选抵达时间　·　计算票价</details>
+<p>可以。建议周六乘坐 <b>G102</b>，上午 <b>11:56</b> 到上海虹桥。两人往返共 <b>1,344 元</b>，比预算少 156 元。</p>
+<div class="plan">
+<div class="row"><strong>周六　·　去程</strong><small>G102　/　二等座 × 2</small></div>
+<div class="route"><div><b>08:12</b>武汉</div><div class="track"><small>3 小时 44 分</small><div></div><small>途经南京南</small></div><div><b>11:56</b>上海虹桥</div></div>
+<footer><span>往返总价　<b>¥1,344</b></span><button class="primary" aria-pressed="false">保存计划</button></footer>
+</div>
+<form><input aria-label="样式试填" placeholder="继续调整这趟行程…"><button aria-label="试发" class="primary">↑</button></form>
+<output></output>
+</div>
+</section>
+</template>
+<script>
+for(const sample of document.querySelectorAll('article')){
+  sample.append(document.querySelector('template').content.cloneNode(true))
+  const save=sample.querySelector('footer button')
+  save.onclick=()=>{
+    const saved=save.getAttribute('aria-pressed')!=='true'
+    save.setAttribute('aria-pressed',String(saved))
+    save.textContent=saved?'✓ 已保存':'保存计划'
+  }
+  sample.querySelector('form').onsubmit=e=>{
+    e.preventDefault()
+    sample.querySelector('output').textContent='仅作输入样式预览，内容未发送。'
+  }
+}
+</script>
+</html>

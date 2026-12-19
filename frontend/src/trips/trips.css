@@ -1,0 +1,116 @@
+.trPage{container-type:inline-size;scrollbar-width:thin}
+.trWrap{max-width:1480px;padding:24px clamp(22px,3vw,54px) 48px;margin:auto;font-size:14px}
+.trPage svg.lucide,.trTools svg.lucide{width:17px;height:17px}
+.trPage button,.trModal button{gap:7px}
+.trPage small,.trPage p{font-size:13px;color:var(--muted)}
+.trPage h3{font-size:19px;font-weight:650;margin:20px 0 15px}
+.trTop,.trTabs,.trFilters,.trActions,.trMeta,.trEyebrow,.trBannerActions,.trRoute,.trInfo,.trSelection,.trFeaturedTools{display:flex;align-items:center;gap:10px}
+.trTop{margin-bottom:21px}
+.trTabs{background:#eaf0fa;padding:4px;border-radius:12px;gap:4px}
+.trTabs button,.trFilters button,.trPage .primary,.trModal button:not([aria-label]){padding:0 15px}
+.trTabs button[aria-pressed=true],.trTools button[aria-pressed=true]{background:white;color:var(--blue);font-weight:600;box-shadow:0 2px 5px #132f5f13}
+.trPage button.primary,.trModal button.primary{width:auto;margin-top:0;height:39px;white-space:nowrap}
+.trTabs,.trTop small{flex-shrink:0}
+.trFeaturedTools{position:absolute;right:28px;top:22px}
+.trFeaturedTools button{background:#0c234c88;color:white;padding:0 10px;backdrop-filter:blur(9px);font-size:13px}
+.trFeaturedTools button:hover,.trFeaturedTools button[aria-pressed=true]{color:var(--blue);background:white}
+.trTop small{margin-right:8px}
+.trBanner{position:relative;min-height:232px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;isolation:isolate;border-radius:21px;overflow:hidden;background:#112d58;color:white;padding:30px 35px}
+.trBanner img,.trBanner:before{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.trBanner:before{content:'';z-index:-1;background:linear-gradient(95deg,#081e42ee,#122e54a1 35%,transparent 80%),linear-gradient(0deg,#07193396,transparent 66%)}
+.trBannerText{min-width:0}
+.trEyebrow{font-size:13px;font-weight:550;letter-spacing:.04em}
+.trBanner h2{font-size:34px;line-height:1.3;letter-spacing:.02em;margin:14px 0 10px;overflow-wrap:anywhere}
+.trRoute{flex-wrap:wrap;gap:6px;font-size:14px}
+.trRoute span,.trInfo span{display:inline-flex;align-items:center;gap:6px}
+.trRoute svg.lucide{width:15px}
+.trBanner .trRoute{font-size:17px;gap:11px}
+.trBanner .trRoute span{gap:11px}
+.trMeta{margin-top:20px;flex-wrap:wrap}
+.trMeta svg+svg,.trMeta b{margin-left:12px}
+.trMeta b{font-size:18px}
+.trBannerActions{flex-shrink:0}
+.trBannerActions button{padding:0 17px;background:#10244466;border:1px solid #ffffff80;color:white;min-height:40px;backdrop-filter:blur(8px)}
+.trBannerActions button:last-child,.trBannerActions button:hover{background:white;color:var(--blue)}
+.trFilters{margin:19px 0 14px;flex-wrap:wrap;gap:6px}
+.trFilters button{font-size:14px;min-height:36px;color:var(--muted);padding:0 12px}
+.trFilters button[aria-pressed=true],.trActions button[aria-pressed=true]{background:#e3edff;color:var(--blue);font-weight:600}
+.trFilters small{color:inherit;font-size:12px}
+.trFilters label,.trFilters select{display:flex;align-items:center;gap:8px;padding:0 12px;height:37px;border:1px solid var(--line);background:white;border-radius:9px;color:var(--muted);font-size:13px}
+.trFilters input{width:150px;color:var(--ink);outline:none}
+.trFilters label:focus-within{border-color:var(--blue)}
+.trFilters select{cursor:pointer}
+.trGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:19px}
+.trCard{border-radius:17px;border:1px solid var(--line);background:white;overflow:hidden;box-shadow:0 4px 14px #16356505;transition:box-shadow .2s;min-width:0}
+.trCard:hover{box-shadow:0 6px 22px #15375c13}
+.trCard .trOpen{display:block;width:100%;text-align:left;border-radius:0}
+.trCard .trOpen:hover{background:transparent}
+.trCard .trOpen:focus-visible{outline-offset:-3px}
+.trPhoto{position:relative;height:clamp(124px,11vw,182px);overflow:hidden;background:#dce8fa}
+.trPhoto img{height:100%;width:100%;object-fit:cover;transition:transform .5s}
+.trCard .trOpen:hover img{transform:scale(1.045)}
+.trPhoto span{position:absolute;top:12px;left:14px;background:#f4f7fced;color:#41546c;border-radius:7px;font-size:12px;font-weight:600;padding:4px 10px;backdrop-filter:blur(7px)}
+.trPhoto [data-state="1"]{color:#144eb2;background:#edf4fff2}
+.trPhoto [data-state="2"]{color:#086346;background:#e4fcf2f2}
+.trSummary{padding:15px 18px 0}
+.trSummary h4{font-weight:650;font-size:18px;margin-bottom:6px;overflow-wrap:anywhere}
+.trSummary .trRoute{font-size:13px;color:#4d6280}
+.trInfo{padding:12px 18px 16px;font-size:13px;flex-wrap:wrap;color:var(--muted)}
+.trInfo svg.lucide{width:15px}
+.trInfo b{margin-left:auto;font-size:17px;color:var(--ink)}
+.trActions{border-top:1px solid #eaf0f7;margin:0 12px;padding:6px 0;gap:3px}
+.trActions button{font-size:13px;color:var(--muted);padding:0 7px}
+.trActions button:nth-child(2){margin-left:auto;color:var(--blue);font-weight:550}
+.trA:not(.trCompare) .trGrid{display:flex;flex-direction:column;gap:10px}
+.trA:not(.trCompare) .trCard{display:flex;align-items:center;padding:14px 17px;gap:14px}
+.trA:not(.trCompare) .trOpen{display:grid;grid-template-columns:135px 1fr 32%;gap:17px}
+.trA:not(.trCompare) .trPhoto{height:84px;border-radius:10px}
+.trA:not(.trCompare) .trPhoto span{top:6px;left:6px}
+.trA:not(.trCompare) .trActions{border:0;margin:0;flex-shrink:0}
+.trA:not(.trCompare) .trInfo,.trA:not(.trCompare) .trSummary{padding:0}
+.trSelection{justify-content:flex-end;margin-bottom:10px;font-size:13px}
+.trSelection{padding:6px 12px;background:#e6efff;border-radius:12px;color:var(--blue)}
+.trSelection button{padding:0 10px}
+.trMetrics{padding:12px 18px 18px;border-top:1px solid var(--line);line-height:2}
+.trEmpty{display:grid;justify-items:center;align-content:center;min-height:48vh}
+.trEmpty svg.lucide:first-child{width:52px;height:52px;color:var(--blue)}
+.trEmpty button.primary{margin-top:24px}
+.trModal button:not([aria-label]){margin-right:8px;border:1px solid var(--line)}
+.trModal p{overflow-wrap:anywhere}
+.trModal .trDanger{background:#b8303e;color:white}
+.trDetails,.trMap{display:grid;grid-template-columns:2.1fr 1fr;gap:22px;align-items:start;margin-top:22px}
+.trDetails>*,.trStats>div,.trMap>*{border-radius:17px;border:1px solid var(--line);background:white;padding:22px}
+.trDetails h3:first-child,.trJourneys h3{margin-top:0}
+.trTime{--accent:var(--blue);--railbg:#f5f9ff;container-type:inline-size}
+.trDetails aside>div,.trDetails aside>button{display:flex;align-items:center;justify-content:space-between;width:100%;padding:11px 0;border-bottom:1px solid var(--line)}
+.trDetails aside>button,.trDetails aside strong{color:var(--blue)}
+.trDetails aside strong{font-size:19px}
+.trStats{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.trStats>div{display:flex;gap:15px;align-items:center;padding:14px 22px}
+.trStats svg.lucide{color:var(--blue);width:42px;height:42px;padding:10px;background:var(--soft);border-radius:12px}
+.trStats b{display:block;font-size:23px}
+.trStats span{font-size:14px;font-weight:500}
+.trMap{grid-template-columns:1.7fr 1fr}
+.trMap figure{background:radial-gradient(#d8e6f7 1px,transparent 1px) 0 0/16px 16px,#fdfefe;text-align:center}
+.trMap svg{width:100%;max-height:56vh;margin:auto}
+.trMap figcaption{font-size:12px;color:var(--muted)}
+.trJourneys button{display:flex;justify-content:start;gap:12px;width:100%;padding:8px;text-align:left}
+.trJourneys img{width:66px;height:45px;object-fit:cover;border-radius:8px}
+.trJourneys small{display:block;font-size:12px;margin-left:auto}
+.trJourneys button[aria-pressed=true]{background:#e9f1ff;color:var(--blue)}
+.trJourneys p{margin-top:16px}
+@media(prefers-reduced-motion:no-preference){
+ .trPath{stroke-dasharray:340;animation:trDraw 1.35s ease-out}
+ @keyframes trDraw{from{stroke-dashoffset:340}to{stroke-dashoffset:0}}
+}
+@container (max-width:1100px){
+ .trGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .trWrap{padding-inline:22px}
+ .trBanner{padding:24px}
+ .trDetails,.trMap{grid-template-columns:1.65fr 1fr}
+ .trA:not(.trCompare) .trOpen{grid-template-columns:105px 1fr 29%;gap:10px}
+ .trA:not(.trCompare) .trCard{padding:12px;gap:6px}
+ .trA:not(.trCompare) .trInfo{display:grid;gap:2px}
+ .trA:not(.trCompare) .trInfo b{margin:0}
+ .trActions button{padding:0 4px}
+}

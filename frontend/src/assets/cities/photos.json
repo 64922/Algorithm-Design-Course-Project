@@ -1,0 +1,110 @@
+[
+  {
+    "city": "北京",
+    "place": "景山远眺",
+    "file": "beijing.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:%E6%99%AF%E5%B1%B1%E5%85%AC%E5%9B%AD_%2820315852831%29-_cropped.jpg",
+    "author": "Han Zheng",
+    "license": "CC BY-SA 2.0",
+    "link": "https://creativecommons.org/licenses/by-sa/2.0"
+  },
+  {
+    "city": "上海",
+    "place": "浦东夜景",
+    "file": "shanghai.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Pudong_night_skyline_viewed_from_the_Bund_in_Shanghai_(41199899084).jpg",
+    "author": "DAVID C ZHANG",
+    "license": "CC BY-SA 2.0",
+    "link": "https://creativecommons.org/licenses/by-sa/2.0"
+  },
+  {
+    "city": "武汉",
+    "place": "黄鹤楼",
+    "file": "wuhan.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Yellow_Crane_Tower%2C_2013_photo.jpg",
+    "author": "Meraj Chhaya",
+    "license": "CC BY 2.0",
+    "link": "https://creativecommons.org/licenses/by/2.0"
+  },
+  {
+    "city": "广州",
+    "place": "广州塔",
+    "file": "guangzhou.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Canton_Tower_20241027.jpg",
+    "author": "Tim Wu",
+    "license": "CC BY-SA 4.0",
+    "link": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  {
+    "city": "深圳",
+    "place": "福田天际线",
+    "file": "shenzhen.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Commercial_area_of_futian_to_east2020.jpg",
+    "author": "Charlie fong",
+    "license": "CC BY-SA 4.0",
+    "link": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  {
+    "city": "南京",
+    "place": "秦淮河",
+    "file": "nanjing.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Qinhuai_River_in_Fuzi_Miao_3.jpg",
+    "author": "钉钉",
+    "license": "CC BY-SA 4.0",
+    "link": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  {
+    "city": "杭州",
+    "place": "雷峰塔",
+    "file": "hangzhou.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Leifeng_Pagoda_20191102.jpg",
+    "author": "xiquinhosilva",
+    "license": "CC BY 2.0",
+    "link": "https://creativecommons.org/licenses/by/2.0"
+  },
+  {
+    "city": "长沙",
+    "place": "爱晚亭",
+    "file": "changsha.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:%E7%88%B1%E6%99%9A%E4%BA%AD%EF%BC%88%E7%A7%8B-%E4%BE%A7%E9%9D%A2%EF%BC%89.jpg",
+    "author": "Junchong",
+    "license": "CC BY-SA 4.0",
+    "link": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  {
+    "city": "郑州",
+    "place": "郑东新区",
+    "file": "zhengzhou.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Zhengzhou_CBDcity.jpg",
+    "author": "白诗棋",
+    "license": "CC0",
+    "link": "https://creativecommons.org/publicdomain/zero/1.0/deed.en"
+  },
+  {
+    "city": "西安",
+    "place": "钟楼",
+    "file": "xian.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Xi%27an_Bell_Tower_%2854073909787%29.jpg",
+    "author": "xiquinhosilva",
+    "license": "CC BY 2.0",
+    "link": "https://creativecommons.org/licenses/by/2.0"
+  },
+  {
+    "city": "成都",
+    "place": "安顺廊桥",
+    "file": "chengdu.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:Anshun_Bridge_%2820250403192915%29.jpg",
+    "author": "N509FZ",
+    "license": "CC BY-SA 4.0",
+    "link": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  {
+    "city": "重庆",
+    "place": "山城风光",
+    "file": "chongqing.jpg",
+    "source": "https://commons.wikimedia.org/wiki/File:September_2025_in_Chongqing_05.jpg",
+    "author": "Renek78",
+    "license": "CC0",
+    "link": "https://creativecommons.org/publicdomain/zero/1.0/deed.en"
+  }
+]

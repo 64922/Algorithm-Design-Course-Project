@@ -1,0 +1,14 @@
+:root{
+  --ui:"Segoe UI Variable","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  --time:Consolas,monospace;
+  font:16px/1.6 var(--ui);
+}
+nav,header{font-size:15px}
+.brand strong{font:700 23px var(--ui);letter-spacing:-.8px}
+h1{font-size:clamp(48px,4vw,64px);font-weight:700;line-height:1.2;letter-spacing:-.04em}
+h2{font-weight:650;font-size:28px;letter-spacing:-.04em;margin:17px 0}
+.rail>div:not(.track){font:600 28px var(--time);color:var(--ink)}
+.rail p{font:14px var(--ui);margin-top:6px}
+.trainCode{font:600 16px var(--time)}
+.total strong,.option span{font-variant-numeric:tabular-nums}
+.reply{font-size:16px;line-height:1.85}

@@ -1,0 +1,41 @@
+<style>
+#review{margin:auto;width:min(930px,90vw);background:white;color:var(--ink);border-radius:18px;padding:32px}
+#review::backdrop{background:#132d544d;backdrop-filter:blur(5px)}
+#review p{color:var(--muted);font-size:14px}
+#review h2{margin:0 0 6px}
+#reviewGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:26px}
+#reviewGrid button{display:flex;flex-direction:column;gap:24px;padding:26px 12px;border:1px solid var(--line);border-radius:12px}
+#reviewGrid button:hover{background:var(--workspace);border-color:var(--blue)}
+#reviewGrid strong{display:flex;gap:10px;align-items:center;font:700 23px var(--ui);letter-spacing:-.8px}
+#reviewGrid span{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--muted)}
+#reviewGrid img{aspect-ratio:1}
+#reviewToggle{position:fixed;right:72px;top:10px;color:var(--blue);background:var(--soft);padding:4px 15px;font-size:14px}
+</style>
+<button id="reviewToggle">比较标志</button>
+<dialog id="review" aria-labelledby="reviewTitle">
+  <h2 id="reviewTitle">哪一站，最像 RailMind？</h2>
+  <p>点击任一标志，查看首页与对话中的效果。右上角可随时重新选择。</p>
+  <div id="reviewGrid"></div>
+</dialog>
+<script>
+{
+  const marks=/*候选标志*/
+  const panel=document.querySelector('#review')
+  const toggle=document.querySelector('#reviewToggle')
+  toggle.onclick=()=>panel.showModal()
+  marks.forEach((url,i)=>{
+    const name=['01　双站连线','02　字母 R','03　空心站点'][i]
+    const button=document.createElement('button')
+    const image=size=>'<img src="'+url+'" alt="" width="'+size+'">'
+    button.innerHTML='<b>'+name+'</b>'+image(104)+'<strong>'+image(34)+'RailMind</strong><span>'+image(26)+'回复头像 '+image(16)+'标签页</span>'
+    button.onclick=()=>{
+      document.documentElement.style.setProperty('--logo','url('+url+')')
+      document.querySelector('link[rel=icon]').href=url
+      toggle.textContent=name+'　·　切换'
+      panel.close()
+    }
+    document.querySelector('#reviewGrid').append(button)
+  })
+  panel.showModal()
+}
+</script>

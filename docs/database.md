@@ -1,0 +1,43 @@
+# SQLite 数据与交易契约
+
+Q80～Q83、Q86 已确认。下表是领域表基线，列出必要字段和约束，尚未创建数据库。按[工程规范](architecture.md)用 SQLAlchemy 2 建模、Alembic 迁移，每个连接启用外键。除关联表可用复合主键外，记录使用 UUID 主键 id。时间统一保存为可排序的 UTC 时间，业务日期按中国标准时间解释。人民币金额用整数分，未知值用 NULL。结构化 JSON 必须先校验。
+
+## 七个领域与二十张表
+
+| 表 | 核心字段与约束 |
+| --- | --- |
+| conversations | title、created_at、updated_at，按更新时间索引 |
+| messages | conversation_id、client_message_id、role、content、citations、status、feedback、created_at。会话内客户端消息 ID 唯一，按会话与时间索引 |
+| conversation_states | conversation_id 唯一，focus、slots、summary、result_refs、revision，仅原会话可读 |
+| trips | title、trip_type、status、budget_amount_fen、budget_scope、constraints、preferences、revision、created_at、updated_at。状态 DRAFT 或 SAVED，偏好仅对本计划生效 |
+| trip_segments | trip_id、position、origin、destination、constraints。同计划位置唯一，最多 4 段 |
+| trip_legs | segment_id、position、service_snapshot、seat_type、price_fen、source。每段最多两个区间，段内位置唯一 |
+| trip_passengers | trip_id 与 passenger_id 联合主键，完整计划关联 1～5 人 |
+| passengers | display_name、position 唯一排序号。幂等预置本人、小王、小李、小张、小陈，显示名可改，不采集证件和联系方式 |
+| orders | trip_id 可空、order_number 唯一、created_at。状态从票据计算，计划删除后保留订单 |
+| tickets | order_id、passenger_id、replaces_ticket_id 可空且唯一、status、snapshot、price_fen、issued_at。按订单和乘车人索引，替换关系指向同订单中同一人的旧票 |
+| pending_operations | conversation_id、order_id 可空、type、status、targets、quote、expected_revision、created_at、expires_at、result。每会话最多一个 PENDING，操作 ID 是幂等键 |
+| order_events | order_id、operation_id、event_type、ticket_ids、amount_fen、created_at。按订单与时间索引，同一成功操作只产生一条汇总事件 |
+| stations | station_code 唯一、name、city，按城市索引 |
+| simulated_services | train_number、origin_station_id、destination_station_id、departure_at、arrival_at。车次、发站、到站与出发时刻联合唯一 |
+| simulated_inventory | service_id、seat_type、capacity、remaining、price_fen。车次实例与席别联合唯一，余量在 0 与容量之间 |
+| knowledge_documents | source_url、title、publisher、scope、version、effective_at、expires_at、verified_at。来源与版本联合唯一 |
+| knowledge_chunks | document_id、parent_id、section、position、content、related_ids。文档内位置唯一，引用绑定具体版本 |
+| agent_runs | conversation_id、message_id、status、started_at、finished_at、last_sequence、token_usage、error_code。按会话与执行时间索引 |
+| tool_executions | run_id、task_id、tool_name、depends_on、status、started_at、finished_at、redacted_summary。同一执行内任务 ID 唯一 |
+| experiment_runs | experiment_group、config、metrics、artifact_path、created_at。大文件另存，记录相对路径 |
+
+删除会话只清理其消息、状态、执行轨迹及未提交待办。已办理记录保留，解除失效会话关联；不能级联删除订单、车票及独立保存的计划。删除计划可级联删除段、区间和乘车人关联，不删除乘车人或历史订单。revision 只用于并发校验。
+
+## 票据与事务
+
+- 一次模拟购票产生一笔订单，每人每个乘车区间一张票。不可变快照含乘车人显示名、原行程段与区间标识、车次、站点、完整到发时间、席别、价格、来源及出票时间。查询订单直接读快照。按段退改须列明该段受影响的所有票。
+- ISSUED 可转为 REFUNDED、CHANGED 或 COMPLETED。成功改签将原票标为 CHANGED，并创建关联原票的新 ISSUED 票。终态票不能再次办理。
+- 订单聚合排除 CHANGED 的旧票。全部退票为 REFUNDED；存在未退票且这些票均已完成为 COMPLETED；其余有退票的订单为 PARTIALLY_REFUNDED；否则为 ISSUED。完成订单仍展示历史退改记录。
+- 准备时生成 PENDING，初始有效期 10 分钟。撤销为 CANCELLED，到期为 EXPIRED，关键条件变化为 INVALIDATED。到期或条件变化需重新报价、再次明确确认。
+- 明确确认后，外部复核先于短写事务。事务内按操作 ID、当前状态、有效期、版本、目标票状态与金额重新核验，条件更新为 CONFIRMED，执行库存与票据变更、写事件和 SUCCEEDED 结果后一次提交。库存扣减必须有余量条件。失败回滚，核实未成功后另记 FAILED。结果未知先按操作 ID 查询，重复请求返回同一结果。
+- 在线数据仅供查询和快照，绝不修改外部库存。本地模拟库存仅对有对应模拟车次的操作扣减或返还。见[查询与交易隔离决策](adr/0002-simulated-ticketing.md)。
+
+## 验收
+
+验证两人直达往返产生四张票，单退小王返程仅影响一张；同一确认并发提交只生效一次；改名、删除原计划不改变票面；过期确认不扣库存；写入中断后库存、订单、票据、事件一致。检查初始化重复运行不覆盖已修改的乘车人昵称。

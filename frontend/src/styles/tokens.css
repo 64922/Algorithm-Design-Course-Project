@@ -1,0 +1,21 @@
+:root{
+  color-scheme:light;
+  --blue:#124cbe;
+  --hover:#103d99;
+  --soft:#e6efff;
+  --workspace:#f7faff;
+  --surface:#fff;
+  --ink:#182840;
+  --muted:#53647c;
+  --line:#dfe7f2;
+  --success:#087a55;
+  --warning:#a65b00;
+  --error:#c23535;
+  --tag:6px;
+  --control:8px;
+  --panel:12px;
+  --dialog:18px;
+  --input:20px;
+  color:var(--ink);
+  background:var(--surface);
+}
