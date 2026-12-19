@@ -1,0 +1,17 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException
+
+from app.api.health import router as health_router
+
+api_router = APIRouter(prefix="/api")
+api_router.include_router(health_router)
+
+
+@api_router.api_route(
+    "/{path:path}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    include_in_schema=False,
+)
+async def api_not_found(path: str) -> None:
+    raise HTTPException(status_code=404, detail="接口不存在")
