@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+import os
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _run_powershell(
+    script: str,
+    *arguments: str,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    command = [
+        "powershell",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        str(ROOT / "scripts" / script),
+        *arguments,
+    ]
+    return subprocess.run(
+        command,
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+        check=False,
+    )
+
+
+def _environment_with_database(tmp_path: Path) -> tuple[dict[str, str], Path]:
+    database_path = tmp_path / "scripts.db"
+    env = os.environ.copy()
+    for key in (
+        "RAILMIND_HOST",
+        "RAILMIND_PORT",
+        "RAILMIND_APP_MODE",
+        "RAILMIND_FRONTEND_DIST",
+        "DEEPSEEK_API_KEY",
+        "DEEPSEEK_MODEL",
+        "RAILWAY_API_KEY",
+    ):
+        env.pop(key, None)
+    env["RAILMIND_DATABASE_URL"] = f"sqlite:///{database_path.as_posix()}"
+    return env, database_path
+
+
+def test_setup_first_and_repeated_startup_preserve_data_and_start_check_passes(
+    tmp_path: Path,
+) -> None:
+    env, database_path = _environment_with_database(tmp_path)
+
+    first = _run_powershell(
+        "setup.ps1", "-SkipInstall", "-SkipFrontend", env=env
+    )
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert database_path.exists()
+
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            "INSERT INTO conversations (id, title, created_at, updated_at) "
+            "VALUES ('11111111111111111111111111111111', '保留的会话', "
+            "'2026-12-20 00:00:00', '2026-12-20 00:00:00')"
+        )
+        connection.commit()
+
+    second = _run_powershell(
+        "setup.ps1", "-SkipInstall", "-SkipFrontend", env=env
+    )
+    assert second.returncode == 0, second.stdout + second.stderr
+
+    with sqlite3.connect(database_path) as connection:
+        title = connection.execute(
+            "SELECT title FROM conversations WHERE id = '11111111111111111111111111111111'"
+        ).fetchone()
+        revision = connection.execute("SELECT version_num FROM alembic_version").fetchone()
+    assert title == ("保留的会话",)
+    assert revision == ("0001_initial",)
+
+    start_check = _run_powershell("start.ps1", "-CheckOnly", "-NoBrowser", env=env)
+    assert start_check.returncode == 0, start_check.stdout + start_check.stderr
+
+
+def test_start_and_setup_fail_on_bad_configuration(tmp_path: Path) -> None:
+    env, database_path = _environment_with_database(tmp_path)
+    env["RAILMIND_HOST"] = "0.0.0.0"
+
+    start = _run_powershell("start.ps1", "-CheckOnly", "-NoBrowser", env=env)
+    assert start.returncode != 0
+    assert not database_path.exists()
+
+    setup = _run_powershell(
+        "setup.ps1", "-SkipInstall", "-SkipFrontend", env=env
+    )
+    assert setup.returncode != 0
+
+
+def test_start_fails_before_migration_and_succeeds_after_setup(tmp_path: Path) -> None:
+    env, database_path = _environment_with_database(tmp_path)
+
+    before = _run_powershell("start.ps1", "-CheckOnly", "-NoBrowser", env=env)
+    assert before.returncode != 0
+    assert not database_path.exists()
+
+    setup = _run_powershell(
+        "setup.ps1", "-SkipInstall", "-SkipFrontend", env=env
+    )
+    assert setup.returncode == 0, setup.stdout + setup.stderr
+
+    after = _run_powershell("start.ps1", "-CheckOnly", "-NoBrowser", env=env)
+    assert after.returncode == 0, after.stdout + after.stderr
+
+
+def test_start_fails_when_production_frontend_build_is_missing(tmp_path: Path) -> None:
+    env, _database_path = _environment_with_database(tmp_path)
+    env["RAILMIND_FRONTEND_DIST"] = str(tmp_path / "missing-dist")
+    setup = _run_powershell(
+        "setup.ps1", "-SkipInstall", "-SkipFrontend", env=env
+    )
+    assert setup.returncode == 0, setup.stdout + setup.stderr
+
+    start = _run_powershell("start.ps1", "-CheckOnly", "-NoBrowser", env=env)
+    assert start.returncode != 0
+
+
+def test_health_probe_returns_nonzero_when_service_is_unreachable() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "health_probe.py"),
+            "http://127.0.0.1:9/api/health",
+            "--timeout",
+            "0.6",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode != 0

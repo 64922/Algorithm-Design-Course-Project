@@ -1,0 +1,164 @@
+﻿param(
+    [switch]$SkipE2E
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$script:CheckResults = @()
+$script:CheckSkipped = @()
+$script:CheckFailed = $false
+
+function Run-NativeCheck {
+    param(
+        [string]$Name,
+        [string]$FilePath,
+        [string[]]$Arguments,
+        [string]$WorkingDirectory
+    )
+    Write-Host ''
+    Write-Host "==> $Name"
+    $code = 1
+    Push-Location $WorkingDirectory
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $FilePath @Arguments
+        $code = $LASTEXITCODE
+    }
+    catch {
+        Write-Host "执行异常：$($_.Exception.Message)"
+        $code = 1
+    }
+    finally {
+        $ErrorActionPreference = $previous
+        Pop-Location
+    }
+    if ($code -eq 0) {
+        $script:CheckResults += [pscustomobject]@{ Name = $Name; Status = '通过' }
+    }
+    else {
+        $script:CheckResults += [pscustomobject]@{ Name = $Name; Status = "失败（退出码 $code）" }
+        $script:CheckFailed = $true
+    }
+}
+
+function Add-SkippedCheck {
+    param([string]$Name, [string]$Reason)
+    $script:CheckSkipped += "$Name（$Reason）"
+}
+
+$python = $null
+try {
+    $python = Resolve-RailMindPython
+    Assert-RailMindPythonVersion -Python $python
+}
+catch {
+    Write-Host "后端环境不可用：$($_.Exception.Message)" -ForegroundColor Red
+    $python = $null
+}
+
+if ($python) {
+    $backendDir = Join-Path $root 'backend'
+    Run-NativeCheck -Name 'Ruff 静态检查' -FilePath $python -Arguments @('-m', 'ruff', 'check', 'app', 'tests') -WorkingDirectory $backendDir
+    Run-NativeCheck -Name 'mypy 类型检查' -FilePath $python -Arguments @('-m', 'mypy', 'app') -WorkingDirectory $backendDir
+    Run-NativeCheck -Name 'pytest 与 HTTPX 接口测试' -FilePath $python -Arguments @('-m', 'pytest') -WorkingDirectory $backendDir
+}
+else {
+    foreach ($name in @('Ruff 静态检查', 'mypy 类型检查', 'pytest 与 HTTPX 接口测试')) {
+        $script:CheckResults += [pscustomobject]@{ Name = $name; Status = '未执行（环境不可用）' }
+    }
+    $script:CheckFailed = $true
+}
+
+$npm = $null
+try {
+    $npm = Resolve-RailMindNpm
+}
+catch {
+    Write-Host "前端工具不可用：$($_.Exception.Message)" -ForegroundColor Red
+    $npm = $null
+}
+
+$buildPassed = $false
+if ($npm) {
+    $frontendDir = Join-Path $root 'frontend'
+    $packageJson = Get-Content -LiteralPath (Join-Path $frontendDir 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $scriptNames = @($packageJson.scripts.PSObject.Properties.Name)
+
+    if ($scriptNames -contains 'lint') {
+        Run-NativeCheck -Name 'ESLint 静态检查' -FilePath $npm -Arguments @('run', 'lint') -WorkingDirectory $frontendDir
+    }
+    else {
+        Add-SkippedCheck -Name 'ESLint 静态检查' -Reason 'package.json 尚未配置 lint 脚本'
+    }
+
+    Run-NativeCheck -Name 'TypeScript 类型检查' -FilePath $npm -Arguments @('exec', '--', 'tsc', '--noEmit') -WorkingDirectory $frontendDir
+
+    if ($scriptNames -contains 'test') {
+        Run-NativeCheck -Name 'Vitest 单元测试' -FilePath $npm -Arguments @('test') -WorkingDirectory $frontendDir
+    }
+    else {
+        Add-SkippedCheck -Name 'Vitest 单元测试' -Reason 'package.json 尚未配置 test 脚本'
+    }
+
+    $buildIndex = $script:CheckResults.Count
+    Run-NativeCheck -Name 'Vite 生产构建' -FilePath $npm -Arguments @('run', 'build') -WorkingDirectory $frontendDir
+    $buildResult = $script:CheckResults[$buildIndex]
+    if ($buildResult.Status -eq '通过') {
+        $buildPassed = $true
+    }
+}
+else {
+    foreach ($name in @('ESLint 静态检查', 'TypeScript 类型检查', 'Vitest 单元测试', 'Vite 生产构建')) {
+        $script:CheckResults += [pscustomobject]@{ Name = $name; Status = '未执行（环境不可用）' }
+    }
+    $script:CheckFailed = $true
+}
+
+$visualChecks = @(
+    @{ Name = 'Playwright 首页与端到端（preview.py）'; Script = 'frontend/tests/preview.py' },
+    @{ Name = 'Playwright 对话回归（chat.py）'; Script = 'frontend/tests/chat.py' },
+    @{ Name = 'Playwright 规划工作台（planner.py）'; Script = 'frontend/tests/planner.py' },
+    @{ Name = 'Playwright 方案对比（comparison.py）'; Script = 'frontend/tests/comparison.py' },
+    @{ Name = 'Playwright 我的行程（trips.py）'; Script = 'frontend/tests/trips.py' },
+    @{ Name = 'Playwright 订单、知识与实验室（studio.py）'; Script = 'frontend/tests/studio.py' }
+)
+
+if ($SkipE2E) {
+    foreach ($check in $visualChecks) {
+        Add-SkippedCheck -Name $check.Name -Reason '-SkipE2E'
+    }
+}
+elseif (-not $python) {
+    foreach ($check in $visualChecks) {
+        $script:CheckResults += [pscustomobject]@{ Name = $check.Name; Status = '未执行（环境不可用）' }
+    }
+    $script:CheckFailed = $true
+}
+elseif (-not $buildPassed) {
+    foreach ($check in $visualChecks) {
+        Add-SkippedCheck -Name $check.Name -Reason '前端构建未通过'
+    }
+}
+else {
+    foreach ($check in $visualChecks) {
+        Run-NativeCheck -Name $check.Name -FilePath $python -Arguments @($check.Script) -WorkingDirectory $root
+    }
+}
+
+Write-Host ''
+Write-Host '===== 检查汇总 ====='
+foreach ($result in $script:CheckResults) {
+    Write-Host "[$($result.Status)] $($result.Name)"
+}
+foreach ($item in $script:CheckSkipped) {
+    Write-Host "[未执行] $item"
+}
+
+if ($script:CheckFailed) {
+    Write-Host '检查结果：存在失败项' -ForegroundColor Red
+    exit 1
+}
+Write-Host '检查结果：全部已执行检查通过'
+exit 0
