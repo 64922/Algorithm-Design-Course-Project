@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from typing import Literal
 
@@ -31,8 +31,8 @@ class HealthErrorResponse(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    status: Literal["ok", "degraded", "unavailable"]
-    checks: dict[str, Literal["ok", "failed"]]
+    status: Literal["OK", "DEGRADED", "UNAVAILABLE"]
+    checks: dict[str, Literal["OK", "FAILED"]]
     capabilities: dict[str, CapabilityResponse]
     missing_capabilities: list[str]
     issues: list[IssueResponse]
@@ -62,7 +62,7 @@ def health(request: Request) -> HealthResponse | JSONResponse:
             request_id=request_id_for(request),
         )
         payload = HealthResponse(
-            status="unavailable",
+            status="UNAVAILABLE",
             checks=report.checks,
             capabilities=capabilities,
             missing_capabilities=missing,
@@ -71,7 +71,7 @@ def health(request: Request) -> HealthResponse | JSONResponse:
         )
         return JSONResponse(status_code=503, content=jsonable_encoder(payload))
 
-    status: Literal["ok", "degraded"] = "degraded" if missing else "ok"
+    status: Literal["OK", "DEGRADED"] = "DEGRADED" if missing else "OK"
     return HealthResponse(
         status=status,
         checks=report.checks,

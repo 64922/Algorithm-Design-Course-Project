@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 
+from app.conversation import models as _conversation_models  # noqa: F401
 from app.core.config import Settings
 from app.database.base import Base
 from app.database.migrate import current_revision, head_revision, upgrade_database

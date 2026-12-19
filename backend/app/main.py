@@ -14,6 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.errors import error_response, http_exception_handler
 from app.api.frontend import register_frontend
 from app.api.router import api_router
+from app.conversation import models as _conversation_models  # noqa: F401
 from app.core.config import Settings
 from app.database.session import Database
 

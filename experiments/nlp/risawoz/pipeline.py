@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from .audit import (
-    SPLIT_ORDER,
     cross_split_overlap,
     duplicate_metrics,
     greeting_general_audit,
@@ -26,6 +25,7 @@ from .labels import (
     INTENT_LABEL_VERSION,
     INTENT_LABELS,
     SCHEMA_VERSION,
+    SPLIT_ORDER,
 )
 from .process import (
     dialogue_has_train_domain,
@@ -63,10 +63,26 @@ ARCHIVE_SPECS: dict[str, dict[str, Any]] = {
 }
 
 MODIFICATIONS = [
-    "仅保留官方训练/验证/测试划分中 user_actions 至少含一项火车领域动作的用户轮作为目标样本，系统轮仅作可见历史。",
-    "意图多热标签由当前轮原始 user_actions 映射为冻结顺序（六类核心 + GREETING + GENERAL），未知动作单列不归入 GENERAL。",
-    "槽位标签由 task1-data-NLU 用户 BIO 标记解码 WordPiece 后映射为五类实体与 O 共 11 类 BIO，并回写原文半开字符区间。",
-    "按内容证据对齐两套标注；无法对齐、角色/文本/动作语义不一致或边界非法的监督隔离到 quarantine.jsonl，未改写原句或重新划分。",
+    (
+        "仅保留官方训练/验证/测试划分中 user_actions 至少含一项火车领域动作的用户轮作为目标样本，"
+        "系统轮仅作可见历史。"
+    ),
+    (
+        "意图多热标签由当前轮原始 user_actions 映射为冻结顺序（六类核心 + GREETING + GENERAL），"
+        "未知动作单列不归入 GENERAL。"
+    ),
+    (
+        "槽位标签由 task1-data-NLU 用户 BIO 标记解码 WordPiece 后映射为五类实体与 O 共 11 类 BIO，"
+        "并回写原文半开字符区间。"
+    ),
+    (
+        "按内容证据对齐两套标注；无法对齐、角色/文本/动作语义不一致或边界非法的监督隔离到"
+        " quarantine.jsonl，未改写原句或重新划分。"
+    ),
+    (
+        "每条样本以 user_actions 与 nlu_actions 保留来源与 NLU 的原始动作数组副本；"
+        "模型输入构造不读取这些字段。"
+    ),
 ]
 
 

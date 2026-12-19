@@ -1,24 +1,15 @@
-"""极速数据/诚数字段映射与错误分类（validation 的子模块）。"""
+"""极速数据/诚数字段映射与错误分类。"""
 from __future__ import annotations
 
 import json
 from typing import Any
 
-try:
-    from .core import (
-        parse_availability_text,
-        parse_duration_minutes,
-        parse_int_or_none,
-        parse_price_fen,
-    )
-except ImportError:  # 直接以 experiments/railway 为 sys.path 运行
-    from core import (  # type: ignore
-        parse_availability_text,
-        parse_duration_minutes,
-        parse_int_or_none,
-        parse_price_fen,
-    )
-
+from .core import (
+    parse_availability_text,
+    parse_duration_minutes,
+    parse_int_or_none,
+    parse_price_fen,
+)
 
 # ---------------------------------------------------------------------------
 # 极速数据字段映射
@@ -33,7 +24,10 @@ JISU_SEAT_CLASSES: dict[str, dict[str, list[str]]] = {
     "硬座": {"price": ["priceyz"], "availability": ["numyz"]},
     "高级软卧": {"price": ["pricegr1", "pricegr2"], "availability": ["numgr", "numgr1", "numgr2"]},
     "软卧": {"price": ["pricerw1", "pricerw2"], "availability": ["numrw", "numrw1", "numrw2"]},
-    "硬卧": {"price": ["priceyw1", "priceyw2", "priceyw3"], "availability": ["numyw", "numyw1", "numyw2", "numyw3"]},
+    "硬卧": {
+        "price": ["priceyw1", "priceyw2", "priceyw3"],
+        "availability": ["numyw", "numyw1", "numyw2", "numyw3"],
+    },
     "动卧": {"price": ["pricedw"], "availability": ["numdw"]},
     "高级动卧": {"price": ["pricedw1"], "availability": ["numdw1"]},
     "无座": {"price": ["pricewz"], "availability": ["numwz"]},
@@ -41,7 +35,10 @@ JISU_SEAT_CLASSES: dict[str, dict[str, list[str]]] = {
 }
 
 
-def _map_jisu_seat_classes(record: dict[str, Any], with_availability: bool) -> dict[str, dict[str, Any]]:
+def _map_jisu_seat_classes(
+    record: dict[str, Any],
+    with_availability: bool,
+) -> dict[str, dict[str, Any]]:
     seats: dict[str, dict[str, Any]] = {}
     for class_name, fields in JISU_SEAT_CLASSES.items():
         price_fields = fields["price"]
@@ -64,9 +61,6 @@ def _map_jisu_seat_classes(record: dict[str, Any], with_availability: bool) -> d
             availability = avail_variants[primary_avail_field]
         else:
             availability = {"status": "UNKNOWN", "available": None, "remaining": None, "raw": None}
-        if primary_price is None and not valid_prices and availability["status"] == "UNKNOWN":
-            # 字段存在但值为空，仍保留记录以便显式看到未知
-            pass
         seats[class_name] = {
             "price_fen": primary_price,
             "price_variants_fen": price_variants or None,
@@ -145,7 +139,11 @@ def map_jisu_line_response(payload: dict[str, Any]) -> dict[str, Any]:
                 "station": item.get("station"),
                 "day": parse_int_or_none(item.get("day")),
                 "arrival_time": None if arrival in (None, "", "-") else arrival,
-                "departure_time": None if item.get("departuretime") in (None, "", "-") else item.get("departuretime"),
+                "departure_time": (
+                    None
+                    if item.get("departuretime") in (None, "", "-")
+                    else item.get("departuretime")
+                ),
                 "stop_minutes": parse_int_or_none(item.get("stoptime")),
                 "travel_minutes": parse_duration_minutes(item.get("costtime")),
                 "distance_km": parse_int_or_none(item.get("distance")),
@@ -192,7 +190,9 @@ def map_chengshu_ticket_item(item: dict[str, Any]) -> dict[str, Any]:
         seats[label] = {
             "price_fen": parse_price_fen(obj.get("price")),
             "availability": availability,
-            "sleeping_price_variants_fen": {k: parse_price_fen(v) for k, v in size.items()} if size else None,
+            "sleeping_price_variants_fen": (
+                {k: parse_price_fen(v) for k, v in size.items()} if size else None
+            ),
         }
     return {
         "provider": "aliyun_cmapi00073741",
@@ -247,17 +247,17 @@ JISU_ERROR_MAP = {
 
 def _classify_http_fallback(http_status: int | None) -> dict[str, Any]:
     if http_status == 429:
-        return _error("RATE_LIMITED", True, str(http_status), "HTTP 429")
+        return error_info("RATE_LIMITED", True, str(http_status), "HTTP 429")
     if http_status in (401, 403):
-        return _error("PERMISSION_DENIED", False, str(http_status), f"HTTP {http_status}")
+        return error_info("PERMISSION_DENIED", False, str(http_status), f"HTTP {http_status}")
     if http_status is not None and 400 <= http_status < 500:
-        return _error("CLIENT_ERROR", False, str(http_status), f"HTTP {http_status}")
+        return error_info("CLIENT_ERROR", False, str(http_status), f"HTTP {http_status}")
     if http_status is not None and http_status >= 500:
-        return _error("SERVER_ERROR", True, str(http_status), f"HTTP {http_status}")
-    return _error("UNKNOWN", False, None, "unclassified response")
+        return error_info("SERVER_ERROR", True, str(http_status), f"HTTP {http_status}")
+    return error_info("UNKNOWN", False, None, "unclassified response")
 
 
-def _error(category: str, retryable: bool, code: str | None, message: str) -> dict[str, Any]:
+def error_info(category: str, retryable: bool, code: str | None, message: str) -> dict[str, Any]:
     return {"category": category, "retryable": retryable, "code": code, "message": message}
 
 
@@ -271,14 +271,16 @@ def classify_jisu_response(http_status: int | None, body_text: str) -> dict[str,
         status = str(payload.get("status", "")).strip()
         msg = str(payload.get("msg", ""))
         if status in {"0", "200"} or (payload.get("status") == 0):
-            return _error("OK", False, None, msg or "ok")
+            return error_info("OK", False, None, msg or "ok")
         if status in JISU_ERROR_MAP:
             category, retryable, default_msg = JISU_ERROR_MAP[status]
-            return _error(category, retryable, status, msg or default_msg)
-        return _error("UNKNOWN", False, status or None, msg or "unknown business status")
+            return error_info(category, retryable, status, msg or default_msg)
+        if http_status is not None and http_status != 200:
+            return _classify_http_fallback(http_status)
+        return error_info("UNKNOWN", False, status or None, msg or "unknown business status")
     if http_status is not None and http_status != 200:
         return _classify_http_fallback(http_status)
-    return _error("MALFORMED_RESPONSE", False, None, "response is not valid JSON object")
+    return error_info("MALFORMED_RESPONSE", False, None, "response is not valid JSON object")
 
 
 def classify_aliyun_gateway(
@@ -298,35 +300,47 @@ def classify_aliyun_gateway(
     lower = text.lower()
 
     if (err_code and err_code.upper() == "A400MA") or "need authorization" in lower:
-        return _error("AUTH_MISSING", False, err_code or "A400MA", msg or "Need authorization")
+        return error_info("AUTH_MISSING", False, err_code or "A400MA", msg or "Need authorization")
     if "invalid appcode" in lower:
-        return _error("AUTH_INVALID", False, err_code or "INVALID_APPCODE", msg or "Invalid AppCode")
+        return error_info(
+            "AUTH_INVALID", False, err_code or "INVALID_APPCODE", msg or "Invalid AppCode"
+        )
     if "invalid appkey" in lower:
-        return _error("AUTH_INVALID", False, err_code or "INVALID_APPKEY", msg or "Invalid AppKey")
+        return error_info(
+            "AUTH_INVALID", False, err_code or "INVALID_APPKEY", msg or "Invalid AppKey"
+        )
     if "empty signature" in lower:
-        return _error("AUTH_INVALID", False, err_code or "EMPTY_SIGNATURE", msg or "Empty Signature")
+        return error_info(
+            "AUTH_INVALID", False, err_code or "EMPTY_SIGNATURE", msg or "Empty Signature"
+        )
     if "quota exhausted" in lower:
-        return _error("QUOTA_EXHAUSTED", False, err_code or "QUOTA_EXHAUSTED", msg or "Quota Exhausted")
+        return error_info(
+            "QUOTA_EXHAUSTED", False, err_code or "QUOTA_EXHAUSTED", msg or "Quota Exhausted"
+        )
     if "quota expired" in lower:
-        return _error("QUOTA_EXPIRED", False, err_code or "QUOTA_EXPIRED", msg or "Quota Expired")
+        return error_info(
+            "QUOTA_EXPIRED", False, err_code or "QUOTA_EXPIRED", msg or "Quota Expired"
+        )
     if "unauthorized" in lower:
-        return _error("PERMISSION_DENIED", False, err_code or "UNAUTHORIZED", msg or "Unauthorized")
+        return error_info(
+            "PERMISSION_DENIED", False, err_code or "UNAUTHORIZED", msg or "Unauthorized"
+        )
     if "请求过于频繁" in text or "609" in text:
-        return _error("RATE_LIMITED", True, err_code or "609", msg or "请求过于频繁")
+        return error_info("RATE_LIMITED", True, err_code or "609", msg or "请求过于频繁")
     if "调用超限" in text or "606" in text:
-        return _error("RATE_LIMITED", True, err_code or "606", msg or "调用超限")
+        return error_info("RATE_LIMITED", True, err_code or "606", msg or "调用超限")
     if "系统维护" in text:
-        return _error("MAINTENANCE", False, err_code or "500", msg or "系统维护")
+        return error_info("MAINTENANCE", False, err_code or "500", msg or "系统维护")
     if "请求超时" in text or "610" in text:
-        return _error("TIMEOUT", True, err_code or "610", msg or "请求超时")
+        return error_info("TIMEOUT", True, err_code or "610", msg or "请求超时")
     if "参数错误" in text or "400-" in text:
-        return _error("INVALID_PARAMS", False, err_code or "400", msg or "参数错误")
+        return error_info("INVALID_PARAMS", False, err_code or "400", msg or "参数错误")
     if "无数据" in text and "有数据" not in text:
-        return _error("NO_DATA", False, err_code, msg or "查询成功，无数据")
+        return error_info("NO_DATA", False, err_code, msg or "查询成功，无数据")
     if "有数据" in text:
-        return _error("OK", False, err_code, msg or "查询成功，有数据")
+        return error_info("OK", False, err_code, msg or "查询成功，有数据")
     if http_status == 200:
-        return _error("OK", False, err_code, msg or "ok")
+        return error_info("OK", False, err_code, msg or "ok")
     return _classify_http_fallback(http_status)
 
 

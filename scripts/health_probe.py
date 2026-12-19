@@ -17,7 +17,7 @@ def wait_for_health(url: str, timeout: float) -> bool:
                 if response.status_code == 200:
                     body = response.json()
                     status = body.get("status")
-                    if status in ("ok", "degraded"):
+                    if status in ("OK", "DEGRADED"):
                         missing = body.get("missing_capabilities") or []
                         suffix = f"；未就绪能力：{', '.join(missing)}" if missing else ""
                         print(f"健康检查通过：{status}{suffix}")

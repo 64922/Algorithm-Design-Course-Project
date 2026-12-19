@@ -93,6 +93,8 @@ GPU 或外部网络；覆盖标签索引冻结、动作映射、未知动作单�
   "turn_id": 0,
   "role": "user",
   "utterance": "当前用户原句",
+  "user_actions": [["Inform", "火车", "出发地", "杭州"]],
+  "nlu_actions": [["Inform", "火车", "出发地", "杭州"]],
   "history": [{"turn_id": 0, "role": "user", "text": "此前消息"}, {"turn_id": 0, "role": "system", "text": "此前回复"}],
   "history_ref": {"split": "train", "dialogue_id": "...", "before_turn_id": 0, "message_count": 0},
   "intent_labels": ["INFORM_CONSTRAINT"],
@@ -107,5 +109,8 @@ GPU 或外部网络；覆盖标签索引冻结、动作映射、未知动作单�
 }
 ```
 
+每条样本以 `user_actions` 与 `nlu_actions` 保留来源与 NLU 的原始动作数组深拷贝副本，
+字段形状与原始档案一致（不规范化空白或顺序）。
+
 模型输入只通过 `build_model_input(record)` 取当前 `utterance` 与此前可见 `history`；
-不包含当前轮系统回复、未来消息、`belief_state`、目标描述或任何标签。
+不包含当前轮系统回复、未来消息、`belief_state`、目标描述、原始动作或任何标签。

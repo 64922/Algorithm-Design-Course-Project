@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from pathlib import Path
 
@@ -54,6 +54,47 @@ def test_production_frontend_is_served_same_origin_by_fastapi(settings: Settings
     assert missing_asset.json()["error"]["code"] == "NOT_FOUND"
 
 
+def test_production_frontend_rejects_review_demo_pages_even_when_built(
+    settings: Settings,
+) -> None:
+    dist = _build_frontend_dist(settings.frontend_dist.parent)
+    review_pages = [
+        "Chat-1.html",
+        "Chat-6.html",
+        "Plan-2.html",
+        "Compare-C.html",
+        "Trips-A.html",
+        "Studio-3.html",
+        "brand-review.html",
+        "Q97.html",
+    ]
+    for page in review_pages:
+        (dist / page).write_text("<!doctype html><body>评审控件</body>", encoding="utf-8")
+    settings.frontend_dist = dist
+    upgrade_database(settings.database_url)
+    app = create_app(settings)
+
+    with TestClient(app) as client:
+        responses = {page: client.get("/" + page) for page in review_pages}
+        root = client.get("/")
+        entry = client.get("/RailMind.html")
+        index_entry = client.get("/index.html")
+        static_asset = client.get("/assets/app.js")
+        deep_route = client.get("/trips/123")
+
+    for page, response in responses.items():
+        assert response.status_code == 404, page
+        assert response.headers["content-type"].startswith("application/json"), page
+        assert "评审控件" not in response.text, page
+        assert response.json()["error"]["code"] == "NOT_FOUND", page
+
+    assert root.status_code == 200 and "RailMind 正式入口" in root.text
+    assert entry.status_code == 200 and "RailMind 正式入口副本" in entry.text
+    assert index_entry.status_code == 200 and "RailMind 正式入口" in index_entry.text
+    assert static_asset.status_code == 200 and "console.log" in static_asset.text
+    assert deep_route.status_code == 200 and "RailMind 正式入口" in deep_route.text
+
+
 def test_api_errors_are_not_swallowed_by_frontend_route_fallback(settings: Settings) -> None:
     settings.frontend_dist = _build_frontend_dist(settings.frontend_dist.parent)
     upgrade_database(settings.database_url)
@@ -77,7 +118,7 @@ def test_api_errors_are_not_swallowed_by_frontend_route_fallback(settings: Setti
 
     assert health.status_code == 200
     assert health.headers["content-type"].startswith("application/json")
-    assert health.json()["status"] == "degraded"
+    assert health.json()["status"] == "DEGRADED"
 
     assert root.status_code == 200
     assert "RailMind 正式入口" in root.text

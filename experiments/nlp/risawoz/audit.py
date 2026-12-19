@@ -9,13 +9,13 @@ from typing import Any
 from .labels import (
     BIO_LABELS,
     CORE_INTENT_LABELS,
+    ENTITY_TYPES,
     INTENT_LABELS,
+    SPLIT_ORDER,
     TRAIN_DOMAIN,
     map_intent_actions,
     normalize_text,
 )
-
-SPLIT_ORDER = ("train", "dev", "test")
 
 
 def _action_parts(action: Sequence[Any]) -> tuple[str, str, str]:
@@ -115,13 +115,7 @@ def summarize_samples(samples: Sequence[dict[str, Any]]) -> dict[str, Any]:
     label_counts = {label: 0 for label in INTENT_LABELS}
     unknown_turns: Counter[str] = Counter()
     non_train_turns: Counter[str] = Counter()
-    entity_counts = {entity_type: 0 for entity_type in (
-        "DEPARTURE",
-        "DESTINATION",
-        "DATE",
-        "TRAIN_TYPE",
-        "SEAT_TYPE",
-    )}
+    entity_counts = {entity_type: 0 for entity_type in ENTITY_TYPES}
     char_label_counts = {label: 0 for label in BIO_LABELS}
     masked = 0
     all_o = 0

@@ -63,9 +63,13 @@ if ($python) {
     Run-NativeCheck -Name 'Ruff 静态检查' -FilePath $python -Arguments @('-m', 'ruff', 'check', 'app', 'tests') -WorkingDirectory $backendDir
     Run-NativeCheck -Name 'mypy 类型检查' -FilePath $python -Arguments @('-m', 'mypy', 'app') -WorkingDirectory $backendDir
     Run-NativeCheck -Name 'pytest 与 HTTPX 接口测试' -FilePath $python -Arguments @('-m', 'pytest') -WorkingDirectory $backendDir
+    $ruffConfig = Join-Path $backendDir 'pyproject.toml'
+    Run-NativeCheck -Name 'Ruff 静态检查（experiments）' -FilePath $python -Arguments @('-m', 'ruff', 'check', '--config', $ruffConfig, 'experiments/nlp', 'experiments/railway') -WorkingDirectory $root
+    Run-NativeCheck -Name 'pytest NLP 离线实验' -FilePath $python -Arguments @('-m', 'pytest', 'experiments/nlp/tests', '-q') -WorkingDirectory $root
+    Run-NativeCheck -Name 'pytest 铁路数据源验证' -FilePath $python -Arguments @('-m', 'pytest', 'experiments/railway/tests', '-q') -WorkingDirectory $root
 }
 else {
-    foreach ($name in @('Ruff 静态检查', 'mypy 类型检查', 'pytest 与 HTTPX 接口测试')) {
+    foreach ($name in @('Ruff 静态检查', 'mypy 类型检查', 'pytest 与 HTTPX 接口测试', 'Ruff 静态检查（experiments）', 'pytest NLP 离线实验', 'pytest 铁路数据源验证')) {
         $script:CheckResults += [pscustomobject]@{ Name = $name; Status = '未执行（环境不可用）' }
     }
     $script:CheckFailed = $true
@@ -90,7 +94,8 @@ if ($npm) {
         Run-NativeCheck -Name 'ESLint 静态检查' -FilePath $npm -Arguments @('run', 'lint') -WorkingDirectory $frontendDir
     }
     else {
-        Add-SkippedCheck -Name 'ESLint 静态检查' -Reason 'package.json 尚未配置 lint 脚本'
+        $script:CheckResults += [pscustomobject]@{ Name = 'ESLint 静态检查'; Status = '失败（package.json 缺少 lint 脚本）' }
+        $script:CheckFailed = $true
     }
 
     Run-NativeCheck -Name 'TypeScript 类型检查' -FilePath $npm -Arguments @('exec', '--', 'tsc', '--noEmit') -WorkingDirectory $frontendDir
@@ -99,7 +104,8 @@ if ($npm) {
         Run-NativeCheck -Name 'Vitest 单元测试' -FilePath $npm -Arguments @('test') -WorkingDirectory $frontendDir
     }
     else {
-        Add-SkippedCheck -Name 'Vitest 单元测试' -Reason 'package.json 尚未配置 test 脚本'
+        $script:CheckResults += [pscustomobject]@{ Name = 'Vitest 单元测试'; Status = '失败（package.json 缺少 test 脚本）' }
+        $script:CheckFailed = $true
     }
 
     $buildIndex = $script:CheckResults.Count

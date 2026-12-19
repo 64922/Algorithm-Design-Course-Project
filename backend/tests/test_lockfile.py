@@ -48,4 +48,6 @@ def test_env_example_documents_required_keys_with_default_model() -> None:
     assert "DEEPSEEK_API_KEY=" in example
     assert "DEEPSEEK_MODEL=deepseek-flash" in example
     assert "RAILWAY_API_KEY=" in example
+    assert "RAILWAY_JISU_APPKEY=" in example
+    assert "RAILWAY_ALIYUN_APPCODE=" in example
     assert "sk-" not in example

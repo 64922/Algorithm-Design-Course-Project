@@ -11,6 +11,7 @@ BIO_LABEL_VERSION = "risawoz-train-bio-v1"
 SCHEMA_VERSION = "risawoz-train-sample-v1"
 
 TRAIN_DOMAIN = "火车"
+SPLIT_ORDER = ("train", "dev", "test")
 
 CORE_INTENT_LABELS = (
     "INFORM_CONSTRAINT",
@@ -213,7 +214,9 @@ def encode_entities(
         start = char_spans[start_token][0]
         end = char_spans[end_token - 1][1]
         if start >= end or start < 0 or end > len(original_text):
-            raise SupervisionError("unreadable_boundary", f"empty or out-of-range span {start}:{end}")
+            raise SupervisionError(
+                "unreadable_boundary", f"empty or out-of-range span {start}:{end}"
+            )
         if start < last_end:
             raise SupervisionError("overlapping_entities", f"overlap at {start}")
         decoded_fragment = decode_nlu_tokens(tokens[start_token:end_token])

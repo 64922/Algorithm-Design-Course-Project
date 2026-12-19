@@ -1,7 +1,7 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import {ArrowDown,ArrowUpRight,BookOpen,Check,ChevronDown,ChevronLeft,ChevronRight,Copy,Ellipsis,FileText,RotateCcw,SquarePen,ThumbsDown,ThumbsUp,TriangleAlert,X} from 'lucide-react'
+import {ArrowDown,ArrowUpRight,BookOpen,ChevronDown,ChevronLeft,ChevronRight,Copy,Ellipsis,FileText,RotateCcw,SquarePen,ThumbsDown,ThumbsUp,TriangleAlert,X} from 'lucide-react'
 import {Mark} from './Art'
 import {clauses,source,type Turn} from './services/demo'
 import {failures} from './services/dialogue'

@@ -9,16 +9,16 @@ from __future__ import annotations
 import json
 import os
 import re
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 BASE_DIR = Path(__file__).resolve().parent
+REPO_ROOT = BASE_DIR.parents[1]
 FIXTURES_DIR = BASE_DIR / "fixtures"
 SAMPLES_DIR = FIXTURES_DIR / "samples"
 
@@ -91,7 +91,13 @@ def redact_url(url: str) -> str:
         else:
             redacted_pairs.append((k, v))
     return urllib.parse.urlunsplit(
-        (parts.scheme, parts.netloc, parts.path, urllib.parse.urlencode(redacted_pairs), parts.fragment)
+        (
+            parts.scheme,
+            parts.netloc,
+            parts.path,
+            urllib.parse.urlencode(redacted_pairs),
+            parts.fragment,
+        )
     )
 
 
@@ -133,9 +139,51 @@ def redact_headers(headers: dict[str, str]) -> dict[str, str]:
     return safe
 
 
-def scan_credential_env(env: dict[str, str] | None = None) -> dict[str, Any]:
+def load_env_file(path: Path) -> dict[str, str]:
+    """解析简单 KEY=VALUE 格式的 .env 文件，忽略空行与 # 注释，不记录值。"""
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return {}
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("export "):
+            stripped = stripped[7:].lstrip()
+        if "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        key = key.strip()
+        if not key:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        values[key] = value
+    return values
+
+
+def resolve_env(
+    env: dict[str, str] | None = None,
+    env_file: Path | None = None,
+) -> dict[str, str]:
+    """显式传入的 env 原样使用；否则读取仓库根目录 .env 并由进程环境变量覆盖。"""
+    if env is not None:
+        return dict(env)
+    path = env_file if env_file is not None else REPO_ROOT / ".env"
+    merged = load_env_file(path)
+    merged.update(os.environ)
+    return merged
+
+
+def scan_credential_env(
+    env: dict[str, str] | None = None,
+    env_file: Path | None = None,
+) -> dict[str, Any]:
     """只报告存在的环境变量名，永不返回或打印值。"""
-    source = os.environ if env is None else env
+    source = resolve_env(env, env_file)
     present = [name for name in CREDENTIAL_ENV_NAMES if source.get(name)]
     return {"present_names": present, "values_exposed": False}
 

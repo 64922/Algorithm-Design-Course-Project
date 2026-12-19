@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import os
 import shutil
@@ -105,8 +105,8 @@ def test_vite_dev_server_proxies_api_to_backend_on_default_ports(tmp_path: Path)
 
     assert health.status_code == 200
     body = health.json()
-    assert body["status"] == "degraded"
-    assert body["checks"]["migrations"] == "ok"
+    assert body["status"] == "DEGRADED"
+    assert body["checks"]["migrations"] == "OK"
     assert set(body["missing_capabilities"]) == {
         "deepseek",
         "railway_query",

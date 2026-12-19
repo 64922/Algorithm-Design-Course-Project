@@ -9,6 +9,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = BACKEND_DIR.parent
 DEFAULT_DATABASE_PATH = PROJECT_ROOT / "artifacts" / "database" / "railmind.db"
+DEFAULT_NLP_MODEL_DIR = PROJECT_ROOT / "artifacts" / "models" / "nlp"
+DEFAULT_KNOWLEDGE_INDEX_DIR = PROJECT_ROOT / "artifacts" / "indexes" / "knowledge"
+DEFAULT_SPEECH_MODEL_DIR = PROJECT_ROOT / "artifacts" / "models" / "speech"
 
 
 class Settings(BaseSettings):
@@ -28,6 +31,9 @@ class Settings(BaseSettings):
     port: int = Field(default=8000, ge=1, le=65535)
     database_url: str = Field(default=f"sqlite:///{DEFAULT_DATABASE_PATH.as_posix()}")
     frontend_dist: Path = Field(default=PROJECT_ROOT / "frontend" / "dist")
+    nlp_model_dir: Path = Field(default=DEFAULT_NLP_MODEL_DIR)
+    knowledge_index_dir: Path = Field(default=DEFAULT_KNOWLEDGE_INDEX_DIR)
+    speech_model_dir: Path = Field(default=DEFAULT_SPEECH_MODEL_DIR)
     deepseek_api_key: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices("DEEPSEEK_API_KEY"),

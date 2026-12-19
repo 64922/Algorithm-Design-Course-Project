@@ -25,14 +25,15 @@
 2. 意图多热标签由当前轮原始 user_actions 映射为冻结顺序（六类核心 + GREETING + GENERAL），未知动作单列不归入 GENERAL。
 3. 槽位标签由 task1-data-NLU 用户 BIO 标记解码 WordPiece 后映射为五类实体与 O 共 11 类 BIO，并回写原文半开字符区间。
 4. 按内容证据对齐两套标注；无法对齐、角色/文本/动作语义不一致或边界非法的监督隔离到 quarantine.jsonl，未改写原句或重新划分。
+5. 每条样本以 user_actions 与 nlu_actions 保留来源与 NLU 的原始动作数组副本；模型输入构造不读取这些字段。
 
 输出文件（写入 `data/processed/risawoz/`，已被 `.gitignore` 排除）：
 
 | 文件 | 行数 | SHA-256 |
 | --- | --- | --- |
-| train.jsonl | 5071 | `1f3ae51aceec0de58a679bd4e9edcaee050d83b172e8ebc418cc0020693d4b7d` |
-| dev.jsonl | 305 | `d8d08ff3f8571017a85bae52a3c12a037e23b0a1e30404e3ad90e76396202ab0` |
-| test.jsonl | 379 | `b7ee351063e30abb99e5f4ef9851741c1a5d86fb38619d3716be1feaa19d0c36` |
+| train.jsonl | 5071 | `864363a868aae3d0919759e40f442d676b11e47191a663bd906b924e2755e15b` |
+| dev.jsonl | 305 | `ad5f4fd01a9bb53de81b1f10580bbd6e3b385293fccdc02de47783dd9ffbb7a5` |
+| test.jsonl | 379 | `5ebfedd8aa58fe988818d76b0669e24f23ff973e7c98b3814896b15ebdf27fcc` |
 | quarantine.jsonl | 2 | `4681a5b9866a94008021595f69c3c148706ae6a9a281f49419c60964cf365b17` |
 
 复现命令：`python experiments/nlp/prepare_risawoz.py --source-zip data/raw/source-data.zip --nlu-zip data/raw/task1-data-NLU.zip --output-dir data/processed/risawoz --report docs/risawoz-data-audit.md --seed 20261220`
@@ -198,7 +199,7 @@ train↔test 归一化共享文本样例：“一等座吧，舒服一点。”�
 | train | train_weather_goal_2-43###1140 | 4 | 天气还可以啊。如果我想改在下周三去呢，有哪个动车呀？ | unsupported_entity_tag | B+Inform+火车+出发时间 |
 | train | flight_weather_goal_3-22###678 | 0 | 你好，我下周五可以休年假了，想和家人一起从北京出发去南京玩玩，坐经济舱就可以，请问那天有哪个航班呢？ | unsupported_entity_tag | B+Inform+火车+舱位档次 |
 
-输出采用确定性顺序（官方划分与源对话/轮次顺序）和固定种子 `20261220`；处理数据与清单位于 `data/processed/risawoz/`（已被 `.gitignore` 排除，不提交仓库）。每条样本保留 `dialogue_id`、`turn_id`、`history_ref`、冻结标签、原始动作侧未知/非火车动作清单与对齐索引。
+输出采用确定性顺序（官方划分与源对话/轮次顺序）和固定种子 `20261220`；处理数据与清单位于 `data/processed/risawoz/`（已被 `.gitignore` 排除，不提交仓库）。每条样本保留 `dialogue_id`、`turn_id`、`history_ref`、来源 `user_actions` 与 NLU `nlu_actions` 原始动作数组副本、冻结标签、原始动作侧未知/非火车动作清单与对齐索引。
 
 ## 7. 模型输入构造与泄漏不变性
 

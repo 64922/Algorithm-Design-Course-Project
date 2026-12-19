@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import json
 
@@ -259,6 +260,8 @@ def test_prepare_dataset_writes_reproducible_outputs_and_real_stats(tmp_path):
     assert "invalid_bio" in report
     assert "跨集重叠" in report
     assert "未来" in report or "泄漏" in report
+    assert "user_actions" in report
+    assert "nlu_actions" in report
 
     # Deterministic rerun: identical JSONL, manifest and report bytes.
     output_dir2 = tmp_path / "out2"
@@ -268,7 +271,9 @@ def test_prepare_dataset_writes_reproducible_outputs_and_real_stats(tmp_path):
     )
     for name in ("train.jsonl", "dev.jsonl", "test.jsonl", "quarantine.jsonl"):
         assert (output_dir / name).read_bytes() == (output_dir2 / name).read_bytes()
-    assert (output_dir / "manifest.json").read_bytes() == (output_dir2 / "manifest.json").read_bytes()
+    assert (output_dir / "manifest.json").read_bytes() == (
+        output_dir2 / "manifest.json"
+    ).read_bytes()
     assert report_path.read_bytes() == report_path2.read_bytes()
     assert manifest == manifest2
 
@@ -293,3 +298,41 @@ def test_greeting_general_audit_records_counts_and_frozen_decision(tmp_path):
         "GENERAL",
     ]
     assert len(manifest["frozen_labels"]["bio_labels"]) == 11
+
+
+def test_samples_preserve_raw_source_and_nlu_actions_as_deep_copies():
+    from risawoz.process import process_split
+
+    dialogue, _ = two_turn_dialogue()
+    spans = {
+        (0, "user"): [("下周六", "日期"), ("杭州", "出发地"), ("厦门", "目的地")],
+        (1, "user"): [("杭州", "出发地"), ("厦门", "目的地")],
+    }
+    source_actions = copy.deepcopy(dialogue["dialogue"][0]["user_actions"])
+    nlu_actions = copy.deepcopy(source_actions)
+    # NLU 动作带有多余空白，规范化后语义相同；原始数组应各自原样保留。
+    nlu_actions[0][3] = "下  周六"
+    nlu = build_nlu_for_dialogue(
+        dialogue,
+        span_map=spans,
+        action_override={(0, "user"): nlu_actions},
+    )
+
+    result = process_split("train", [dialogue], nlu)
+    first = result["samples"][0]
+
+    assert first["user_actions"] == source_actions
+    assert first["nlu_actions"] == nlu_actions
+    assert first["user_actions"][0][3] == "下 周六"
+    assert first["nlu_actions"][0][3] == "下  周六"
+    assert first["user_actions"] is not dialogue["dialogue"][0]["user_actions"]
+    assert first["user_actions"][0] is not dialogue["dialogue"][0]["user_actions"][0]
+    assert first["nlu_actions"][0] is not nlu[0][3][0]
+
+    # 修改样本副本或后续修改源数据均不互相影响。
+    first["user_actions"][0][3] = "MUTATED"
+    first["nlu_actions"][0][3] = "MUTATED"
+    dialogue["dialogue"][0]["user_actions"][0][3] = "SOURCE_MUTATED"
+    nlu[0][3][0][3] = "NLU_MUTATED"
+    assert first["user_actions"][0][3] == "MUTATED"
+    assert first["nlu_actions"][0][3] == "MUTATED"

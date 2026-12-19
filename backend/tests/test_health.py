@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
@@ -18,13 +18,13 @@ def test_health_reports_missing_capabilities_without_leaking_secrets_or_paths(
 
     assert response.status_code == 200
     body = response.json()
-    assert body["status"] == "degraded"
+    assert body["status"] == "DEGRADED"
     assert body["checks"] == {
-        "configuration": "ok",
-        "database": "ok",
-        "migrations": "ok",
-        "models": "ok",
-        "indexes": "ok",
+        "configuration": "OK",
+        "database": "OK",
+        "migrations": "OK",
+        "models": "OK",
+        "indexes": "OK",
     }
     capabilities = body["capabilities"]
     assert set(capabilities) == {
@@ -85,8 +85,8 @@ def test_health_fails_with_503_when_database_is_not_migrated(settings: Settings)
 
     assert response.status_code == 503
     body = response.json()
-    assert body["status"] == "unavailable"
-    assert body["checks"]["migrations"] == "failed"
+    assert body["status"] == "UNAVAILABLE"
+    assert body["checks"]["migrations"] == "FAILED"
     assert body["error"]["code"] == "SERVICE_UNAVAILABLE"
     assert body["error"]["retryable"] is True
     assert "request_id" in body["error"]
@@ -108,5 +108,5 @@ def test_health_fails_with_503_when_a_required_index_is_missing(settings: Settin
 
     assert response.status_code == 503
     body = response.json()
-    assert body["checks"]["indexes"] == "failed"
+    assert body["checks"]["indexes"] == "FAILED"
     assert "indexes_missing" in {issue["code"] for issue in body["issues"]}

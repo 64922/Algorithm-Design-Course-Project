@@ -19,7 +19,9 @@ def test_model_input_is_invariant_to_future_replies_and_current_state_or_labels(
         (0, "user"): [("下周六", "日期"), ("杭州", "出发地"), ("厦门", "目的地")],
         (1, "user"): [("杭州", "出发地"), ("厦门", "目的地")],
     }
-    base_result = process_split("train", [dialogue], build_nlu_for_dialogue(dialogue, span_map=spans))
+    base_result = process_split(
+        "train", [dialogue], build_nlu_for_dialogue(dialogue, span_map=spans)
+    )
     base_sample0 = find_sample(base_result, 0)
     base_input0 = build_model_input(base_sample0)
     assert base_input0 == {"utterance": "你好，我下周六从杭州去厦门", "history": []}

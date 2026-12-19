@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
@@ -8,13 +8,14 @@ from pydantic import ValidationError
 from sqlalchemy import inspect
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.conversation import models as _conversation_models  # noqa: F401
 from app.core.capabilities import Capability, evaluate_capabilities, missing_capabilities
 from app.core.config import Settings, format_config_error
 from app.database.base import Base
 from app.database.migrate import current_revision, head_revision
 from app.database.session import Database
 
-CheckState = Literal["ok", "failed"]
+CheckState = Literal["OK", "FAILED"]
 CheckName = Literal["configuration", "database", "migrations", "models", "indexes"]
 CHECK_NAMES: tuple[CheckName, ...] = (
     "configuration",
@@ -39,7 +40,7 @@ class RuntimeReport:
 
     @property
     def ready(self) -> bool:
-        return all(state == "ok" for state in self.checks.values())
+        return all(state == "OK" for state in self.checks.values())
 
     @property
     def missing_capabilities(self) -> list[str]:
@@ -49,13 +50,13 @@ class RuntimeReport:
 def inspect_runtime(database: Database, settings: Settings) -> RuntimeReport:
     """检查必需运行条件；缺失的可选能力单独报告，不阻塞本地启动。"""
 
-    checks: dict[str, CheckState] = {name: "ok" for name in CHECK_NAMES}
+    checks: dict[str, CheckState] = {name: "OK" for name in CHECK_NAMES}
     issues: list[Issue] = []
     capabilities = evaluate_capabilities(settings)
 
     if not settings.sqlite_path.exists():
         for name in ("database", "migrations", "models", "indexes"):
-            checks[name] = "failed"
+            checks[name] = "FAILED"
         issues.append(Issue("database_missing", "数据库尚未初始化，请运行 scripts/setup.ps1"))
         return RuntimeReport(checks=checks, issues=issues, capabilities=capabilities)
 
@@ -63,7 +64,7 @@ def inspect_runtime(database: Database, settings: Settings) -> RuntimeReport:
         _inspect_database(database, checks, issues)
     except SQLAlchemyError:
         for name in ("database", "migrations", "models", "indexes"):
-            checks[name] = "failed"
+            checks[name] = "FAILED"
         issues.append(
             Issue("database_unavailable", "无法连接数据库，请检查配置并运行 scripts/setup.ps1")
         )
@@ -79,10 +80,10 @@ def _inspect_database(
     revision = current_revision(database.engine)
     expected_head = head_revision()
     if revision is None:
-        checks["migrations"] = "failed"
+        checks["migrations"] = "FAILED"
         issues.append(Issue("migrations_pending", "数据库尚未执行迁移，请运行 scripts/setup.ps1"))
     elif revision != expected_head:
-        checks["migrations"] = "failed"
+        checks["migrations"] = "FAILED"
         issues.append(
             Issue(
                 "migration_version_mismatch",
@@ -95,7 +96,7 @@ def _inspect_database(
     expected_tables = set(Base.metadata.tables)
     missing_tables = sorted(expected_tables - existing_tables)
     if missing_tables:
-        checks["models"] = "failed"
+        checks["models"] = "FAILED"
         issues.append(Issue("models_missing", "数据库缺少数据表，请运行 scripts/setup.ps1"))
 
     missing_columns: list[str] = []
@@ -106,7 +107,7 @@ def _inspect_database(
         for column_name in sorted(expected_columns - actual_columns):
             missing_columns.append(f"{table_name}.{column_name}")
     if missing_columns:
-        checks["models"] = "failed"
+        checks["models"] = "FAILED"
         issues.append(
             Issue("model_schema_mismatch", "数据库字段与当前模型不一致，请运行 scripts/setup.ps1")
         )
@@ -119,7 +120,7 @@ def _inspect_database(
             if index.name and index.name not in actual_indexes:
                 missing_indexes.append(str(index.name))
     if missing_indexes:
-        checks["indexes"] = "failed"
+        checks["indexes"] = "FAILED"
         issues.append(Issue("indexes_missing", "数据库缺少必要索引，请运行 scripts/setup.ps1"))
 
 

@@ -123,7 +123,7 @@
 8. 怜花数科与聚美智数使用相同路径 `/train-query/ticket` 与相同参数命名，疑似同一上游或模板，不能当作两个独立数据源。
 9. 极速数据市场商品 `cmapi011240` 与极速官方同源，不构成独立第二数据源。
 
-## 5. 字段映射（实现于 `experiments/railway/validation.py`）
+## 5. 字段映射（实现于 `experiments/railway/mappers.py`）
 
 ### 5.1 极速数据
 
@@ -184,6 +184,10 @@
 
 注意：极速数据缺少凭据时 HTTP 仍为 200，不能只看 HTTP 状态码；阿里云市场缺少认证时 HTTP 400 且 body 为空，错误信息在 `X-Ca-Error-Code`/`X-Ca-Error-Message` 响应头。
 
+已认证 live 验证脚手架（`experiments/railway/live.py`）对每条路线捕获 HTTP 错误（提取状态码、响应头与正文）、网络/超时错误和 JSON 解析错误，统一归入上述分类并写入脱敏后的结构化路线结果（含 `classification`、`status`、`verification_issues`、响应头白名单与正文摘要），不向调用方抛出原始异常。`status=COMPLETED` 只表示验证流程完成；`verified=true` 仅当所有已尝试调用分类为 `OK` 且映射出可用数据（极速数据 ticket 映射出车次、有车次号时 line 调用也为 `OK` 且映射出经停；阿里云已实现映射的候选映射车次数大于 0；只有跳过的路线仍返回 `BLOCKED` 与 `verified=false`）。认证失败、配额耗尽、无数据、HTTP 4xx/5xx、畸形 JSON 或部分路线失败均不视为已验证。
+
+`verify-live` 在未显式传入环境映射时读取仓库根目录 `.env`（纯标准库解析 `KEY=VALUE`，忽略空行/注释，去掉引号），进程环境变量优先覆盖同名键；显式传入 `env` 时不读取 `.env`。凭据变量为 `RAILWAY_JISU_APPKEY`（兼容 `JISU_API_KEY`、`JISU_APPKEY`）与 `RAILWAY_ALIYUN_APPCODE`（兼容 `ALIYUN_APPCODE`、`ALIBABA_CLOUD_APPCODE`），仅报告变量名，不打印或写入凭据值。
+
 ## 8. 结论、限制与模拟替代路径
 
 - **推荐顺序（待实测确认）**：优先申请**极速数据官方**免费 50 次并运行 `verify-live`。理由：三个接口的字段文档最完整，ticket 具备站码/分席别票价与余票字段，`line` 可核验经停；免费 50 次在 30 元内。若免费额度耗尽且仍需在线数据，官方付费最低档 750 元超预算，可改用**阿里云市场同源 `cmapi011240`（2 元/100 次，仍在 30 元内）**，但必须先验证其网关响应与官方字段一致。
@@ -193,19 +197,20 @@
 
 ## 9. 可重复验证工具与测试证据
 
-文件：`experiments/railway/validation.py`、`cli.py`、`fixtures/*`、`tests/test_validation.py`、`README.md`。
+文件：`experiments/railway/core.py`、`mappers.py`、`probes.py`、`live.py`、`cli.py`、`fixtures/*`、`tests/test_validation.py`、`tests/test_live.py`、`README.md`。旧 `validation.py` 门面已删除，公开接口为包内模块的直接导入。
 
-已执行命令与结果（2026-12-20，railmind 环境 Python 3.11.18）：
+已执行命令与结果（2026-12-20，railmind 环境 Python 3.11.18；下列命令均在激活环境后从仓库根目录运行）：
 
-1. `credential-status`：`present_names: []`，未输出值。
-2. `summary`：离线输出 7 个候选与 30 元预算内套餐（极速官方仅免费 50 次；市场候选 2-27 元档位在预算内，高价档位列出超限计数）。
-3. `map-sample`：`jisu-ticket`、`jisu-line`、`jisu-station2s`、`chengshu` 离线映射正常（示例 G42/G46、G34 经停、诚数合成夹具 G1722）。
-4. `probe-unauthenticated --output ...`：10/10 可达、10 条 `AUTH_MISSING`、0 付费额度消耗。
-5. `verify-live --provider jisuapi_official`：返回 `status=BLOCKED`、`requests_made=0`、`verified=false`、退出码 2，列出缺少 `RAILWAY_JISU_APPKEY / JISU_API_KEY / JISU_APPKEY` 与未注册申请；未发请求。
-6. `railmind\python.exe -m unittest discover -s experiments\railway\tests -v`：`Ran 17 tests ... OK`（退出码 0，离线，无网络调用）。
-7. 说明：railmind 环境中当时未安装 pytest（`No module named pytest`），未向共享环境安装包；测试采用标准库 unittest 风格，17 个用例亦已用基础环境 `anaconda3\python.exe -m pytest experiments/railway/tests -q` 验证 `17 passed`，兼容 pytest。
+1. `python experiments/railway/cli.py credential-status`：`present_names: []`，未输出值（进程环境变量与仓库根目录 `.env` 均无凭据）。
+2. `python experiments/railway/cli.py summary`：离线输出 7 个候选与 30 元预算内套餐（极速官方仅免费 50 次；市场候选 2-27 元档位在预算内，高价档位列出超限计数）。
+3. `python experiments/railway/cli.py map-sample`：`jisu-ticket`、`jisu-line`、`jisu-station2s`、`chengshu` 离线映射正常（示例 G42/G46、G34 经停、诚数合成夹具 G1722）。
+4. `python experiments/railway/cli.py probe-unauthenticated --output ...`：10/10 可达、10 条 `AUTH_MISSING`、0 付费额度消耗。
+5. `python experiments/railway/cli.py verify-live --provider jisuapi_official`：返回 `status=BLOCKED`、`requests_made=0`、`verified=false`、退出码 2，列出缺少 `RAILWAY_JISU_APPKEY / JISU_API_KEY / JISU_APPKEY` 与未注册申请；未发请求。
+6. `python -m pytest experiments/railway/tests -q`：`28 passed`（退出码 0，离线，无网络调用）。
+7. `python -m unittest discover -s experiments/railway/tests -v`：`Ran 28 tests ... OK`（退出码 0，兼容 unittest/pytest）。
+8. `python -m ruff check --config backend/pyproject.toml experiments/railway`：`All checks passed!`。
 
-测试覆盖：fixtures 无凭据/矩阵不夸大、环境变量扫描不泄露值、URL/文本/响应头脱敏、价格/时长解析、余票与 1-5 人判定、极速三接口与诚数字段映射、极速/阿里云错误分类、30 元预算筛选、未认证探测拒绝携带凭据与 fake opener 离线验证、无凭据 `verify-live` BLOCKED 且 0 请求、有伪凭据时 live 脚手架映射与脱敏（不触网）。
+测试覆盖：fixtures 无凭据/矩阵不夸大、环境变量扫描不泄露值、`.env` 解析与加载（临时路径、显式 `env` 绕过 `.env`、进程环境变量优先）、URL/文本/响应头脱敏、价格/时长解析、余票与 1-5 人判定、极速三接口与诚数字段映射、极速/阿里云错误分类、30 元预算筛选、未认证探测拒绝携带凭据与 fake opener 离线验证、无凭据 `verify-live` BLOCKED 且 0 请求、有伪凭据时 live 脚手架映射与脱敏（不触网），以及 HTTP 400/403/500、网络超时、畸形 JSON、认证失败、配额耗尽、无数据、部分失败均被结构化捕获且 `verified=false`。
 
 ## 10. 阻碍与需要用户决定的事项
 

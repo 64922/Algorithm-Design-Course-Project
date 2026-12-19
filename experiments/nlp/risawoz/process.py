@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 from .align import align_split, history_matches_user_role
@@ -259,6 +260,8 @@ def process_split(
                     "turn_id": turn_id,
                     "role": "user",
                     "utterance": original_text,
+                    "user_actions": copy.deepcopy(source_actions),
+                    "nlu_actions": copy.deepcopy(nlu_actions),
                     "history": history,
                     "history_ref": {
                         "split": split,

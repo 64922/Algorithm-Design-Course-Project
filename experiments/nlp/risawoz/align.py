@@ -119,14 +119,16 @@ def _match_dialogues(
     pairings: list[list[int] | None] = [None] * len(source_dialogues)
 
     if len(groups) == len(source_dialogues):
-        for index, (dialogue, group) in enumerate(zip(source_dialogues, groups)):
+        for index, (dialogue, group) in enumerate(zip(source_dialogues, groups, strict=True)):
             pairings[index] = group
             if _dialogue_anchor(dialogue) != _group_anchor(group, nlu_entries):
                 diagnostics["dialogue_anchor_mismatches"] += 1
         diagnostics["matched_dialogue_groups"] = sum(
             1 for p in pairings if p is not None
         )
-        diagnostics["unmatched_dialogue_groups"] = len(groups) - diagnostics["matched_dialogue_groups"]
+        diagnostics["unmatched_dialogue_groups"] = (
+            len(groups) - diagnostics["matched_dialogue_groups"]
+        )
         return pairings, diagnostics
 
     # Counts differ: use an order-preserving alignment over dialogue anchors and sizes.
@@ -317,7 +319,7 @@ def align_split(
     nlu_unmatched = 0
     source_unmatched = 0
     source_utterances = 0
-    for dialogue, group in zip(source_dialogues, pairings):
+    for dialogue, group in zip(source_dialogues, pairings, strict=True):
         utterance_count = 2 * len(dialogue.get("dialogue", []))
         source_utterances += utterance_count
         if group is None:

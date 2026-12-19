@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
+    "lint": "eslint src",
+    "test": "vitest run",
     "build": "tsc --noEmit && vite build && node previews.mjs"
   },
   "dependencies": {
@@ -15,12 +17,17 @@
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@tailwindcss/vite": "^4.1.0",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.9.0",
+    "typescript-eslint": "^8.76.0",
     "vite": "^7.1.0",
-    "vite-plugin-singlefile": "^2.3.0"
+    "vite-plugin-singlefile": "^2.3.0",
+    "vitest": "^5.1.2"
   }
 }

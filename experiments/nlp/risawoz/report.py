@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from .report_tables import SPLITS, _support_table, _table
+from .labels import SPLIT_ORDER
+from .report_tables import support_table, table
 from .report_tail import append_report_tail
 
 
@@ -14,8 +15,8 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
         "# RiSAWOZ 火车领域数据处理与质量审计报告",
         "",
         (
-            "本报告由 `experiments/nlp/prepare_risawoz.py` 根据官方 RiSAWOZ 档案的实际解析与统计生成，"
-            "所有数字均来自本次下载的数据；原始与处理后数据不提交仓库。"
+            "本报告由 `experiments/nlp/prepare_risawoz.py` 根据官方 RiSAWOZ 档案的实际解析与"
+            "统计生成，所有数字均来自本次下载的数据；原始与处理后数据不提交仓库。"
         ),
         "",
         "## 1. 来源、许可、版本与改动",
@@ -29,8 +30,8 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
             f"署名与用途：{provenance['attribution']}"
         ),
         (
-            "- 获取方式：通过上游仓库只读检出固定提交后读取 `RiSAWOZ-data/` 内两个档案并计算 SHA-256；"
-            "raw.githubusercontent.com 在本机不可直连时仍可由固定提交只读检出得到相同内容"
+            "- 获取方式：通过上游仓库只读检出固定提交后读取 `RiSAWOZ-data/` 内两个档案并计算"
+            " SHA-256；raw.githubusercontent.com 在本机不可直连时仍可由固定提交只读检出得到相同内容"
             "（以下登记哈希校验一致）。未提交原始档案、处理结果或大产物。"
         ),
         "",
@@ -47,7 +48,7 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
             ]
         )
     lines.append(
-        _table(["档案", "仓库路径", "字节数", "SHA-256", "与登记哈希一致"], archive_rows)
+        table(["档案", "仓库路径", "字节数", "SHA-256", "与登记哈希一致"], archive_rows)
     )
     lines.append("")
     lines.append("来源链接：")
@@ -61,7 +62,7 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
     lines.append("输出文件（写入 `data/processed/risawoz/`，已被 `.gitignore` 排除）：")
     lines.append("")
     lines.append(
-        _table(
+        table(
             ["文件", "行数", "SHA-256"],
             [
                 [name, info["lines"], f"`{info['sha256']}`"]
@@ -71,7 +72,8 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
     )
     lines.append("")
     lines.append(
-        "复现命令：`python experiments/nlp/prepare_risawoz.py --source-zip data/raw/source-data.zip "
+        "复现命令：`python experiments/nlp/prepare_risawoz.py "
+        "--source-zip data/raw/source-data.zip "
         "--nlu-zip data/raw/task1-data-NLU.zip --output-dir data/processed/risawoz "
         "--report docs/risawoz-data-audit.md --seed "
         f"{manifest['seed']}`"
@@ -81,7 +83,7 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
     lines.append("## 2. 清洗前计数复核与口径差异")
     lines.append("")
     count_rows = []
-    for split in SPLITS:
+    for split in SPLIT_ORDER:
         stats = manifest["splits"][split]
         count_rows.append(
             [
@@ -93,8 +95,14 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
             ]
         )
     lines.append(
-        _table(
-            ["划分", "预期轮数（调研口径）", "实测轮数", "复核结论", "若额外要求对话 domains 含火车"],
+        table(
+            [
+                "划分",
+                "预期轮数（调研口径）",
+                "实测轮数",
+                "复核结论",
+                "若额外要求对话 domains 含火车",
+            ],
             count_rows,
         )
     )
@@ -103,12 +111,13 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
         "口径说明：目标用户轮按 `user_actions` 中至少一项动作领域为“火车”筛选（不含系统发言），"
         "与 `docs/dataset-review.md` 的记录一致。"
     )
-    for split in SPLITS:
+    for split in SPLIT_ORDER:
         stats = manifest["splits"][split]
         delta = stats["pre_clean_target_turns"] - stats["dialog_domain_filtered_target_turns"]
         if delta:
             lines.append(
-                f"- `{split}`：若再要求对话 `domains` 含“火车”，少 {delta} 轮；这些轮位于非火车领域对话中，"
+                f"- `{split}`：若再要求对话 `domains` 含“火车”，少 {delta} 轮；"
+                "这些轮位于非火车领域对话中，"
                 "但用户动作标注为火车领域，按调研口径仍纳入并在下方列出："
             )
             for example in stats["non_train_dialog_domain_examples"]:
@@ -117,14 +126,15 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
                     f"对话 domains={example['domains']}，原文“{example['utterance']}”，"
                     f"动作={example['actions']}"
                 )
-    if all(manifest["splits"][s]["matches_reference_counts"] for s in SPLITS):
+    if all(manifest["splits"][s]["matches_reference_counts"] for s in SPLIT_ORDER):
         lines.append(
             "- 结论：三个划分的清洗前目标轮数均与 5073 / 305 / 379 完全一致，未发现样本量偏差；"
             "处理不重新划分训练、验证、测试集。"
         )
     else:
         lines.append(
-            "- 结论：本报告输入不是完整官方划分（例如合成夹具），与 5073 / 305 / 379 的差异已如实列出，"
+            "- 结论：本报告输入不是完整官方划分（例如合成夹具），"
+            "与 5073 / 305 / 379 的差异已如实列出，"
             "正式数据复核需使用官方两个档案运行。"
         )
     lines.append("")
@@ -132,16 +142,20 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
     lines.append("## 3. 两套标注对齐方法与已知差异")
     lines.append("")
     lines.append(
-        "对齐不依赖单纯数组下标：NLU 包不带对话/轮次 ID，因此先按 NLU 条目的历史窗口重置点切分对话组，"
-        "按源对话顺序配对并以源 `dialogue_id` 绑定（数量异常时按首句文本证据做保序动态规划）；组内再按"
-        "归一化文本、历史最后一条可见消息对应的角色线索与动作语义做保序序列对齐，并允许对完全重排的条目"
-        "按精确文本与角色证据回收。候选配对后逐轮复核：用户角色历史窗口必须等于此前可见消息的后缀、"
-        "WordPiece 解码文本必须可回溯到原文、原始动作与 NLU 动作规范化后语义一致、BIO 标记合法且区间可"
-        "回读原文。任一不满足即按原因隔离，不静默当作 O 或按位置硬配。"
+        "对齐不依赖单纯数组下标：NLU 包不带对话/轮次 ID，"
+        "因此先按 NLU 条目的历史窗口重置点切分对话组，"
+        "按源对话顺序配对并以源 `dialogue_id` 绑定"
+        "（数量异常时按首句文本证据做保序动态规划）；组内再按"
+        "归一化文本、历史最后一条可见消息对应的角色线索与动作语义做保序序列对齐，"
+        "并允许对完全重排的条目按精确文本与角色证据回收。"
+        "候选配对后逐轮复核：用户角色历史窗口必须等于此前可见消息的后缀、"
+        "WordPiece 解码文本必须可回溯到原文、原始动作与 NLU 动作规范化后语义一致、"
+        "BIO 标记合法且区间可回读原文。"
+        "任一不满足即按原因隔离，不静默当作 O 或按位置硬配。"
     )
     lines.append("")
     alignment_rows = []
-    for split in SPLITS:
+    for split in SPLIT_ORDER:
         stats = manifest["splits"][split]
         alignment = stats["alignment"]
         action = stats["action_alignment"]
@@ -163,7 +177,7 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
             ]
         )
     lines.append(
-        _table(
+        table(
             [
                 "划分",
                 "目标轮",
@@ -186,7 +200,7 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
     lines.append("对齐诊断（对话组与条目）：")
     lines.append("")
     diag_rows = []
-    for split in SPLITS:
+    for split in SPLIT_ORDER:
         alignment = manifest["splits"][split]["alignment"]
         diag_rows.append(
             [
@@ -201,7 +215,7 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
             ]
         )
     lines.append(
-        _table(
+        table(
             [
                 "划分",
                 "源对话数",
@@ -218,16 +232,19 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
     lines.append("")
     wordpiece = manifest["known_investigations"]["wordpiece_raw_join_mismatches"]
     lines.append(
-        "已知文本差异核查：`docs/dataset-review.md` 提到训练集有 3 条忽略空白与大小写后仍不匹配的火车"
-        f"用户轮。本次完整复核发现目标轮中“原始 token 直接拼接”与原文不一致共 {wordpiece['total']} 条"
+        "已知文本差异核查：`docs/dataset-review.md` 提到训练集有 3 条忽略空白与大小写后"
+        "仍不匹配的火车"
+        f"用户轮。本次完整复核发现目标轮中“原始 token 直接拼接”与原文不一致共 "
+        f"{wordpiece['total']} 条"
         f"（train/dev/test = {wordpiece['by_split']['train']}/{wordpiece['by_split']['dev']}/"
-        f"{wordpiece['by_split']['test']}），全部来自 NLU 分词器的小写化与 WordPiece `##` 续接标记；"
+        f"{wordpiece['by_split']['test']}），全部来自 NLU 分词器的小写化与 "
+        "WordPiece `##` 续接标记；"
         "按 WordPiece 规则解码并比较后全部可回溯原文，因此不作错配隔离。样例："
     )
     lines.append("")
     if wordpiece["examples"]:
         lines.append(
-            _table(
+            table(
                 ["划分", "对话", "轮次", "原文", "原始拼接", "WordPiece 解码"],
                 [
                     [
@@ -261,7 +278,7 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
             f"{manifest['splits'][split]['source_action_attrs_without_bio_tag_turns']} 轮、"
             f"BIO 有而源动作无 "
             f"{manifest['splits'][split]['bio_tag_attrs_without_source_action_turns']} 轮"
-            for split in SPLITS
+            for split in SPLIT_ORDER
         )
         + "。源动作常含上下文继承或隐式槽位值，NLU BIO 只覆盖当前句显式片段，"
         "这些差异作为注释现象记录，不将缺失片段静默视为 O，也不改标其余合法边界。"
@@ -281,10 +298,10 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
     lines.append("")
     lines.append("各标签支持数（支持该标签的轮数，清洗前 / 清洗后）：")
     lines.append("")
-    lines.append(_support_table(manifest))
+    lines.append(support_table(manifest))
     lines.append("")
     masked_rows = []
-    for split in SPLITS:
+    for split in SPLIT_ORDER:
         stats = manifest["splits"][split]
         masked_rows.append(
             [
@@ -296,7 +313,7 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
             ]
         )
     lines.append(
-        _table(
+        table(
             [
                 "划分",
                 "屏蔽分类损失（清洗前）",
@@ -311,7 +328,7 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
     lines.append("GREETING 与 GENERAL 审计及冻结决定（保留两者为标签）：")
     lines.append("")
     gg_rows = []
-    for split in SPLITS:
+    for split in SPLIT_ORDER:
         audit = manifest["greeting_general_audit"][split]
         co = audit["cooccurrence"]
         gg_rows.append(
@@ -329,7 +346,7 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
             ]
         )
     lines.append(
-        _table(
+        table(
             [
                 "划分",
                 "目标轮",
@@ -350,8 +367,10 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
     lines.append(
         f"判定依据：训练集 GREETING 出现于 {train_audit['greeting_turns']} 轮、GENERAL 出现于 "
         f"{train_audit['general_turns']} 轮；原始 `user_actions` 与 NLU 动作数组规范化语义一致，"
-        "且两者在验证/测试划分也有稳定支持。Greeting/General 的动作领域若为“通用”则按“不同领域动作不能"
-        "成为火车标签”排除（上表最后一列），未知动作不并入 GENERAL。因此冻结为独立标签，映射版本固定；"
+        "且两者在验证/测试划分也有稳定支持。"
+        "Greeting/General 的动作领域若为“通用”则按“不同领域动作不能"
+        "成为火车标签”排除（上表最后一列），未知动作不并入 GENERAL。"
+        "因此冻结为独立标签，映射版本固定；"
         "不因稀有动作另建标签。"
     )
     general_only_examples = train_audit["general_only_examples"]
@@ -364,7 +383,7 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
     unknown_keys = sorted(
         {
             key
-            for split in SPLITS
+            for split in SPLIT_ORDER
             for key in list(manifest["splits"][split]["unknown_action_occurrences_before"])
             + list(manifest["splits"][split]["unknown_action_turns_after"])
         }
@@ -379,12 +398,17 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
                 + [
                     f"{manifest['splits'][s]['unknown_action_occurrences_before'].get(key, 0)} / "
                     f"{manifest['splits'][s]['unknown_action_turns_after'].get(key, 0)}"
-                    for s in SPLITS
+                    for s in SPLIT_ORDER
                 ]
             )
         lines.append(
-            _table(
-                ["动作键（act|domain|attr）", "train 出现次数 / 清洗后轮数", "dev 同左", "test 同左"],
+            table(
+                [
+                    "动作键（act|domain|attr）",
+                    "train 出现次数 / 清洗后轮数",
+                    "dev 同左",
+                    "test 同左",
+                ],
                 unknown_rows,
             )
         )
@@ -394,7 +418,7 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
     non_train_keys = sorted(
         {
             key
-            for split in SPLITS
+            for split in SPLIT_ORDER
             for key in manifest["splits"][split]["non_train_action_occurrences_before"]
         }
     )
@@ -402,13 +426,13 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
         lines.append("目标轮中出现的非火车领域动作（忽略，不作为火车标签）：")
         lines.append("")
         lines.append(
-            _table(
-                ["动作键（act|domain|attr）"] + [f"{s} 出现次数" for s in SPLITS],
+            table(
+                ["动作键（act|domain|attr）"] + [f"{s} 出现次数" for s in SPLIT_ORDER],
                 [
                     [f"`{key}`"]
                     + [
                         manifest["splits"][s]["non_train_action_occurrences_before"].get(key, 0)
-                        for s in SPLITS
+                        for s in SPLIT_ORDER
                     ]
                     for key in non_train_keys
                 ],
@@ -416,7 +440,8 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
         )
         lines.append("")
     lines.append(
-        "槽位标签：`O` 加 `DEPARTURE`、`DESTINATION`、`DATE`、`TRAIN_TYPE`、`SEAT_TYPE` 五类的 B/I，"
+        "槽位标签：`O` 加 `DEPARTURE`、`DESTINATION`、`DATE`、`TRAIN_TYPE`、"
+        "`SEAT_TYPE` 五类的 B/I，"
         "共 11 类，冻结版本 `"
         + manifest["frozen_labels"]["bio_label_version"]
         + "`；顺序为：`"
@@ -426,7 +451,7 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
     )
     lines.append("")
     entity_rows = []
-    for split in SPLITS:
+    for split in SPLIT_ORDER:
         stats = manifest["splits"][split]
         entity_rows.append(
             [split]
@@ -437,7 +462,7 @@ def render_audit_report(manifest: dict[str, Any]) -> str:
             + [stats["slot_all_o_after"]]
         )
     lines.append(
-        _table(
+        table(
             ["划分"] + list(manifest["frozen_labels"]["entity_types"]) + ["全 O 序列样本"],
             entity_rows,
         )

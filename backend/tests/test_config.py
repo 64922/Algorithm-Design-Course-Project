@@ -17,6 +17,26 @@ def test_defaults_are_local_and_safe() -> None:
     assert settings.database_url.startswith("sqlite:///")
     assert settings.database_url.endswith("artifacts/database/railmind.db")
     assert Path(settings.frontend_dist) == PROJECT_ROOT / "frontend" / "dist"
+    assert Path(settings.nlp_model_dir) == PROJECT_ROOT / "artifacts" / "models" / "nlp"
+    assert (
+        Path(settings.knowledge_index_dir)
+        == PROJECT_ROOT / "artifacts" / "indexes" / "knowledge"
+    )
+    assert Path(settings.speech_model_dir) == PROJECT_ROOT / "artifacts" / "models" / "speech"
+
+
+def test_loads_artifact_directory_overrides(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("RAILMIND_NLP_MODEL_DIR", str(tmp_path / "nlp"))
+    monkeypatch.setenv("RAILMIND_KNOWLEDGE_INDEX_DIR", str(tmp_path / "index"))
+    monkeypatch.setenv("RAILMIND_SPEECH_MODEL_DIR", str(tmp_path / "speech"))
+
+    settings = Settings(_env_file=None)
+
+    assert settings.nlp_model_dir == tmp_path / "nlp"
+    assert settings.knowledge_index_dir == tmp_path / "index"
+    assert settings.speech_model_dir == tmp_path / "speech"
 
 
 def test_loads_documented_environment_variables_without_exposing_secrets(
