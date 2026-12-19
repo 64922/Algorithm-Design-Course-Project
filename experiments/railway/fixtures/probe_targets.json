@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "note": "未认证可达性探测目标清单。所有请求均不携带 appkey/AppCode/Authorization，不消耗任何账号配额；只验证 DNS/TLS/HTTP 可达性与缺少凭据时的错误分类。",
+  "targets": [
+    {
+      "id": "jisu_station2s_no_auth",
+      "candidate_id": "jisuapi_official",
+      "platform": "jisuapi",
+      "name": "极速数据 站站查询 未带 appkey",
+      "method": "GET",
+      "url": "https://api.jisuapi.com/train/station2s",
+      "params": {"start": "武汉", "end": "上海", "ishigh": "0"},
+      "auth_note": "不带 appkey"
+    },
+    {
+      "id": "jisu_line_no_auth",
+      "candidate_id": "jisuapi_official",
+      "platform": "jisuapi",
+      "name": "极速数据 车次经停查询 未带 appkey",
+      "method": "GET",
+      "url": "https://api.jisuapi.com/train/line",
+      "params": {"trainno": "G34"},
+      "auth_note": "不带 appkey"
+    },
+    {
+      "id": "jisu_ticket_no_auth",
+      "candidate_id": "jisuapi_official",
+      "platform": "jisuapi",
+      "name": "极速数据 余票查询 未带 appkey",
+      "method": "GET",
+      "url": "https://api.jisuapi.com/train/ticket",
+      "params": {"start": "武汉", "end": "上海", "date": "2026-12-25"},
+      "auth_note": "不带 appkey"
+    },
+    {
+      "id": "jisu_ticket_empty_appkey",
+      "candidate_id": "jisuapi_official",
+      "platform": "jisuapi",
+      "name": "极速数据 余票查询 空 appkey",
+      "method": "GET",
+      "url": "https://api.jisuapi.com/train/ticket",
+      "params": {"appkey": "", "start": "武汉", "end": "上海", "date": "2026-12-25"},
+      "auth_note": "appkey 为空字符串，不含真实凭据"
+    },
+    {
+      "id": "ali_juhe_query_no_auth",
+      "candidate_id": "aliyun_cmapi00071761",
+      "platform": "aliyun_market",
+      "name": "阿里云市场 聚合数据 列车站到站时刻表 未带 AppCode",
+      "method": "GET",
+      "url": "https://trainss.market.alicloudapi.com/fapigw/train/query",
+      "params": {"search_type": "1", "departure_station": "武汉", "arrival_station": "上海", "date": "2026-12-25"},
+      "auth_note": "不带 Authorization/AppCode"
+    },
+    {
+      "id": "ali_jisu_ticket_no_auth",
+      "candidate_id": "aliyun_cmapi011240",
+      "platform": "aliyun_market",
+      "name": "阿里云市场 极速数据 余票查询 未带 AppCode",
+      "method": "GET",
+      "url": "https://jisutrain.market.alicloudapi.com/train/ticket",
+      "params": {"start": "武汉", "end": "上海", "date": "2026-12-25"},
+      "auth_note": "不带 Authorization/AppCode"
+    },
+    {
+      "id": "ali_lianhua_ticket_no_auth",
+      "candidate_id": "aliyun_cmapi00071389",
+      "platform": "aliyun_market",
+      "name": "阿里云市场 怜花数科 火车票查询 未带 AppCode",
+      "method": "POST",
+      "url": "https://lhhcpcx.market.alicloudapi.com/train-query/ticket",
+      "body_params": {"start": "武汉", "end": "上海", "ishigh": "0", "date": "2026-12-25"},
+      "auth_note": "不带 Authorization/AppCode"
+    },
+    {
+      "id": "ali_jumei_ticket_no_auth",
+      "candidate_id": "aliyun_cmapi00071386",
+      "platform": "aliyun_market",
+      "name": "阿里云市场 聚美智数 火车票查询 未带 AppCode",
+      "method": "POST",
+      "url": "https://jmhccx.market.alicloudapi.com/train-query/ticket",
+      "body_params": {"start": "武汉", "end": "上海", "ishigh": "0", "date": "2026-12-25"},
+      "auth_note": "不带 Authorization/AppCode"
+    },
+    {
+      "id": "ali_chengshu_ticket_no_auth",
+      "candidate_id": "aliyun_cmapi00073741",
+      "platform": "aliyun_market",
+      "name": "阿里云市场 诚数科技 火车票查询 未带 AppCode",
+      "method": "GET",
+      "url": "https://hcpcx.market.alicloudapi.com/v3/train_ticket/query",
+      "params": {"start": "武汉", "end": "上海", "isHigh": "0", "date": "2026-12-25"},
+      "auth_note": "不带 Authorization/AppCode"
+    },
+    {
+      "id": "ali_wangji_stops_no_auth",
+      "candidate_id": "aliyun_cmapi00076579",
+      "platform": "aliyun_market",
+      "name": "阿里云市场 网极 经停站查询 未带 AppCode",
+      "method": "GET",
+      "url": "https://trainapi.market.alicloudapi.com/stops",
+      "params": {"from": "武汉", "to": "上海", "date": "2026-12-25", "train_no": "G1"},
+      "auth_note": "不带 Authorization/AppCode"
+    }
+  ]
+}

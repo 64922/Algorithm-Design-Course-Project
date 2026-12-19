@@ -1,0 +1,625 @@
+{
+  "schema_version": 1,
+  "retrieved_at": "2026-12-20",
+  "retrieved_at_note": "北京时间 2026-12-20 01:10-01:23 通过官网/阿里云市场商品页与未认证可达性探测核对；未登录、未注册、未购买任何服务。",
+  "budget_cap_fen": 3000,
+  "deepseek_note": "铁路 API 预算上限 30 元（3000 分）；DeepSeek 费用另计，不在本预算内。",
+  "candidates": [
+    {
+      "id": "jisuapi_official",
+      "name": "极速数据 火车查询（官方站）",
+      "platform": "jisuapi",
+      "provider": "杭州极速互联科技有限公司",
+      "product_url": "https://www.jisuapi.com/api/train/",
+      "docs_urls": [
+        {
+          "url": "https://www.jisuapi.com/api/train/",
+          "label": "火车查询 API 文档、返回字段、错误码、计次套餐"
+        },
+        {
+          "url": "https://www.jisuapi.com/vip/",
+          "label": "会员等级与免费接口说明"
+        }
+      ],
+      "retrieved_at": "2026-12-20",
+      "claim_12306_sync": "页面声称“数据和12306同步”，未提供可复核的同步频率或官方授权说明；实际准确性未验证。",
+      "personal_availability": {
+        "status": "DOCUMENTED_ONLY",
+        "documented": "公开页面可直接阅读文档；页面有“立即申请”和“申请就送50次”提示，需注册极速数据账号并在线申请接口。静态注册页仅展示用户协议，未展示个人实名/手机号/邮箱等具体校验字段；未实际注册，个人可用性未实测。",
+        "blocked_by": ["未注册账号", "未申请 appkey", "未购买套餐"]
+      },
+      "auth": {
+        "type": "appkey_query",
+        "documented_methods": ["GET", "POST"],
+        "parameter": "appkey"
+      },
+      "endpoints": [
+        {
+          "id": "station2s",
+          "name": "站站查询",
+          "method": "GET/POST",
+          "url": "https://api.jisuapi.com/train/station2s",
+          "request_params": {
+            "appkey": "string, 必填（鉴权）",
+            "start": "string, 必填, 出发",
+            "end": "string, 必填, 到达",
+            "ishigh": "int, 可选, 是否高铁",
+            "date": "string, 可选, 时间"
+          },
+          "documented_response_fields": [
+            "trainno", "type", "station", "endstation", "departuretime", "arrivaltime",
+            "sequenceno", "costtime", "distance", "isend",
+            "pricesw", "pricetd", "pricegr1", "pricegr2", "pricerw1", "pricerw2",
+            "priceyw1", "priceyw2", "priceyw3", "priceyd", "priceed", "pricerz",
+            "priceyz", "typename", "day", "pricewz", "priceqt", "pricedw", "pricedw1"
+          ],
+          "has_station_code": false,
+          "has_stops": false,
+          "has_availability": false
+        },
+        {
+          "id": "line",
+          "name": "车次查询（经停站）",
+          "method": "GET",
+          "url": "https://api.jisuapi.com/train/line",
+          "request_params": {
+            "appkey": "string, 必填（鉴权）",
+            "trainno": "string, 必填, 车次",
+            "date": "string, 可选, 时间"
+          },
+          "documented_response_fields": [
+            "result.trainno", "result.type", "result.list[].sequenceno", "result.list[].station",
+            "result.list[].day", "result.list[].arrivaltime", "result.list[].departuretime",
+            "result.list[].stoptime", "result.list[].costtime", "result.list[].distance",
+            "result.list[].isend", "result.list[].price*", "result.list[].startstation",
+            "result.list[].endstation", "result.list[].date", "result.list[].typename"
+          ],
+          "has_station_code": false,
+          "has_stops": true,
+          "has_availability": false
+        },
+        {
+          "id": "ticket",
+          "name": "余票查询",
+          "method": "GET/POST",
+          "url": "https://api.jisuapi.com/train/ticket",
+          "request_params": {
+            "appkey": "string, 必填（鉴权）",
+            "start": "string, 必填, 出发",
+            "end": "string, 必填, 到达",
+            "date": "string, 必填, 时间"
+          },
+          "documented_response_fields": [
+            "trainno", "type", "departstation", "terminalstation", "station", "endstation",
+            "day", "departuretime", "arrivaltime", "costtime",
+            "numsw", "numtd", "numyd", "numed", "numrz", "numyz", "numgr", "numrw",
+            "numyw", "numwz", "numqt",
+            "typename", "distance", "isend", "sequenceno",
+            "stationcode", "endstationcode", "departstationcode", "terminalstationcode",
+            "startdate",
+            "pricesw", "pricetd", "pricegr1", "pricegr2", "pricerw1", "pricerw2",
+            "priceyw1", "priceyw2", "priceyw3", "priceyd", "priceed", "pricerz",
+            "priceyz", "pricewz", "priceqt", "pricedw", "pricedw1",
+            "numgr1", "numgr2", "numrw1", "numrw2", "numyw1", "numyw2", "numyw3",
+            "numdw", "numdw1"
+          ],
+          "has_station_code": true,
+          "has_stops": false,
+          "has_availability": true,
+          "availability_semantics_documented": "参数表仅给出“数量”类字段名；官方 JSON 示例出现数字字符串、'无'、'--'，未给出完整取值图例。映射实现按 数字=余票数、'无'=0、'--'=未提供该席别、其他未知。"
+        }
+      ],
+      "pricing": {
+        "free_trial": {"name": "免费套餐", "calls": 50, "price_fen": 0, "note": "申请就送50次，0.00元，≈0元/次"},
+        "packages": [
+          {"name": "免费套餐", "calls": 50, "price_fen": 0, "note": "页面计次套餐表"},
+          {"name": "Level3", "calls": 50000, "price_fen": 75000, "note": "750.00元，≈0.015元/次"},
+          {"name": "Level4", "calls": 100000, "price_fen": 100000, "note": "1000.00元，≈0.01元/次"}
+        ],
+        "membership_note": "VIP 会员（白银 75 元/季起、钻石 225 元/季起）与接口计次套餐分开展示，页面未说明购买会员是否抵扣本接口套餐。"
+      },
+      "documented_errors": {
+        "api": {
+          "201": "车次为空",
+          "202": "始发站或到达站为空",
+          "203": "没有信息"
+        },
+        "system": {
+          "101": "APPKEY为空或不存在",
+          "102": "APPKEY已过期",
+          "103": "APPKEY无请求此数据权限",
+          "104": "请求超过次数限制",
+          "105": "IP被禁止",
+          "106": "IP请求超过限制",
+          "107": "接口维护中",
+          "108": "接口已停用"
+        }
+      },
+      "limitations": [
+        "station2s 与 line 接口文档未返回站码；站码仅在 ticket 接口参数表中列出。",
+        "官方余票查询示例省略了参数表中的 stationcode/price* 字段，实际响应是否总是包含未验证。",
+        "costtime 格式在三个示例中不一致：station2s 为“5时49分”，ticket 为“06:40”，line 为分钟数字。",
+        "站站查询示例中 isend 在参数表写 int、示例为字符串 \"1\"，price 不可用值为 \"0.0\" 或空字符串。",
+        "没有明确的旅客人数入参；多人查询需客户端读取余票数量或状态后自行判断。",
+        "未提供正式 SLA；页面“数据和12306同步”为文档声称，未独立核验。",
+        "付费计次最低档 750 元超过 30 元预算上限；仅免费 50 次或阿里云市场同源低价套餐在预算内。"
+      ]
+    },
+    {
+      "id": "aliyun_cmapi00071761",
+      "name": "【聚合数据】12306火车票查询-火车时刻查询",
+      "platform": "aliyun_market",
+      "provider": "天聚地合（苏州）科技股份有限公司",
+      "marketplace_product_id": "cmapi00071761",
+      "product_url": "https://market.aliyun.com/detail/cmapi00071761",
+      "docs_urls": [
+        {
+          "url": "https://market.aliyun.com/detail/cmapi00071761",
+          "label": "阿里云市场商品页（请求参数、价格、认证方式；文档标签页依赖登录态/动态加载）"
+        }
+      ],
+      "retrieved_at": "2026-12-20",
+      "marketplace_signals": {
+        "listed_on": "2025-09-10",
+        "orders_last_180d": 86,
+        "response_ms_last_7d": 731.89,
+        "sla_last_month": 0.98,
+        "rating": 0,
+        "reviews": 0
+      },
+      "personal_availability": {
+        "status": "DOCUMENTED_ONLY",
+        "documented": "阿里云市场公开展示，支持 API 调试、APPCODE 或 AppKey & AppSecret 认证；页面提供“免费试用 10 次 / 30 天”和“立即购买”。需登录阿里云账号并订购/开通后获取认证；未注册、未登录、未订购，个人可用性未实测。",
+        "blocked_by": ["未登录阿里云账号", "未开通免费试用或购买套餐", "未获取 AppCode/AppKey"]
+      },
+      "auth": {
+        "type": "aliyun_market",
+        "documented_methods": ["APPCODE", "AppKey & AppSecret"],
+        "headers": ["Authorization: APPCODE <appcode>（简单身份认证）", "X-Ca-Key/X-Ca-Signature（签名认证）"]
+      },
+      "endpoints": [
+        {
+          "id": "train_query",
+          "name": "列车站到站时刻表",
+          "method": "GET",
+          "url": "https://trainss.market.alicloudapi.com/fapigw/train/query",
+          "request_params": {
+            "search_type": "string, 必填, 1-通过站点名称，2-通过站点编码",
+            "departure_station": "string, 必填, 出发站, 示例 北京、VNP",
+            "arrival_station": "string, 必填, 到达站, 示例 北京、OHH",
+            "date": "string, 必填, 出发日期（仅允许15天内的日期）, 示例 2025-06-18",
+            "filter": "string, 可选, 车次筛选 G/D/Z/T/K/O/F/S",
+            "enable_booking": "string, 可选, 默认 1；1-仅返回可预定班次，2-所有",
+            "departure_time_range": "string, 可选, 凌晨/上午/下午/晚上"
+          },
+          "documented_response_fields": null,
+          "response_fields_note": "公开商品页仅展示请求参数、认证和调用地址；响应字段/示例位于需交互或登录的“成功响应/失败响应”标签，未在本次验证中取得，不能据此声称字段完整。",
+          "has_station_code": "request_side only (search_type=2 accepts station code; no code lookup endpoint shown)",
+          "has_stops": "description claims 经停站点查询, but only one endpoint shown",
+          "has_availability": "description claims 余票检查; response fields not visible"
+        }
+      ],
+      "pricing": {
+        "free_trial": {"name": "免费试用", "calls": 10, "price_fen": 0, "valid_days": 30},
+        "packages": [
+          {"name": "【试用套餐】2元/100次", "calls": 100, "price_fen": 200},
+          {"name": "【体验价】99元/4000次", "calls": 4000, "price_fen": 9900},
+          {"name": "【优惠价】499元/25000次", "calls": 25000, "price_fen": 49900},
+          {"name": "【采购价】2999元/200000次", "calls": 200000, "price_fen": 299900}
+        ]
+      },
+      "documented_errors": {
+        "note": "该商品公开页未展示错误码表；阿里云市场通用网关错误以探测为准。"
+      },
+      "limitations": [
+        "出发日期仅允许 15 天内。",
+        "商品页未展示响应字段表和成功/失败示例；字段映射未验证。",
+        "描述声称含经停站点和余票检查，但公开调试区仅见一个 /fapigw/train/query 接口。",
+        "按站点编码查询依赖外部提供三字码；未提供站点/城市解析接口。",
+        "站码示例 arrival_station 写“OHH”，未核实其对应站点。"
+      ]
+    },
+    {
+      "id": "aliyun_cmapi011240",
+      "name": "【极速数据】火车票查询_火车查询_火车车次_火车车站查询",
+      "platform": "aliyun_market",
+      "provider": "杭州网尚科技有限公司",
+      "marketplace_product_id": "cmapi011240",
+      "product_url": "https://market.aliyun.com/detail/cmapi011240",
+      "docs_urls": [
+        {
+          "url": "https://market.aliyun.com/detail/cmapi011240",
+          "label": "阿里云市场商品页（余票查询接口参数、错误码、价格；另含站站/车次接口标签）"
+        },
+        {
+          "url": "https://www.jisuapi.com/api/train/",
+          "label": "同源极速数据官方文档（字段与示例参照）"
+        }
+      ],
+      "retrieved_at": "2026-12-20",
+      "marketplace_signals": {
+        "listed_on": "2019-05-06",
+        "orders_last_180d": 192,
+        "response_ms_last_7d": 350.63,
+        "sla_last_month": 1.0,
+        "rating": 4.69,
+        "reviews": 32
+      },
+      "personal_availability": {
+        "status": "DOCUMENTED_ONLY",
+        "documented": "阿里云市场公开展示，免费试用 50 次 / 30 天，付费 2 元/100 次起；需阿里云账号登录开通并获取 AppCode/AppKey。未开通，个人可用性未实测。",
+        "blocked_by": ["未登录阿里云账号", "未开通免费试用或购买套餐", "未获取 AppCode/AppKey"]
+      },
+      "auth": {
+        "type": "aliyun_market",
+        "documented_methods": ["APPCODE", "AppKey & AppSecret"],
+        "headers": ["Authorization: APPCODE <appcode>（简单身份认证）", "X-Ca-Key/X-Ca-Signature（签名认证）"]
+      },
+      "endpoints": [
+        {
+          "id": "ticket",
+          "name": "余票查询接口",
+          "method": "ANY",
+          "url": "https://jisutrain.market.alicloudapi.com/train/ticket",
+          "request_params": {
+            "start": "string, 必填, 出发, 示例 杭州",
+            "end": "string, 必填, 到达, 示例 北京",
+            "date": "string, 必填, 时间, 示例 2015-10-20"
+          },
+          "documented_response_fields": "商品页正文未逐项列出；与极速数据官方 /train/ticket 同源，字段参照官方文档，实际网关响应未验证。",
+          "has_station_code": "expected via same upstream (ticket stationcode fields) but gateway response unverified",
+          "has_stops": "tab shows 车次查询接口; response unverified",
+          "has_availability": "expected via same upstream num* fields; gateway response unverified"
+        }
+      ],
+      "pricing": {
+        "free_trial": {"name": "免费试用", "calls": 50, "price_fen": 0, "valid_days": 30},
+        "packages": [
+          {"name": "2元/100次", "calls": 100, "price_fen": 200},
+          {"name": "250元/10000次", "calls": 10000, "price_fen": 25000},
+          {"name": "400元/20000次", "calls": 20000, "price_fen": 40000},
+          {"name": "750元/50000次", "calls": 50000, "price_fen": 75000},
+          {"name": "1000元/100000次", "calls": 100000, "price_fen": 100000}
+        ]
+      },
+      "documented_errors": {
+        "gateway": {
+          "Quota Exhausted": "403 调用次数已用完",
+          "Quota Expired": "403 购买次数已过期",
+          "Unauthorized": "403 未授权",
+          "Invalid AppCode": "400 AppCode错误",
+          "Empty Signature": "401 签名为空",
+          "Invalid AppKey": "400 AppKey错误"
+        },
+        "reference": "https://help.aliyun.com/document_detail/43906.html"
+      },
+      "limitations": [
+        "商品页正文/商品说明区在抓取文本中为空或仅图片，返回字段需回落到官方站文档；网关实际字段顺序/取值类型未验证。",
+        "与极速数据官方站同源，不构成独立第二数据源。",
+        "付费 2 元/100 次在 30 元预算内，但未购买。"
+      ]
+    },
+    {
+      "id": "aliyun_cmapi00071389",
+      "name": "火车票查询-火车时刻查询-列车时刻查询-火车车次查询-火车查询-火车车站查询（怜花数科）",
+      "platform": "aliyun_market",
+      "provider": "杭州怜花科技有限公司",
+      "marketplace_product_id": "cmapi00071389",
+      "product_url": "https://market.aliyun.com/detail/cmapi00071389",
+      "docs_urls": [
+        {
+          "url": "https://market.aliyun.com/detail/cmapi00071389",
+          "label": "阿里云市场商品页（请求参数、价格；响应字段区未展示）"
+        }
+      ],
+      "retrieved_at": "2026-12-20",
+      "marketplace_signals": {
+        "listed_on": "2025-08-01",
+        "orders_last_180d": 430,
+        "response_ms_last_7d": 1042.98,
+        "sla_last_month": 1.0,
+        "rating": 5,
+        "reviews": 1
+      },
+      "personal_availability": {
+        "status": "DOCUMENTED_ONLY",
+        "documented": "阿里云市场公开展示，支持 APPCODE 或 AppKey & AppSecret，免费试用 50 次 / 30 天，测试专享 2 元、3 元/100 次；需登录阿里云账号开通。未开通，个人可用性未实测。",
+        "blocked_by": ["未登录阿里云账号", "未开通免费试用或购买套餐", "未获取 AppCode/AppKey"]
+      },
+      "auth": {
+        "type": "aliyun_market",
+        "documented_methods": ["APPCODE", "AppKey & AppSecret"],
+        "headers": ["Authorization: APPCODE <appcode>（简单身份认证）", "X-Ca-Key/X-Ca-Signature（签名认证）"]
+      },
+      "endpoints": [
+        {
+          "id": "ticket",
+          "name": "火车票查询",
+          "method": "POST",
+          "url": "https://lhhcpcx.market.alicloudapi.com/train-query/ticket",
+          "request_params": {
+            "start": "string, 必填, 出发站，如 杭州东",
+            "end": "string, 必填, 到达站，如 上海南",
+            "ishigh": "string, 可选, 是否高铁 0/1",
+            "date": "string, 可选, yyyy-MM-dd，默认当天"
+          },
+          "request_location": "文档标为 Body 参数",
+          "documented_response_fields": null,
+          "response_fields_note": "商品说明/响应字段区在抓取文本中为空或图片，未取得字段表或示例。",
+          "has_station_code": "unverified (no response fields shown)",
+          "has_stops": "tab 名称为 过站停留信息查询，但其 URL/参数/字段未在本次抓取中展开",
+          "has_availability": "description claims 余票; response fields not shown"
+        }
+      ],
+      "pricing": {
+        "free_trial": {"name": "免费试用", "calls": 50, "price_fen": 0, "valid_days": 30},
+        "packages": [
+          {"name": "测试专享", "calls": null, "price_fen": 200, "note": "页面仅显示价格 2 元，未显示次数"},
+          {"name": "3 元/100 次", "calls": 100, "price_fen": 300},
+          {"name": "250 元/1 万次", "calls": 10000, "price_fen": 25000},
+          {"name": "400 元/2 万次", "calls": 20000, "price_fen": 40000},
+          {"name": "800 元/5 万次", "calls": 50000, "price_fen": 80000},
+          {"name": "1500 元/10 万次", "calls": 100000, "price_fen": 150000}
+        ]
+      },
+      "documented_errors": {
+        "note": "商品页未展示错误码；以阿里云市场网关探测为准。"
+      },
+      "limitations": [
+        "公开页未展示响应字段、错误码和字段示例，不能完成字段映射或准确性核对。",
+        "与聚美智数商品使用相同端点路径与参数命名（/train-query/ticket），疑似同上游；未验证是否同一服务商/数据源。",
+        "商品评分仅 1 条评论，样本不足。"
+      ]
+    },
+    {
+      "id": "aliyun_cmapi00071386",
+      "name": "【聚美智数】火车票查询-火车时刻查询-火车票余额-列车时刻查询-火车车次查询",
+      "platform": "aliyun_market",
+      "provider": "杭州安那其科技有限公司",
+      "marketplace_product_id": "cmapi00071386",
+      "product_url": "https://market.aliyun.com/detail/cmapi00071386",
+      "docs_urls": [
+        {
+          "url": "https://market.aliyun.com/detail/cmapi00071386",
+          "label": "阿里云市场商品页（请求参数、价格；响应字段区未展示）"
+        }
+      ],
+      "retrieved_at": "2026-12-20",
+      "marketplace_signals": {
+        "listed_on": "2025-08-01",
+        "orders_last_180d": 450,
+        "response_ms_last_7d": 854.84,
+        "sla_last_month": 1.0,
+        "rating": 5,
+        "reviews": 7
+      },
+      "personal_availability": {
+        "status": "DOCUMENTED_ONLY",
+        "documented": "阿里云市场公开展示，支持 APPCODE 或 AppKey & AppSecret，免费试用 50 次 / 30 天，测试/聚美特惠 2 元、3 元/100 次；需登录阿里云账号开通。未开通，个人可用性未实测。",
+        "blocked_by": ["未登录阿里云账号", "未开通免费试用或购买套餐", "未获取 AppCode/AppKey"]
+      },
+      "auth": {
+        "type": "aliyun_market",
+        "documented_methods": ["APPCODE", "AppKey & AppSecret"],
+        "headers": ["Authorization: APPCODE <appcode>（简单身份认证）", "X-Ca-Key/X-Ca-Signature（签名认证）"]
+      },
+      "endpoints": [
+        {
+          "id": "ticket",
+          "name": "火车票查询",
+          "method": "POST",
+          "url": "https://jmhccx.market.alicloudapi.com/train-query/ticket",
+          "request_params": {
+            "start": "string, 必填, 出发站，如 杭州东",
+            "end": "string, 必填, 到达站，如 上海南",
+            "ishigh": "string, 可选, 是否高铁 0/1",
+            "date": "string, 可选, yyyy-MM-dd，默认当天"
+          },
+          "request_location": "文档标为 Body 参数",
+          "documented_response_fields": null,
+          "response_fields_note": "商品说明/响应字段区在抓取文本中为空或图片，未取得字段表或示例。",
+          "has_station_code": "unverified (no response fields shown)",
+          "has_stops": "tab 名称为 过站停留信息查询，但其 URL/参数/字段未在本次抓取中展开",
+          "has_availability": "description claims 余票; response fields not shown"
+        }
+      ],
+      "pricing": {
+        "free_trial": {"name": "免费试用", "calls": 50, "price_fen": 0, "valid_days": 30},
+        "packages": [
+          {"name": "测试", "calls": null, "price_fen": 200, "note": "页面仅显示价格 2 元，未显示次数"},
+          {"name": "【聚美特惠】", "calls": null, "price_fen": 200, "note": "页面仅显示价格 2 元，未显示次数"},
+          {"name": "3元/100次", "calls": 100, "price_fen": 300},
+          {"name": "250元/1万次", "calls": 10000, "price_fen": 25000},
+          {"name": "400元/2万次", "calls": 20000, "price_fen": 40000},
+          {"name": "800元/5万次", "calls": 50000, "price_fen": 80000},
+          {"name": "1500元/10万次", "calls": 100000, "price_fen": 150000}
+        ]
+      },
+      "documented_errors": {
+        "note": "商品页未展示错误码；以阿里云市场网关探测为准。"
+      },
+      "limitations": [
+        "公开页未展示响应字段、错误码和字段示例。",
+        "与怜花数科商品使用相同端点路径与参数命名（/train-query/ticket），疑似同上游。",
+        "页面声称“直连官方 实时核验”，无独立佐证。"
+      ]
+    },
+    {
+      "id": "aliyun_cmapi00073741",
+      "name": "全国火车票车次时刻余票票价查询服务（诚数科技）",
+      "platform": "aliyun_market",
+      "provider": "贵州诚数科技有限公司",
+      "marketplace_product_id": "cmapi00073741",
+      "product_url": "https://market.aliyun.com/detail/cmapi00073741",
+      "docs_urls": [
+        {
+          "url": "https://market.aliyun.com/detail/cmapi00073741",
+          "label": "阿里云市场商品页（请求参数、字段表、错误码、价格）"
+        }
+      ],
+      "retrieved_at": "2026-12-20",
+      "marketplace_signals": {
+        "listed_on": "2026-04-24",
+        "orders_last_180d": 24,
+        "response_ms_last_7d": 1002.52,
+        "sla_last_month": 1.0,
+        "rating": 0,
+        "reviews": 0
+      },
+      "personal_availability": {
+        "status": "DOCUMENTED_ONLY",
+        "documented": "阿里云市场公开展示，支持 APPCODE 或 AppKey & AppSecret，免费试用 50 次 / 30 天，新客特惠 0.2 元、3 元/100 次、27 元/1000 次；需登录阿里云账号开通。未开通，个人可用性未实测。",
+        "blocked_by": ["未登录阿里云账号", "未开通免费试用或购买套餐", "未获取 AppCode/AppKey"]
+      },
+      "auth": {
+        "type": "aliyun_market",
+        "documented_methods": ["APPCODE", "AppKey & AppSecret"],
+        "headers": ["Authorization: APPCODE <appcode>（简单身份认证）", "X-Ca-Key/X-Ca-Signature（签名认证）"]
+      },
+      "endpoints": [
+        {
+          "id": "train_ticket_query",
+          "name": "火车票查询",
+          "method": "GET",
+          "url": "https://hcpcx.market.alicloudapi.com/v3/train_ticket/query",
+          "request_params": {
+            "start": "string, 必填, 出发站, 示例 杭州东",
+            "end": "string, 必填, 到达站, 示例 贵阳北",
+            "isHigh": "string, 可选, 是否是高铁 0/1",
+            "date": "string, 可选, yyyy-MM-dd，默认当天"
+          },
+          "documented_response_envelope": ["code", "message", "data.result", "data.description", "data.orderId", "data.detail"],
+          "documented_response_fields": [
+            "data.detail[].terminalstation_code", "data.detail[].is_start", "data.detail[].costtime",
+            "data.detail[].terminalstation", "data.detail[].departstation_code", "data.detail[].is_end",
+            "data.detail[].trainno", "data.detail[].type", "data.detail[].departuretime",
+            "data.detail[].sequenceno", "data.detail[].departstation", "data.detail[].trainno_uuid",
+            "data.detail[].station", "data.detail[].arrivaltime", "data.detail[].endstation",
+            "data.detail[].yz{price,num}", "data.detail[].wz{price,num}",
+            "data.detail[].rw{price,num,size{sp_price,xp_price}}",
+            "data.detail[].ze{price,num}", "data.detail[].swz{price,num}",
+            "data.detail[].yw{price,num,size{sp_price,zp_price,xp_price}}",
+            "data.detail[].zy{price,num}"
+          ],
+          "seat_classes_documented": {
+            "yz": "硬座",
+            "wz": "无座",
+            "rw": "软卧",
+            "ze": "二等座",
+            "swz": "商务座",
+            "yw": "硬卧",
+            "zy": "一等座"
+          },
+          "has_station_code": true,
+          "has_stops": false,
+          "has_availability": true,
+          "availability_semantics_documented": "余票字段 num 仅文档化三种取值：有=充足、无=无票、--=无席位；不提供具体张数，无法判断 2 人及以上是否满足。"
+        }
+      ],
+      "pricing": {
+        "free_trial": {"name": "免费试用", "calls": 50, "price_fen": 0, "valid_days": 30},
+        "packages": [
+          {"name": "新客特惠", "calls": null, "price_fen": 20, "note": "商品列表页标 ¥0.20/100次；详情页套餐表仅展示基础价格 0.2 元"},
+          {"name": "3元/100次", "calls": 100, "price_fen": 300},
+          {"name": "27元/1000次", "calls": 1000, "price_fen": 2700},
+          {"name": "52元/2000次", "calls": 2000, "price_fen": 5200},
+          {"name": "250元/1万次", "calls": 10000, "price_fen": 25000},
+          {"name": "400元/2万次", "calls": 20000, "price_fen": 40000},
+          {"name": "800元/5万次", "calls": 50000, "price_fen": 80000},
+          {"name": "1500元/10万次", "calls": 100000, "price_fen": 150000}
+        ]
+      },
+      "documented_errors": {
+        "business": {
+          "查询成功，有数据": "成功",
+          "查询成功，无数据": "无结果",
+          "400": "参数错误",
+          "609": "请求过于频繁，请稍后重试",
+          "606": "调用超限，请稍后再试",
+          "500": "系统维护，请稍后重试",
+          "610": "请求超时"
+        }
+      },
+      "limitations": [
+        "余票只有“有/无/--”三态，无具体数量，不能核验多人（>=2）同行余票。",
+        "站码 departstation_code/terminalstation_code 可用于查询过站停留信息，但商品页未展示独立经停查询接口。",
+        "字段表 doc 中 yw.size.sp_price 注释写“下铺价格”，与 xp/zp 命名及软卧 sp 注释（上铺）不一致，疑为文档笔误。",
+        "商品页未说明日期可查询范围；未实测。",
+        "字段表与错误码齐全，但未取得真实响应示例。"
+      ]
+    },
+    {
+      "id": "aliyun_cmapi00076579",
+      "name": "火车票查询API_火车经停站查询_余票查询接口（网极）",
+      "platform": "aliyun_market",
+      "provider": "西安网极网络科技有限公司",
+      "marketplace_product_id": "cmapi00076579",
+      "product_url": "https://market.aliyun.com/detail/cmapi00076579",
+      "docs_urls": [
+        {
+          "url": "https://market.aliyun.com/detail/cmapi00076579",
+          "label": "阿里云市场商品页（/stops 参数、商品说明、免责声明、价格）"
+        }
+      ],
+      "retrieved_at": "2026-12-20",
+      "marketplace_signals": {
+        "listed_on": "2026-12-15",
+        "orders_last_180d": 1,
+        "response_ms_last_7d": 1153.67,
+        "sla_last_month": 1.0,
+        "rating": 0,
+        "reviews": 0
+      },
+      "personal_availability": {
+        "status": "DOCUMENTED_ONLY",
+        "documented": "阿里云市场公开展示，支持 APPCODE 或 AppKey & AppSecret，免费试用 100 次 / 30 天，1000 次 9 元起；需登录阿里云账号开通。未开通，个人可用性未实测。",
+        "blocked_by": ["未登录阿里云账号", "未开通免费试用或购买套餐", "未获取 AppCode/AppKey"]
+      },
+      "auth": {
+        "type": "aliyun_market",
+        "documented_methods": ["APPCODE", "AppKey & AppSecret"],
+        "headers": ["Authorization: APPCODE <appcode>（简单身份认证）", "X-Ca-Key/X-Ca-Signature（签名认证）"]
+      },
+      "endpoints": [
+        {
+          "id": "stops",
+          "name": "火车经停站查询",
+          "method": "GET",
+          "url": "https://trainapi.market.alicloudapi.com/stops",
+          "request_params": {
+            "from": "string, 必填, 出发站（支持站名、三字码、全拼、简拼，如 北京 / BJP / bj）",
+            "to": "string, 必填, 到达站（如 上海 / SHH）",
+            "date": "string, 必填, 出发日期 YYYY-MM-DD（支持今天起未来 14 天）",
+            "train_no": "string, 表格标必填 Y，但字段说明写“可选，按车次号精确过滤”，文档自相矛盾"
+          },
+          "documented_response_fields": "商品说明称返回车次类型、始发/终到站、经停站到站/发车时间、停留时长、各席位参考票价、余票状态；未逐项列字段名。",
+          "has_station_code": "input accepts three-letter code/pinyin; response code field unverified",
+          "has_stops": true,
+          "has_availability": "separate tab 余票查询 exists; endpoint not expanded in captured snapshot"
+        }
+      ],
+      "pricing": {
+        "free_trial": {"name": "免费试用", "calls": 100, "price_fen": 0, "valid_days": 30},
+        "packages": [
+          {"name": "一千次", "calls": 1000, "price_fen": 900},
+          {"name": "一万次", "calls": 10000, "price_fen": 8000},
+          {"name": "十万次", "calls": 100000, "price_fen": 68000},
+          {"name": "五十万次", "calls": 500000, "price_fen": 298000},
+          {"name": "一百万次", "calls": 1000000, "price_fen": 558000},
+          {"name": "五百万次", "calls": 5000000, "price_fen": 1980000},
+          {"name": "一千万次", "calls": 10000000, "price_fen": 3680000}
+        ]
+      },
+      "documented_errors": {
+        "note": "商品页未展示具体错误码表；以阿里云市场网关探测与业务返回为准。"
+      },
+      "limitations": [
+        "商品上架日期 2026-12-15，近 180 天仅 1 笔成交，可靠性证据薄。",
+        "免责声明称数据来源于铁路公开查询通道、仅供参考、不代表铁路官方实时数据、不保证 100% 准确完整实时；存在调用频率管控。",
+        "仅主调试区 /stops 完整可见；票价查询、余票查询标签存在但本次未取得其 URL/字段。",
+        "train_no 参数必填性在表格与文字说明中矛盾。",
+        "未提供预订/下单能力（非本项目必需）。"
+      ]
+    }
+  ]
+}

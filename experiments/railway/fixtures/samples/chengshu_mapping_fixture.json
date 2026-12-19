@@ -1,0 +1,41 @@
+{
+  "_meta": {
+    "source": "https://market.aliyun.com/detail/cmapi00073741 （商品说明字段表）",
+    "retrieved_at": "2026-12-20",
+    "kind": "SYNTHETIC_FROM_DOCUMENTED_FIELDS",
+    "note": "这不是服务商真实响应，也不是文档示例；仅按商品页字段表构造，用于离线验证字段映射与多人余票判断逻辑。未验证真实响应结构/字段类型。"
+  },
+  "code": "200",
+  "message": "success",
+  "data": {
+    "result": "查询成功，有数据",
+    "description": "测试夹具",
+    "orderId": "FIXTURE-ONLY",
+    "detail": [
+      {
+        "terminalstation_code": "AOH",
+        "is_start": "过",
+        "costtime": "3时58分",
+        "terminalstation": "上海虹桥",
+        "departstation_code": "WHN",
+        "is_end": "过",
+        "trainno": "G1722",
+        "type": "高铁",
+        "departuretime": "08:00",
+        "sequenceno": "1",
+        "departstation": "武汉",
+        "trainno_uuid": "fixture-train-uuid",
+        "station": "武汉",
+        "arrivaltime": "11:58",
+        "endstation": "上海虹桥",
+        "yz": {"price": "0", "num": "--"},
+        "wz": {"price": "0", "num": "--"},
+        "rw": {"price": "0", "num": "--", "size": {"sp_price": "0", "xp_price": "0"}},
+        "ze": {"price": "328.0", "num": "有"},
+        "swz": {"price": "1028.0", "num": "无"},
+        "yw": {"price": "0", "num": "--", "size": {"sp_price": "0", "zp_price": "0", "xp_price": "0"}},
+        "zy": {"price": "548.0", "num": "有"}
+      }
+    ]
+  }
+}
