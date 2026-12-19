@@ -1,0 +1,45 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from app.core.config import Settings
+
+ENV_KEYS = (
+    "RAILMIND_APP_MODE",
+    "RAILMIND_HOST",
+    "RAILMIND_PORT",
+    "RAILMIND_DATABASE_URL",
+    "RAILMIND_FRONTEND_DIST",
+    "DEEPSEEK_API_KEY",
+    "DEEPSEEK_MODEL",
+    "RAILWAY_API_KEY",
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    for key in ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    yield
+
+
+@pytest.fixture
+def database_url(tmp_path: Path) -> str:
+    return f"sqlite:///{(tmp_path / 'railmind-test.db').as_posix()}"
+
+
+@pytest.fixture
+def settings(tmp_path: Path, database_url: str) -> Settings:
+    return Settings(
+        _env_file=None,
+        app_mode="production",
+        host="127.0.0.1",
+        port=8000,
+        database_url=database_url,
+        frontend_dist=tmp_path / "dist",
+        deepseek_api_key=None,
+        railway_api_key=None,
+    )
