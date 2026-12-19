@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import logging
+import re
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.api.errors import error_response, http_exception_handler
+from app.api.frontend import register_frontend
+from app.api.router import api_router
+from app.core.config import Settings
+from app.database.session import Database
+
+logger = logging.getLogger("railmind")
+
+_REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def create_app(settings: Settings | None = None, database: Database | None = None) -> FastAPI:
+    resolved_settings = settings or Settings()
+    resolved_database = database or Database(resolved_settings)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            resolved_database.dispose()
+
+    app = FastAPI(title="RailMind", version="0.1.0", lifespan=lifespan)
+    app.state.settings = resolved_settings
+    app.state.database = resolved_database
+
+    @app.middleware("http")
+    async def attach_request_id(request: Request, call_next):  # type: ignore[no-untyped-def]
+        incoming = request.headers.get("X-Request-ID", "")
+        request_id = incoming if _REQUEST_ID_PATTERN.match(incoming) else uuid.uuid4().hex
+        request.state.request_id = request_id
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        return response
+
+    @app.exception_handler(StarletteHTTPException)
+    async def handle_http_exception(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        return await http_exception_handler(request, exc)
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(
+        request: Request,
+        _exc: RequestValidationError,
+    ) -> JSONResponse:
+        return error_response(
+            request,
+            422,
+            code="VALIDATION_ERROR",
+            message="请求参数不合法",
+            retryable=False,
+        )
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        logger.error(
+            "未处理异常 request_id=%s error=%s",
+            request.state.request_id,
+            type(exc).__name__,
+        )
+        return error_response(
+            request,
+            500,
+            code="INTERNAL_ERROR",
+            message="服务内部错误，请稍后重试",
+            retryable=True,
+        )
+
+    app.include_router(api_router)
+    register_frontend(app, resolved_settings)
+    return app
+
+
+app = create_app()
