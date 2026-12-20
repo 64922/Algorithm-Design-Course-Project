@@ -179,3 +179,12 @@
 - 样本量小（24 道有答案/澄清题、6 道无依据题，且各划分仅 12/3 题），指标与差异只用于本固定题集验收，不构成统计显著结论；W05 起点阈值/规则未在 calibration 上实际调参，因此本次“隔离”体现为固定参数与独立报告，不声称完成了一轮阈值优化。
 - 人工结论核对基于固定题集期望摘要与官方原文逐条阅读；引用核对的自动化部分验证片段/版本/正文/可用性一致，不替代语义级生成结论审查（生成不在本票范围）。
 - 共享字段与产物契约：`experiment_run.json` 使用既有 `experiment_group=rag` 与 `experiment_id=rag-r0-r3`，新增 `results.json` 位于同一相对产物目录；未新增数据库表/列或迁移、未新增后端 REST 写接口/训练触发。
+
+## 6. W06 代码审查修复补记（#21）
+
+完整逐项文件、测试与真实命令结果见 [w06-review-fixes.md](w06-review-fixes.md)。
+
+- **CLI 脱敏错误**：`experiments/retrieval/cli.py` 捕获所有 `Exception`，仅输出脱敏中文错误与错误码/安全异常类名，不输出异常原文、文件路径、堆栈或密钥，失败返回退出码 1；题集加载失败同样处理。
+- **引用回读加强**：`experiments/retrieval/payloads.py::_verify_citation` 纳入 `title`、`publisher`、`verification_status` 核对，避免来源元数据或核验状态不一致仍判通过。
+- **实验一致率可信度**：`experiments/planning/recommendation_experiment.py` 无案例时一致率为 `null`（不再返回伪 1.0），`validation` 要求案例非空，并记录 `scenario_count`/`fixed_count` 与既有 `case_count`。
+- 测试：新增 `experiments/retrieval/tests/test_payloads.py`、CLI 未预期异常脱敏用例与推荐实验空案例用例；仓库根实验测试 `27 passed in 55.09s`。

@@ -27,6 +27,7 @@ from app.planning.recommendation import recommend_trip_plan
 from app.planning.schemas import (
     PlanningRequest,
     PlanningResult,
+    RecommendationPreferences,
     SearchGap,
     SearchScope,
     SegmentSearchScope,
@@ -95,6 +96,7 @@ class PlanningService:
             request.plan,
             direct_only=request.direct_only,
             compare_transfers=request.compare_transfers,
+            preferences=request.preferences,
         )
 
     @staticmethod
@@ -232,6 +234,7 @@ class PlanningService:
         *,
         direct_only: bool = False,
         compare_transfers: bool = False,
+        preferences: RecommendationPreferences | None = None,
     ) -> PlanningResult:
         queried_at = to_utc(self._clock())
         passenger_count = len(plan.passengers)
@@ -387,12 +390,18 @@ class PlanningService:
             queried_at=queried_at,
             coverage_note=_coverage_note(coverage_mode, queried_at),
         )
+        information_gaps = [
+            gap.message
+            for gap in gaps
+            if gap.severity is GapSeverity.UNVERIFIED
+        ]
         recommendation = recommend_trip_plan(
             plan,
             final_evaluations,
+            preferences=preferences,
             options_by_segment=final_options_by_position,
             policy=self._policy,
-            information_gaps=[gap.message for gap in gaps],
+            information_gaps=information_gaps,
         )
         return PlanningResult(
             feasible=feasible,

@@ -113,6 +113,9 @@ def _verify_citation(
         or data.section != item.section
         or data.location != item.location
         or data.source_url != item.source_url
+        or data.title != item.title
+        or data.publisher != item.publisher
+        or data.verification_status != item.verification_status
         or not data.available
     ):
         reason = "source_content_or_version_mismatch"

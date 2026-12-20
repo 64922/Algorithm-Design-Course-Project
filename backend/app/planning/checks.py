@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from app.core.time import SHANGHAI_TZ
 from app.planning.enums import IssueCode
@@ -9,9 +9,53 @@ from app.planning.schemas import ConstraintIssue
 from app.planning.transfer import StationTransferPolicy, check_transfer_pair
 from app.railway.enums import AvailabilityStatus
 from app.trips.location_matching import station_matches_location
-from app.trips.schemas import PlanLeg, PlanSegment
+from app.trips.schemas import PlanLeg, PlanSegment, SegmentConstraints
 
-__all__ = ["check_cross_segment_constraints", "check_segment_constraints"]
+__all__ = [
+    "check_cross_segment_constraints",
+    "check_segment_constraints",
+    "violates_arrival_before",
+    "violates_cross_segment_time_order",
+    "violates_departure_after",
+    "violates_min_stay",
+]
+
+
+def violates_departure_after(
+    departure_at: datetime,
+    constraints: SegmentConstraints,
+) -> bool:
+    return (
+        constraints.departure_after is not None
+        and departure_at < constraints.departure_after
+    )
+
+
+def violates_arrival_before(
+    arrival_at: datetime,
+    constraints: SegmentConstraints,
+) -> bool:
+    return (
+        constraints.arrival_before is not None
+        and arrival_at > constraints.arrival_before
+    )
+
+
+def violates_cross_segment_time_order(
+    previous_arrival: datetime,
+    next_departure: datetime,
+) -> bool:
+    return next_departure < previous_arrival
+
+
+def violates_min_stay(
+    previous_arrival: datetime,
+    next_departure: datetime,
+    min_stay_minutes: int | None,
+) -> bool:
+    return min_stay_minutes is not None and next_departure < (
+        previous_arrival + timedelta(minutes=min_stay_minutes)
+    )
 
 
 def check_segment_constraints(
@@ -65,10 +109,7 @@ def check_segment_constraints(
                 leg_position=1,
             )
         )
-    if (
-        constraints.departure_after is not None
-        and first.departure_at < constraints.departure_after
-    ):
+    if violates_departure_after(first.departure_at, constraints):
         conflicts.append(
             make_issue(
                 IssueCode.TIME_WINDOW_VIOLATION,
@@ -77,10 +118,7 @@ def check_segment_constraints(
                 leg_position=1,
             )
         )
-    if (
-        constraints.arrival_before is not None
-        and last.arrival_at > constraints.arrival_before
-    ):
+    if violates_arrival_before(last.arrival_at, constraints):
         conflicts.append(
             make_issue(
                 IssueCode.TIME_WINDOW_VIOLATION,
@@ -211,7 +249,7 @@ def check_cross_segment_constraints(
     issues: list[ConstraintIssue] = []
     previous_arrival = previous_legs[-1].service_snapshot.arrival_at
     next_departure = following_legs[0].service_snapshot.departure_at
-    if next_departure < previous_arrival:
+    if violates_cross_segment_time_order(previous_arrival, next_departure):
         issues.append(
             make_issue(
                 IssueCode.SEGMENT_TIME_ORDER_INVALID,
@@ -223,9 +261,7 @@ def check_cross_segment_constraints(
             )
         )
     stay_minutes = previous_segment.constraints.min_stay_minutes
-    if stay_minutes is not None and next_departure < previous_arrival + timedelta(
-        minutes=stay_minutes
-    ):
+    if violates_min_stay(previous_arrival, next_departure, stay_minutes):
         issues.append(
             make_issue(
                 IssueCode.MIN_STAY_NOT_SATISFIED,

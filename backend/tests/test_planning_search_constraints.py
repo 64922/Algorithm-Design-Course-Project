@@ -356,7 +356,12 @@ def test_unknown_availability_is_retained_as_unverified_in_p2() -> None:
 
 
 def test_production_planning_reuses_p2_without_mode_selector() -> None:
-    assert set(PlanningRequest.model_fields) == {"plan", "direct_only", "compare_transfers"}
+    assert set(PlanningRequest.model_fields) == {
+        "plan",
+        "direct_only",
+        "compare_transfers",
+        "preferences",
+    }
     service_parameters = set(inspect.signature(PlanningService.plan_trip).parameters)
     assert "mode" not in service_parameters and "algorithm" not in service_parameters
 

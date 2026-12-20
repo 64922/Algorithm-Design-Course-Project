@@ -276,14 +276,17 @@ def test_over_budget_trims_history_tools_and_knowledge_but_protects_protected_it
         budget_tokens=900,
     )
     bundle = build_context(request, now=NOW)
-    assert bundle.estimated_tokens <= 900
     assert bundle.messages[-1].content == long_history[-1].content
     assert "最晚12点到" in bundle.sections["TASK"]
     assert "op-keep-1" in bundle.sections["TASK"]
     assert "chunk-0" in bundle.sections["KNOWLEDGE"]
     assert "chunk-5" not in bundle.sections["KNOWLEDGE"]
+    # 受保护的最高相关证据正文完整保留；保护项仍超预算时明确标记而不是压坏内容。
+    assert knowledge[0].content in bundle.sections["KNOWLEDGE"]
     assert bundle.trimmed
-    assert bundle.degraded is True or bundle.trimmed
+    assert bundle.degraded is True
+    assert bundle.over_budget is True
+    assert "protected_over_budget" in bundle.trimmed
 
 
 def test_unrelated_knowledge_dropped_when_resuming_and_summary_cannot_override_fact() -> None:
@@ -323,7 +326,7 @@ def test_unrelated_knowledge_dropped_when_resuming_and_summary_cannot_override_f
     policy_bundle = build_context(policy, now=NOW)
     assert "policy-refund" in policy_bundle.sections["KNOWLEDGE"]
     assert "退票条款正文" in policy_bundle.sections["KNOWLEDGE"]
-    assert bundle.estimated_tokens <= bundle.budget_tokens
+    assert policy_bundle.estimated_tokens <= policy_bundle.budget_tokens
 
 
 def test_token_estimate_counts_chinese_and_ascii_conservatively() -> None:

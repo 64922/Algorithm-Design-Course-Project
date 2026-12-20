@@ -45,6 +45,7 @@ class PlanningRequest(BaseModel):
     plan: TripPlan
     direct_only: bool = False
     compare_transfers: bool = False
+    preferences: RecommendationPreferences | None = None
 
     @field_validator("direct_only", "compare_transfers", mode="before")
     @classmethod

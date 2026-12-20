@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from app.conversation.display_refs import DisplayCollection
-from app.conversation.state_tracker import SessionMemory, WorkingMemory
+from app.conversation.display_refs import DisplayCollection, collection_is_stale
+from app.conversation.state_models import SessionMemory, WorkingMemory
 
 if TYPE_CHECKING:
     from app.conversation.context_builder import (
@@ -45,7 +45,7 @@ def estimate_tokens(text: str) -> int:
     return cjk + math.ceil(ascii_count / 4)
 
 
-def _split_turns(messages: list[ContextMessage]) -> list[list[ContextMessage]]:
+def split_turns(messages: list[ContextMessage]) -> list[list[ContextMessage]]:
     turns: list[list[ContextMessage]] = []
     current: list[ContextMessage] = []
     for message in messages:
@@ -59,27 +59,53 @@ def _split_turns(messages: list[ContextMessage]) -> list[list[ContextMessage]]:
     return turns
 
 
-def _deterministic_summary(
+def _message_piece(message: ContextMessage) -> str:
+    role = "用户" if message.role == "user" else "助手"
+    content = message.content.strip().replace("\n", " ")
+    return f"{role}: {content[:120]}" if content else ""
+
+
+def deterministic_summary(
     previous: str | None,
     messages: list[ContextMessage],
     *,
     max_chars: int = SUMMARY_MAX_CHARS,
 ) -> str:
-    pieces: list[str] = []
-    if previous and previous.strip():
-        pieces.append(previous.strip())
-    for message in messages:
-        role = "用户" if message.role == "user" else "助手"
-        content = message.content.strip().replace("\n", " ")
-        if content:
-            pieces.append(f"{role}: {content[:120]}")
-    text = "；".join(pieces)
-    if len(text) > max_chars:
-        text = text[: max_chars - 1] + "…"
-    return text
+    """确定性滚动摘要：超长时舍弃最旧摘要内容，优先保留最新移出窗口的消息。"""
+    pieces = [piece for piece in (_message_piece(item) for item in messages) if piece]
+    kept_new: list[str] = []
+    used = 0
+    for piece in reversed(pieces):
+        extra = len(piece) + (1 if kept_new else 0)
+        if used + extra > max_chars:
+            if not kept_new:
+                kept_new.append(piece[-(max_chars - 1):] if max_chars > 1 else piece[:max_chars])
+            break
+        kept_new.append(piece)
+        used += extra
+    kept_new.reverse()
+    new_text = "；".join(kept_new)
+    prior = previous.strip() if previous and previous.strip() else ""
+    if not prior:
+        return new_text[:max_chars]
+    if not new_text:
+        return prior[-max_chars:]
+    remaining = max_chars - len(new_text) - 1
+    if remaining <= 0:
+        return new_text
+    return f"{prior[-remaining:]}；{new_text}"
 
 
-def _select_knowledge(
+def bound_summary_text(text: str, *, max_chars: int = SUMMARY_MAX_CHARS) -> str:
+    """兜底截断摘要时保留最新部分，避免丢弃新并入的消息。"""
+    if len(text) <= max_chars:
+        return text
+    if max_chars <= 1:
+        return text[-max_chars:]
+    return "…" + text[-(max_chars - 1):]
+
+
+def select_knowledge(
     items: list[KnowledgeEvidence],
     *,
     intents: list[str],
@@ -96,19 +122,11 @@ def _select_knowledge(
     return selected[:MAX_KNOWLEDGE_ITEMS]
 
 
-def _collection_freshness(collection: DisplayCollection, now: datetime) -> str:
-    if collection.stale:
-        return "STALE"
-    if collection.expires_at is not None:
-        expires = collection.expires_at
-        if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=UTC)
-        if now > expires:
-            return "STALE"
-    return "FRESH"
+def collection_freshness(collection: DisplayCollection, now: datetime) -> str:
+    return "STALE" if collection_is_stale(collection, now) else "FRESH"
 
 
-def _tool_section(
+def tool_section(
     session: SessionMemory,
     working: WorkingMemory,
     *,
@@ -131,7 +149,7 @@ def _tool_section(
                 "display_version": collection.display_version,
                 "kind": collection.kind,
                 "source": collection.source,
-                "freshness": _collection_freshness(collection, now),
+                "freshness": collection_freshness(collection, now),
                 "expires_at": collection.expires_at.isoformat() if collection.expires_at else None,
                 "items": [
                     {
@@ -170,7 +188,7 @@ def _tool_section(
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
-def _task_section(
+def task_section(
     request: ContextRequest,
     working: WorkingMemory,
 ) -> str:
@@ -205,7 +223,7 @@ def _task_section(
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
-def _assemble_sections(
+def assemble_sections(
     request: ContextRequest,
     *,
     working: WorkingMemory,
@@ -250,9 +268,9 @@ def _assemble_sections(
     return {
         "SYSTEM": SYSTEM_SECTION,
         "CONVERSATION": "\n".join(conversation_parts),
-        "TASK": _task_section(request, working),
+        "TASK": task_section(request, working),
         "TRIP": trip_text,
-        "TOOL": _tool_section(
+        "TOOL": tool_section(
             request.session_memory,
             working,
             now=now,
@@ -263,7 +281,7 @@ def _assemble_sections(
     }
 
 
-def _total_tokens(sections: dict[str, str], messages: list[ContextMessage]) -> int:
+def total_tokens(sections: dict[str, str], messages: list[ContextMessage]) -> int:
     return estimate_tokens(render_sections_dict(sections)) + sum(
         estimate_tokens(message.content) + 2 for message in messages
     )
@@ -274,3 +292,25 @@ def render_sections_dict(sections: dict[str, str]) -> str:
     for source in SOURCE_NAMES:
         blocks.append(f"【上下文来源：{source}】\n{sections.get(source, '')}")
     return "\n\n".join(blocks)
+
+
+__all__ = [
+    "MAX_CONTEXT_TOKENS",
+    "MAX_KNOWLEDGE_ITEMS",
+    "MAX_RECENT_TURNS",
+    "MAX_TOOL_ITEMS",
+    "SOURCE_NAMES",
+    "SUMMARY_MAX_CHARS",
+    "SYSTEM_SECTION",
+    "assemble_sections",
+    "bound_summary_text",
+    "collection_freshness",
+    "deterministic_summary",
+    "estimate_tokens",
+    "render_sections_dict",
+    "select_knowledge",
+    "split_turns",
+    "task_section",
+    "tool_section",
+    "total_tokens",
+]

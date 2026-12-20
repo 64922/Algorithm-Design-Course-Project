@@ -143,7 +143,10 @@ def reorder_display_collection(
     )
 
 
-def _is_stale(collection: DisplayCollection, now: datetime | None) -> bool:
+def collection_is_stale(
+    collection: DisplayCollection, now: datetime | None
+) -> bool:
+    """展示集合是否过期：单一来源，供引用解析与上下文新鲜度判断复用。"""
     if collection.stale:
         return True
     if now is None or collection.expires_at is None:
@@ -153,6 +156,28 @@ def _is_stale(collection: DisplayCollection, now: datetime | None) -> bool:
         expires = expires.replace(tzinfo=UTC)
     current = now if now.tzinfo is not None else now.replace(tzinfo=UTC)
     return current > expires
+
+
+def merge_display_collections(
+    existing: list[DisplayCollection],
+    incoming: list[DisplayCollection],
+) -> tuple[list[DisplayCollection], str | None]:
+    """合并新展示：同一结果集递增 display_version 并保留旧版本，活动集合指向最新展示。"""
+    merged = list(existing)
+    active: str | None = None
+    for collection in incoming:
+        versions = [
+            item.display_version
+            for item in merged
+            if item.result_set_id == collection.result_set_id
+        ]
+        if versions:
+            collection = collection.model_copy(
+                update={"display_version": max(versions) + 1}
+            )
+        merged.append(collection)
+        active = collection.result_set_id
+    return merged, active
 
 
 def _kind_matches(collection: DisplayCollection, kind: str | None) -> bool:
@@ -221,7 +246,7 @@ def resolve_display_reference(
             requires_clarification=True,
             message="展示集合中不存在该位置的候选，请确认要引用的候选项。",
         )
-    stale = _is_stale(collection, now)
+    stale = collection_is_stale(collection, now)
     reference = DisplayReference(
         collection_id=collection.result_set_id,
         display_version=collection.display_version,
@@ -249,7 +274,9 @@ __all__ = [
     "DisplayItem",
     "DisplayReference",
     "ReferenceResolution",
+    "collection_is_stale",
     "create_display_collection",
+    "merge_display_collections",
     "reorder_display_collection",
     "resolve_display_reference",
 ]

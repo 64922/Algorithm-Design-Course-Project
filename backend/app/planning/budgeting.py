@@ -12,6 +12,54 @@ from app.trips.enums import BudgetMode, BudgetScope
 from app.trips.schemas import BudgetSpec
 
 
+def per_person_budget_actual(
+    passenger_costs: list[PassengerCost],
+    per_passenger_total_fen: int | None,
+) -> int | None:
+    if any(cost.total_fen is None for cost in passenger_costs):
+        return None
+    return max(
+        (cost.total_fen for cost in passenger_costs if cost.total_fen is not None),
+        default=per_passenger_total_fen or 0,
+    )
+
+
+def segment_budget_actual(scope: BudgetScope, cost: SegmentCost) -> int | None:
+    if scope is BudgetScope.SEGMENT_TOTAL:
+        return cost.total_fen
+    return cost.per_person_fen
+
+
+def budget_actual_fen(
+    budget: BudgetSpec,
+    *,
+    segment_costs: list[SegmentCost],
+    passenger_costs: list[PassengerCost],
+    total_price_fen: int | None,
+    per_passenger_total_fen: int | None,
+) -> int | None:
+    """预算实际值单一计算口径，供约束评估与无解放宽试算复用。"""
+    if budget.scope is BudgetScope.TRIP_TOTAL:
+        return total_price_fen
+    if budget.scope is BudgetScope.TRIP_PER_PERSON:
+        return per_person_budget_actual(passenger_costs, per_passenger_total_fen)
+    segment_by_position = {cost.segment_position: cost for cost in segment_costs}
+    positions = (
+        [budget.segment_position]
+        if budget.segment_position is not None
+        else sorted(segment_by_position)
+    )
+    values = [
+        segment_budget_actual(budget.scope, segment_by_position[position])
+        if position in segment_by_position
+        else None
+        for position in positions
+    ]
+    if not values or any(value is None for value in values):
+        return None
+    return max(value for value in values if value is not None)
+
+
 def _assess_single(
     budget: BudgetSpec,
     target: str,
@@ -90,13 +138,7 @@ def evaluate_budgets(
             if issue is not None:
                 issues.append(issue)
         elif budget.scope is BudgetScope.TRIP_PER_PERSON:
-            if any(cost.total_fen is None for cost in passenger_costs):
-                actual: int | None = None
-            else:
-                actual = max(
-                    (cost.total_fen for cost in passenger_costs if cost.total_fen is not None),
-                    default=per_passenger_total_fen or 0,
-                )
+            actual = per_person_budget_actual(passenger_costs, per_passenger_total_fen)
             assessment, issue = _assess_single(
                 budget, "全程每人", actual, segment_position=None
             )
@@ -114,10 +156,9 @@ def evaluate_budgets(
                 cost = segment_by_position[position]
                 if budget.scope is BudgetScope.SEGMENT_TOTAL:
                     target = f"行程段 {position} 合计"
-                    actual_segment = cost.total_fen
                 else:
                     target = f"行程段 {position} 每人"
-                    actual_segment = cost.per_person_fen
+                actual_segment = segment_budget_actual(budget.scope, cost)
                 assessment, issue = _assess_single(
                     budget,
                     target,
@@ -130,4 +171,9 @@ def evaluate_budgets(
     return assessments, issues
 
 
-__all__ = ["evaluate_budgets"]
+__all__ = [
+    "budget_actual_fen",
+    "evaluate_budgets",
+    "per_person_budget_actual",
+    "segment_budget_actual",
+]

@@ -124,3 +124,12 @@
 - **规模与性能**：离线实验为固定小规模候选场景；更大候选树的无解放宽双项试算成本未做压力测试，未引入缓存或跨请求复用。
 - **并行/多用户**：单机本地单用户范围，未做并发推荐调用或多实例一致性测试。
 - **P1 与推荐**：P1 仅作为搜索对照反例保留；统一评分一致率按验收只复核 P0 与 P2。
+
+## 6. W06 代码审查修复补记（#17）
+
+完整逐项文件、测试与真实命令结果见 [w06-review-fixes.md](w06-review-fixes.md)。
+
+- **偏好进入服务路径**：`PlanningRequest.preferences`（可选，默认综合）与 `PlanningService.plan_request/plan_trip(..., preferences=...)` 透传 `RecommendationPreferences` 至 `recommend_trip_plan`；四组权重与软偏好经服务层可达。`PlanTripInput` 与外部工具契约不扩展，`recommend_trips` 仍未启用（结果集服务端绑定/归属协议待用户确认）。
+- **无解判定与信息缺口**：`service` 仅向推荐传入 `GapSeverity.UNVERIFIED` 的真实信息不足文案，`DIRECT_ONLY_UNAVAILABLE` 等数据充分冲突保持 `NO_SOLUTION` 并给放宽建议；有候选树的空评估（如 P2 硬预算剪枝）判 `NO_SOLUTION`，无候选树空评估或 `UNVERIFIED`/信息不足 gap 判 `INSUFFICIENT_INFORMATION`；`NO_SOLUTION` 不再补“信息不足”文案。38 分钟样例继续沿用 `arrival_before` 口径。
+- **单一来源与拆分**：`checks.py` 公开时间/最短停留判断供 `score_evidence` 与 `relaxation_candidates` 复用；`budgeting.budget_actual_fen` 统一预算实际值；`recommendation.py` 拆分 `recommendation_core.py` 并合并 cheapest/fastest 差值文案，`relaxations.py` 拆分 `relaxation_candidates.py`，全部改动文件 ≤500 行。
+- 新增测试：`tests/test_w06_planning_service.py`；更新 `tests/test_planning_search_constraints.py` 字段集合断言以纳入 `preferences`；最终全量后端 `482 passed`、规划/检索实验 `27 passed`。

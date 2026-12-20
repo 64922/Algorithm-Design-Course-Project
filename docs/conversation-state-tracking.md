@@ -120,3 +120,12 @@
 - 仅做机械拆分，不改变行为、公共导出或断言：`state_tracker.py` → `state_updates.py`；`context_builder.py` → `context_sections.py`；`manager.py` 的上下文构建方法 → `agent/context_stage.py`；测试夹具 `_collection`/`NOW` → `tests/state_tracking_support.py`。
 - 拆分后复验（`backend` 目录，同一 conda 环境）：`python -m ruff check app tests` → `All checks passed!`；`python -m mypy app` → `Success: no issues found in 143 source files`；`python -m pytest -q tests/test_state_tracking.py tests/test_context_builder.py tests/test_state_tracking_integration.py` → `24 passed in 6.29s`；`python -m pytest -q` → `436 passed in 312.54s (0:05:12)`；`backend/app`、`backend/tests` 全部 `.py` 行数检查无超过 500 行。
 - 仓库根复验：`ruff check --config backend/pyproject.toml experiments/nlp experiments/railway experiments/planning experiments/retrieval` → `All checks passed!`；`pytest experiments/retrieval/tests -q` → `20 passed in 53.43s`；`pytest experiments/planning/tests -q` → `2 passed in 2.14s`。
+
+## 8. W06 代码审查修复补记（#23）
+
+本节记录 W06 审查后对 `#23` 的有效问题修复，完整逐项文件、测试与真实命令结果见 [w06-review-fixes.md](w06-review-fixes.md)。
+
+- **展示集合生产写入**：标准工具阶段后由 `agent/tool_state_records.py` 从真实 `plan_trip`（`result_set_id` + Option 稳定 ID）与 `search_trains`（真实 `candidate_id`）结果生成展示集合；仅成功/非取消轮次写入 `focus["session_memory"]`，同结果集新版本递增并保留旧版本；受控 `QuoteData` 提供待确认报价持久化接缝（`prepare_*` 仍未启用，真实交易属后续票）。
+- **滚动摘要与预算**：`SessionMemory.summarized_message_count` 持久化已摘要游标，仅摘要新移出 12 轮消息；摘要超长舍弃最旧摘要内容、保留最新消息；摘要失败恢复原文（含预算 `pop(0)` 部分）、不推进游标、保留旧摘要并标 degraded。预算裁剪优先无用历史/工具候选/低相关证据，保护当前输入、约束/待办、最高相关证据正文；保护项仍超预算标 `protected_over_budget` 而不截断。
+- **引用/优先级/冲突/证据**：`CURRENT` 按 kind/active collection 过滤并复用统一过期复核，歧义澄清；`trip_reference` 绝不绑定候选；`CONTEXT` 优先级为 10 且上一轮明示降级同步存储 priority（单一来源）；同轮 SET/ADD/REMOVE 冲突澄清不写入且不误伤既有合法序列；知识证据 relevance 由真实 `rerank_score` logistic 归一化，意图/主题来自真实解析与证据字段，失败空结果不伪造。
+- 新增/扩展测试：`tests/test_w06_tool_state_records.py`、`test_w06_tool_state_integration.py`、`test_w06_context_rolling.py`、`test_w06_reference_priority_conflicts.py`，并修正 `test_context_builder.py` 恒真/误断言与扩展 `test_state_tracking_integration.py` 第 14/15 轮落库游标；最终全量后端 `482 passed`。

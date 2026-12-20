@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent.primitives import parse_uuid
@@ -20,11 +23,16 @@ from app.agent.tool_outcome import TaskExecutionOutcome
 from app.agent.tool_planner import DeterministicToolPlanner, TaskPlanner
 from app.agent.tool_registry import AgentContext, ToolRegistry
 from app.agent.tool_scheduler import EmitCallback, ToolScheduler
+from app.agent.tool_state_records import build_tool_state_records
 from app.conversation.context_builder import KnowledgeEvidence
+from app.conversation.display_refs import DisplayCollection
+from app.conversation.state_models import PendingOperation
 from app.database.session import Database
 from app.nlp.schemas import ParseResult
+from app.rag.tool_schemas import SearchRailwayKnowledgeOutput
 
 logger = logging.getLogger("railmind")
+_TOPIC_TOKEN_RE = re.compile(r"[\u4e00-\u9fff]{2,}|[A-Za-z0-9]{2,}")
 
 
 @dataclass(frozen=True)
@@ -32,49 +40,77 @@ class ToolStageOutcome:
     context_text: str = ""
     cancelled: bool = False
     knowledge_items: tuple[KnowledgeEvidence, ...] = ()
+    display_collections: tuple[DisplayCollection, ...] = ()
+    pending_operations: tuple[PendingOperation, ...] = ()
 
 
-def _extract_knowledge(
+def evidence_relevance(rerank_score: float | None) -> float:
+    """由真实 rerank_score 经明确 logistic 归一化到 0..1；缺失时为 0，不伪造排序。"""
+    if rerank_score is None or not math.isfinite(rerank_score):
+        return 0.0
+    if rerank_score >= 0:
+        value = 1.0 / (1.0 + math.exp(-min(rerank_score, 60.0)))
+    else:
+        exp_value = math.exp(max(rerank_score, -60.0))
+        value = exp_value / (1.0 + exp_value)
+    return round(max(0.0, min(1.0, value)), 4)
+
+
+def _evidence_topics(title: str, section: str, category: str) -> list[str]:
+    topics: list[str] = []
+    for raw in (category, title, section):
+        for token in _TOPIC_TOKEN_RE.findall(raw or ""):
+            if token not in topics:
+                topics.append(token)
+    return topics[:12]
+
+
+def extract_knowledge_evidence(
     outcomes: Sequence[TaskExecutionOutcome],
+    *,
+    intents: Sequence[str],
 ) -> tuple[KnowledgeEvidence, ...]:
+    """从真实知识工具输出严格提取证据；失败、空结果或字段不合法不伪造。"""
+    actual_intents = list(dict.fromkeys(intents))
     items: list[KnowledgeEvidence] = []
     for outcome in outcomes:
         if outcome.task.tool != "search_railway_knowledge":
             continue
-        result = outcome.result
-        if result is None:
+        if outcome.result is None or outcome.status != "COMPLETED":
             continue
-        payload = result.model_dump(mode="json")
-        data = payload.get("data")
-        raw_items = data.get("items") if isinstance(data, dict) else None
-        if not isinstance(raw_items, list):
+        payload = outcome.result.model_dump(mode="json")
+        if payload.get("status") != "SUCCESS":
             continue
-        for index, raw in enumerate(raw_items[:5]):
-            if not isinstance(raw, dict):
-                continue
-            chunk_id = raw.get("chunk_id")
-            version = raw.get("version")
-            content = raw.get("content")
-            if (
-                not isinstance(chunk_id, str)
-                or not isinstance(version, str)
-                or not isinstance(content, str)
-            ):
+        try:
+            output = SearchRailwayKnowledgeOutput.model_validate(payload)
+        except ValidationError:
+            continue
+        if output.data is None:
+            continue
+        for evidence in output.data.items[:5]:
+            content = evidence.content.strip()
+            if not content:
                 continue
             citation = " ".join(
-                str(part)
-                for part in (raw.get("title"), raw.get("section"), raw.get("location"))
+                part
+                for part in (
+                    evidence.title,
+                    evidence.section,
+                    evidence.location,
+                )
                 if isinstance(part, str) and part.strip()
             )[:200]
-            relevance = round(max(0.0, min(1.0, 1.0 - index * 0.15)), 2)
             items.append(
                 KnowledgeEvidence(
-                    chunk_id=chunk_id,
-                    version=version,
+                    chunk_id=str(evidence.chunk_id),
+                    version=evidence.version,
                     content=content[:2000],
                     citation=citation,
-                    relevance=relevance,
-                    related_intents=["QUERY_POLICY"],
+                    relevance=evidence_relevance(evidence.rerank_score),
+                    related_intents=list(actual_intents),
+                    topics=_evidence_topics(
+                        evidence.title, evidence.section, evidence.category
+                    ),
                 )
             )
     return tuple(items)
@@ -218,10 +254,20 @@ async def execute_tool_stage(
         return ToolStageOutcome(cancelled=True)
     if not outcome.outcomes:
         return ToolStageOutcome()
+    intents = [item.value for item in parse_result.business_intents]
+    records = build_tool_state_records(outcome.outcomes)
     return ToolStageOutcome(
         context_text=build_tool_context_text(outcome.outcomes, registry),
-        knowledge_items=_extract_knowledge(outcome.outcomes),
+        knowledge_items=extract_knowledge_evidence(outcome.outcomes, intents=intents),
+        display_collections=records.display_collections,
+        pending_operations=records.pending_operations,
     )
 
 
-__all__ = ["ToolStageOutcome", "build_agent_context", "execute_tool_stage"]
+__all__ = [
+    "ToolStageOutcome",
+    "build_agent_context",
+    "evidence_relevance",
+    "execute_tool_stage",
+    "extract_knowledge_evidence",
+]

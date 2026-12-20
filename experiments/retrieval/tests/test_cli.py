@@ -92,6 +92,40 @@ def test_cli_rejects_non_positive_repeats() -> None:
     assert exit_code == 1
 
 
+def test_cli_sanitizes_unexpected_errors_without_paths_secrets_or_traceback(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    from experiments.retrieval import cli as cli_module
+
+    def exploding(*_args, **_kwargs):
+        raise RuntimeError(
+            "C:\\Users\\private\\railmind.db API_KEY=sk-secret-token"
+        )
+
+    monkeypatch.setattr(cli_module, "run_retrieval_experiment", exploding)
+    exit_code = cli_module.main(
+        [
+            "--output-dir",
+            str(tmp_path / "exploding-run"),
+            "--artifact-path",
+            "artifacts/experiments/retrieval/exploding",
+            "--no-timing",
+        ],
+        encoder=FakeEncoder(),
+        reranker=FakeOverlapReranker(),
+    )
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    output = captured.out + captured.err
+    assert "检索实验失败" in captured.err
+    assert "ERROR_RuntimeError" in captured.err
+    assert "Traceback" not in output
+    assert "sk-secret-token" not in output
+    assert "private" not in output
+    assert "railmind.db" not in output
+    assert not (tmp_path / "exploding-run" / "experiment_run.json").exists()
+
+
 def test_cli_default_real_model_entry_reports_missing_weights_without_traceback(
     tmp_path: Path,
 ) -> None:

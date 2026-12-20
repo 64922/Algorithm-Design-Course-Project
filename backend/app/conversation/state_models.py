@@ -89,6 +89,7 @@ class SessionMemory(BaseModel):
 
     display_collections: list[DisplayCollection] = Field(default_factory=list)
     active_collection_id: str | None = None
+    summarized_message_count: int = Field(default=0, ge=0)
 
 
 class AppliedChange(BaseModel):

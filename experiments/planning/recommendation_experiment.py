@@ -385,9 +385,9 @@ def _evaluate_case(
     }
 
 
-def _agreement_rate(cases: list[dict[str, Any]], key: str) -> float:
+def _agreement_rate(cases: list[dict[str, Any]], key: str) -> float | None:
     if not cases:
-        return 1.0
+        return None
     return round(sum(1 for item in cases if item[key]) / len(cases), 6)
 
 
@@ -414,17 +414,16 @@ def run_recommendation_experiment(
             and item["scores_match_p0"]
         )
     ]
+    has_cases = bool(all_cases)
     validation = {
-        "p2_primary_matches_p0": all(
-            item["primary_matches_p0"] for item in all_cases
-        ),
-        "p2_recommended_set_matches_p0": all(
-            item["recommended_matches_p0"] for item in all_cases
-        ),
-        "p2_status_matches_p0": all(
-            item["status_matches_p0"] for item in all_cases
-        ),
-        "p2_scores_match_p0": all(item["scores_match_p0"] for item in all_cases),
+        "p2_primary_matches_p0": has_cases
+        and all(item["primary_matches_p0"] for item in all_cases),
+        "p2_recommended_set_matches_p0": has_cases
+        and all(item["recommended_matches_p0"] for item in all_cases),
+        "p2_status_matches_p0": has_cases
+        and all(item["status_matches_p0"] for item in all_cases),
+        "p2_scores_match_p0": has_cases
+        and all(item["scores_match_p0"] for item in all_cases),
     }
     return {
         "schema_version": SCHEMA_VERSION,
@@ -451,6 +450,8 @@ def run_recommendation_experiment(
         "fixed_cases": fixed_cases,
         "agreement": {
             "case_count": len(all_cases),
+            "scenario_count": len(scenario_cases),
+            "fixed_count": len(fixed_cases),
             "primary_agreement_rate": _agreement_rate(
                 all_cases, "primary_matches_p0"
             ),
