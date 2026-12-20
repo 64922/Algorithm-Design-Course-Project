@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from sqlalchemy import inspect
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.agent import models as _agent_models  # noqa: F401
 from app.conversation import models as _conversation_models  # noqa: F401
 from app.core.capabilities import Capability, evaluate_capabilities, missing_capabilities
 from app.core.config import Settings, format_config_error

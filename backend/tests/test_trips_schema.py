@@ -104,7 +104,7 @@ def test_trips_migration_creates_contract_tables_columns_constraints_and_head(
     try:
         inspector = inspect(database.engine)
         assert current_revision(database.engine) == head_revision()
-        assert head_revision() == "0005_trips_passengers"
+        assert head_revision() == "0006_tool_executions"
         tables = set(inspector.get_table_names())
         assert {"passengers", "trips", "trip_segments", "trip_legs", "trip_passengers"} <= tables
 
@@ -346,7 +346,7 @@ def test_repeated_migration_preserves_trip_data_and_downgrade_upgrade_round_trip
                 {"id": trip_id.hex},
             ).scalar_one()
         assert budget == 123456
-        assert current_revision(database.engine) == "0005_trips_passengers"
+        assert current_revision(database.engine) == "0006_tool_executions"
 
         command.downgrade(alembic_config(settings.database_url), "0004_knowledge_base")
         inspector = inspect(database.engine)

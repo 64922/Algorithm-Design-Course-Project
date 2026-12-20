@@ -10,19 +10,34 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.agent import repository
 from app.agent.errors import ErrorInfo, error_for
 from app.agent.events import RunEvent, make_event
+from app.agent.execution_store import (
+    RunExecutionTrace,
+    TaskExecutionRecord,
+    list_tool_executions,
+)
+from app.agent.manager_lifecycle import (
+    cancel_run,
+    shutdown_runs,
+    subscribe_run,
+    unsubscribe_run,
+)
 from app.agent.model import SYSTEM_INSTRUCTION, ChatMessage, ChatModel, TokenUsage
 from app.agent.semantic_stage import (
     SemanticStageOutcome,
     execute_semantic_stage,
     semantic_focus_snapshot,
 )
-from app.agent.state import ResyncNotice, RunGone, RunState, Subscription
+from app.agent.state import RunGone, RunState, Subscription
 from app.agent.streaming import (
     StreamOutcome,
     consume_answer_stream,
     task_payload,
     token_usage_payload,
 )
+from app.agent.tool_planner import DeterministicToolPlanner, TaskPlanner
+from app.agent.tool_registry import ToolRegistry, create_tool_registry
+from app.agent.tool_scheduler import ToolScheduler
+from app.agent.tool_stage import execute_tool_stage
 from app.database.session import Database
 from app.nlp.schemas import ParseResult
 from app.nlp.service import SemanticService
@@ -37,6 +52,9 @@ class RunManager:
         model: ChatModel,
         *,
         semantic_service: SemanticService | None = None,
+        tool_registry: ToolRegistry | None = None,
+        tool_planner: TaskPlanner | None = None,
+        max_read_concurrency: int = 4,
         max_events: int = 512,
         max_states: int = 128,
         cancel_grace_seconds: float = 5.0,
@@ -46,6 +64,12 @@ class RunManager:
         self.database = database
         self._model = model
         self._semantic_service = semantic_service
+        self._tool_registry = tool_registry or create_tool_registry(database)
+        self._tool_planner = tool_planner or DeterministicToolPlanner()
+        self._max_read_concurrency = max_read_concurrency
+        self._tool_scheduler = ToolScheduler(
+            database, self._tool_registry, max_read_concurrency=max_read_concurrency
+        )
         self.max_events = max_events
         self.max_states = max_states
         self.cancel_grace_seconds = cancel_grace_seconds
@@ -57,11 +81,38 @@ class RunManager:
         """返回本执行内存中的最近语义解析结果（供状态追踪/实验室/测试消费）。"""
         return self._semantic_results.get(run_id)
 
+    def tool_executions(self, run_id: uuid.UUID) -> list[TaskExecutionRecord]:
+        """只读返回本执行脱敏工具轨迹（与 SSE 任务事件同源）。"""
+        return list_tool_executions(self.database, run_id)
+
+    def execution_trace(self, run_id: uuid.UUID) -> RunExecutionTrace | None:
+        """只读返回同一执行的可核对轨迹：run 实际用量与各任务脱敏记录。"""
+        record = repository.get_run_record(self.database, run_id)
+        if record is None:
+            return None
+        tasks = tuple(list_tool_executions(self.database, run_id))
+        return RunExecutionTrace(
+            run_id=run_id,
+            token_usage=record.token_usage,
+            tasks=tasks,
+        )
+
     def set_model(self, model: ChatModel) -> None:
         self._model = model
 
     def set_semantic_service(self, semantic_service: SemanticService | None) -> None:
         self._semantic_service = semantic_service
+
+    def set_tool_registry(self, tool_registry: ToolRegistry) -> None:
+        self._tool_registry = tool_registry
+        self._tool_scheduler = ToolScheduler(
+            self.database,
+            tool_registry,
+            max_read_concurrency=self._max_read_concurrency,
+        )
+
+    def set_tool_planner(self, tool_planner: TaskPlanner | None) -> None:
+        self._tool_planner = tool_planner or DeterministicToolPlanner()
 
     async def _parse_semantics(
         self,
@@ -96,108 +147,19 @@ class RunManager:
         )
 
     def subscribe(self, run_id: uuid.UUID, after_sequence: int) -> Subscription | None:
-        state = self._states.get(run_id)
-        if state is None:
-            return None
-        if after_sequence > state.last_sequence:
-            notice = ResyncNotice(
-                run_id=run_id,
-                last_sequence=state.last_sequence,
-                status=self._status_for(state),
-                reason="invalid_cursor",
-            )
-            return Subscription(
-                run_id=run_id,
-                queue=asyncio.Queue(),
-                replay=[],
-                done=True,
-                resync=notice,
-            )
-        oldest = state.first_sequence()
-        if oldest is not None and after_sequence + 1 < oldest:
-            notice = ResyncNotice(
-                run_id=run_id,
-                last_sequence=state.last_sequence,
-                status=self._status_for(state),
-                reason="buffer_overflow",
-            )
-            return Subscription(
-                run_id=run_id,
-                queue=asyncio.Queue(),
-                replay=[],
-                done=True,
-                resync=notice,
-            )
-        replay = [event for event in state.events if event.sequence > after_sequence]
-        queue: asyncio.Queue[RunEvent] = asyncio.Queue()
-        state.subscribers.add(queue)
-        return Subscription(
-            run_id=run_id,
-            queue=queue,
-            replay=replay,
-            done=state.done,
-        )
+        return subscribe_run(self._states, self.database, run_id, after_sequence)
 
     def unsubscribe(self, run_id: uuid.UUID, subscription: Subscription) -> None:
-        state = self._states.get(run_id)
-        if state is not None:
-            state.subscribers.discard(subscription.queue)
+        unsubscribe_run(self._states, run_id, subscription)
 
     async def cancel(self, run_id: uuid.UUID) -> str | None:
-        record = repository.get_run_record(self.database, run_id)
-        if record is None:
-            return None
-        if record.status in repository.TERMINAL_STATUSES:
-            return record.status
-        state = self._states.get(run_id)
-        if state is None:
-            repository.finalize_run(
-                self.database, run_id, status="CANCELLED", error_code=None,
-                token_usage=record.token_usage, last_sequence=record.last_sequence,
-            )
-            return "CANCELLED"
-        if state.done:
-            updated = repository.get_run_record(self.database, run_id)
-            return updated.status if updated is not None else "CANCELLED"
-        state.cancel_event.set()
-        task = state.task
-        if task is not None and task is not asyncio.current_task():
-            try:
-                await asyncio.wait_for(
-                    asyncio.shield(task), timeout=self.cancel_grace_seconds
-                )
-            except TimeoutError:
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
-            except asyncio.CancelledError:
-                pass
-        updated = repository.get_run_record(self.database, run_id)
-        return updated.status if updated is not None else None
+        return await cancel_run(
+            self.database, self._states, self.cancel_grace_seconds, run_id
+        )
 
     async def shutdown(self) -> None:
         self._shutting_down = True
-        tasks: list[asyncio.Task[None]] = []
-        for state in list(self._states.values()):
-            state.cancel_event.set()
-            if state.task is not None:
-                tasks.append(state.task)
-        if not tasks:
-            return
-        try:
-            await asyncio.wait_for(
-                asyncio.gather(*tasks, return_exceptions=True),
-                timeout=3.0,
-            )
-        except TimeoutError:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-
-    def _status_for(self, state: RunState) -> str:
-        if state.done and state.terminal_status is not None:
-            return state.terminal_status
-        record = repository.get_run_record(self.database, state.run_id)
-        return record.status if record is not None else "UNKNOWN"
+        await shutdown_runs(self._states)
 
     def _state(self, run_id: uuid.UUID) -> RunState:
         state = self._states.get(run_id)
@@ -303,36 +265,57 @@ class RunManager:
                 if stage.cancelled or state.cancel_event.is_set():
                     cancelled = True
                 else:
-                    messages = [
-                        ChatMessage(
-                            role="system", content=SYSTEM_INSTRUCTION + semantic_suffix
+                    tool_stage = await execute_tool_stage(
+                        database=self.database,
+                        registry=self._tool_registry,
+                        planner=self._tool_planner,
+                        scheduler=self._tool_scheduler,
+                        run_id=run_id,
+                        context=context,
+                        parse_result=semantic_result,
+                        emit=lambda event_type, payload: self._emit(
+                            run_id, event_type, payload
                         ),
-                        *context.messages,
-                    ]
-                    outcome = StreamOutcome()
-                    try:
-                        await consume_answer_stream(
-                            self._model,
-                            messages,
-                            run_id=run_id,
-                            cancel_event=state.cancel_event,
-                            emit_delta=lambda text: self._emit(
-                                run_id,
-                                "message.delta",
-                                {
-                                    "message_id": str(assistant_message_id),
-                                    "text": text,
-                                },
-                            ),
-                            outcome=outcome,
-                        )
-                    finally:
-                        accumulated = outcome.accumulated
-                        model_name = outcome.model_name
-                        usage = outcome.usage
-                    if outcome.cancelled:
+                        cancel_event=state.cancel_event,
+                    )
+                    if tool_stage.cancelled or state.cancel_event.is_set():
                         cancelled = True
-                    failure = outcome.failure
+                    else:
+                        messages = [
+                            ChatMessage(
+                                role="system",
+                                content=(
+                                    SYSTEM_INSTRUCTION
+                                    + tool_stage.context_text
+                                    + semantic_suffix
+                                ),
+                            ),
+                            *context.messages,
+                        ]
+                        outcome = StreamOutcome()
+                        try:
+                            await consume_answer_stream(
+                                self._model,
+                                messages,
+                                run_id=run_id,
+                                cancel_event=state.cancel_event,
+                                emit_delta=lambda text: self._emit(
+                                    run_id,
+                                    "message.delta",
+                                    {
+                                        "message_id": str(assistant_message_id),
+                                        "text": text,
+                                    },
+                                ),
+                                outcome=outcome,
+                            )
+                        finally:
+                            accumulated = outcome.accumulated
+                            model_name = outcome.model_name
+                            usage = outcome.usage
+                        if outcome.cancelled:
+                            cancelled = True
+                        failure = outcome.failure
 
             if state.cancel_event.is_set() and failure is None:
                 cancelled = True
