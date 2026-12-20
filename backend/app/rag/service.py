@@ -7,33 +7,13 @@ from datetime import date, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.time import SHANGHAI_TZ, to_utc, utc_now
 from app.rag import dto
+from app.rag.availability import availability as _availability
+from app.rag.availability import can_expose_chunks as _can_expose_chunks
+from app.rag.availability import today_in_shanghai as _today
 from app.rag.errors import KnowledgeNotFound
 from app.rag.models import KnowledgeChunk, KnowledgeDocument
 from app.rag.schema import KNOWLEDGE_CATEGORIES
-
-
-def _today(now: datetime | None = None) -> date:
-    current = to_utc(now) if now is not None else utc_now()
-    return current.astimezone(SHANGHAI_TZ).date()
-
-
-def _availability(document: KnowledgeDocument, today: date) -> tuple[bool, str | None]:
-    if not document.enabled:
-        return False, document.unavailable_reason or "该文档未启用"
-    if document.verified_at is None:
-        return False, document.unavailable_reason or "该文档尚未完成人工核验"
-    if document.effective_at is not None and today < document.effective_at:
-        return False, f"尚未生效（生效日期 {document.effective_at.isoformat()}）"
-    if document.expires_at is not None and today > document.expires_at:
-        return False, f"已失效（失效日期 {document.expires_at.isoformat()}）"
-    return True, None
-
-
-def _can_expose_chunks(document: KnowledgeDocument) -> bool:
-    # 未核验或未启用的文档绝不返回正文；已核验启用但超出日期范围的版本可回读原文。
-    return document.enabled and document.verified_at is not None
 
 
 def _version_order(document: KnowledgeDocument) -> tuple[str, str]:
