@@ -28,7 +28,9 @@ def _parse(text: str) -> ParseResult:
 def _registry(settings: Settings) -> tuple[Database, ToolRegistry]:
     upgrade_database(settings.database_url)
     database = Database(settings)
-    return database, create_tool_registry(database, clock=lambda: FIXED_NOW)
+    return database, create_tool_registry(
+        database, clock=lambda: FIXED_NOW, settings=settings
+    )
 
 
 def _binding(**overrides: Any) -> ConversationBinding:
@@ -227,36 +229,20 @@ def test_planner_maps_passenger_seat_train_type_and_time_window_fields(
         database.dispose()
 
 
-def test_policy_intent_only_dispatches_knowledge_when_registry_available(
+def test_policy_intent_dispatches_knowledge_tool_with_normalized_topic(
     settings: Settings,
 ) -> None:
     database, registry = _registry(settings)
     try:
         _parsed, planned = _plan("退票规定是什么", registry=registry)
-        knowledge = registry.spec("search_railway_knowledge")
-        assert knowledge is not None
-        if knowledge.available:
-            assert [task.tool for task in planned.graph.tasks] == [
-                "search_railway_knowledge"
-            ]
-        else:
-            assert planned.graph.tasks == []
+        assert [task.tool for task in planned.graph.tasks] == [
+            "search_railway_knowledge"
+        ]
+        task = planned.graph.tasks[0]
+        assert task.params["original_query"] == "退票规定是什么"
+        assert task.params["resolved_query"] == "退票规定是什么"
+        assert task.params["conditions"] == {"policy_topic": "REFUND"}
 
-        registry.override(
-            "search_railway_knowledge",
-            available=True,
-            handler=lambda payload, _context: registry.spec(  # type: ignore[union-attr]
-                "search_railway_knowledge"
-            ).output_model.model_validate(
-                {
-                    "status": "NO_RESULT",
-                    "data": None,
-                    "error": None,
-                    "missing_fields": [],
-                    "degraded": True,
-                }
-            ),
-        )
         _parsed2, planned2 = _plan("比较周五周六票价，顺便查退票规定", registry=registry)
         tools = [task.tool for task in planned2.graph.tasks]
         assert tools.count("search_railway_knowledge") == 1

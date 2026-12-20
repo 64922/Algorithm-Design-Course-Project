@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from fastapi.testclient import TestClient
+from rag_retrieval_support import HashingEncoder, WeightedReranker
 from run_support import (
     ControlledModel,
     create_conversation,
@@ -22,7 +23,7 @@ from test_business_semantics import FakeLocalPredictor
 
 from app.agent.execution_store import list_tool_executions
 from app.agent.task_graph import TaskDefinition, TaskGraph
-from app.agent.tool_registry import ToolRegistry, create_tool_registry
+from app.agent.tool_registry import AgentContext, ToolRegistry, create_tool_registry
 from app.conversation import service as conversation_service
 from app.conversation.state import update_conversation_state
 from app.core.config import Settings
@@ -30,6 +31,11 @@ from app.database.migrate import upgrade_database
 from app.database.session import Database
 from app.main import create_app
 from app.nlp.service import SemanticService
+from app.rag.build_index import build_knowledge_index
+from app.rag.importer import import_knowledge
+from app.rag.schema import DEFAULT_SOURCE_DIR
+from app.rag.tool_schemas import GetKnowledgeSourceInput
+from app.rag.tools import KnowledgeToolService
 from app.railway.seed import seed_simulated_railway
 
 FIXED_NOW = datetime(2026, 12, 20, 2, 0, tzinfo=UTC)
@@ -60,7 +66,9 @@ def _app_with_tools(
     registry = (
         registry_factory(database)
         if registry_factory is not None
-        else create_tool_registry(database, clock=lambda: FIXED_NOW)
+        else create_tool_registry(
+            database, clock=lambda: FIXED_NOW, settings=settings
+        )
     )
     semantic_service = SemanticService(local_predictor=FakeLocalPredictor())
     app = create_app(
@@ -187,7 +195,9 @@ def test_compare_two_days_parallel_searches_and_single_terminal(
     original_handler: dict[str, Any] = {}
 
     def registry_factory(database: Database) -> ToolRegistry:
-        registry = create_tool_registry(database, clock=lambda: FIXED_NOW)
+        registry = create_tool_registry(
+            database, clock=lambda: FIXED_NOW, settings=settings
+        )
         spec = registry.spec("search_trains")
         assert spec is not None and spec.handler is not None
         original_handler["fn"] = spec.handler
@@ -269,7 +279,9 @@ def test_compare_partial_failure_still_answers_with_success_and_degraded_info(
     original: dict[str, Any] = {}
 
     def registry_factory(database: Database) -> ToolRegistry:
-        registry = create_tool_registry(database, clock=lambda: FIXED_NOW)
+        registry = create_tool_registry(
+            database, clock=lambda: FIXED_NOW, settings=settings
+        )
         spec = registry.spec("search_trains")
         assert spec is not None and spec.handler is not None
         original["fn"] = spec.handler
@@ -399,26 +411,190 @@ def test_no_tool_clarification_and_unavailable_policy_keep_existing_event_sequen
         assert list_tool_executions(database, uuid.UUID(clarification["run_id"])) == []
         assert "【本轮受控工具执行结果" not in model.calls[0][0].content
 
+        knowledge = registry.spec("search_railway_knowledge")
+        assert knowledge is not None and knowledge.available is True
+        assert knowledge.handler is not None
+
         policy = post_message(
             client, conversation_id, "退票规定是什么", client_message_id="c2"
         )
-        wait_for_run(client, policy["run_id"])
+        run = wait_for_run(client, policy["run_id"])
+        assert run["status"] == "COMPLETED"
         policy_events = read_all_events(client, policy["run_id"])
-        knowledge = registry.spec("search_railway_knowledge")
-        assert knowledge is not None
-        if not knowledge.available:
-            assert [event["type"] for event in policy_events] == [
-                "run.started",
-                "task.started",
-                "message.delta",
-                "task.completed",
-                "message.completed",
-                "run.completed",
-            ]
-            assert "【本轮受控工具执行结果" not in model.calls[1][0].content
-            assert list_tool_executions(database, uuid.UUID(policy["run_id"])) == []
-        else:
-            assert any(event["type"] == "task.completed" for event in policy_events)
+        assert terminal_types(policy_events) == ["run.completed"]
+        failed = [
+            event["payload"]
+            for event in policy_events
+            if event["type"] == "task.failed"
+            and event["payload"]["tool"] == "search_railway_knowledge"
+        ]
+        assert len(failed) == 1
+        assert failed[0]["error"]["code"] in {
+            "KNOWLEDGE_INDEX_UNAVAILABLE",
+            "KNOWLEDGE_BASE_UNAVAILABLE",
+        }
+        assert not any(
+            event["type"] == "task.completed"
+            and event["payload"]["tool"] == "search_railway_knowledge"
+            for event in policy_events
+        )
+        assert len(model.calls) == 2
+        policy_system = model.calls[1][0].content
+        policy_payload = _tool_context_payload(policy_system)
+        assert policy_payload["tasks"][0]["status"] == "FAILED"
+        assert policy_payload["tasks"][0]["error"]["code"] == failed[0]["error"]["code"]
+        assert "items" not in json.dumps(policy_payload, ensure_ascii=False)
+        records = list_tool_executions(database, uuid.UUID(policy["run_id"]))
+        assert len(records) == 1
+        assert records[0].status == "FAILED"
+        assert records[0].tool_name == "search_railway_knowledge"
+
+
+def test_compare_and_policy_dispatches_knowledge_failure_does_not_block_price_compare(
+    settings: Settings,
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(conversation_service, "utc_now", lambda: FIXED_NOW)
+    model = ControlledModel(chunks=["两日票价已查，退票政策检索不可用"])
+    with _app_with_tools(settings, model) as (database, _registry, _app, client):
+        conversation_id = create_conversation(client)
+        with database.session() as session:
+            update_conversation_state(
+                session,
+                uuid.UUID(conversation_id),
+                slots={"origin": "武汉", "destination": "上海"},
+            )
+        posted = post_message(client, conversation_id, "比较周五周六票价，顺便查退票规定")
+        run_id = posted["run_id"]
+        run = wait_for_run(client, run_id)
+        assert run["status"] == "COMPLETED"
+        events = read_all_events(client, run_id)
+        assert terminal_types(events) == ["run.completed"]
+        completed_tools = [
+            event["payload"]["tool"]
+            for event in events
+            if event["type"] == "task.completed"
+        ]
+        assert completed_tools.count("search_trains") == 2
+        failed = [
+            event["payload"]
+            for event in events
+            if event["type"] == "task.failed"
+        ]
+        assert len(failed) == 1
+        assert failed[0]["tool"] == "search_railway_knowledge"
+        assert failed[0]["error"]["code"] == "KNOWLEDGE_INDEX_UNAVAILABLE"
+        assert len(model.calls) == 1
+        system = model.calls[0][0].content
+        tool_payload = _tool_context_payload(system)
+        assert sorted(item["tool"] for item in tool_payload["tasks"]) == [
+            "search_railway_knowledge",
+            "search_trains",
+            "search_trains",
+        ]
+        knowledge_entry = next(
+            item
+            for item in tool_payload["tasks"]
+            if item["tool"] == "search_railway_knowledge"
+        )
+        assert knowledge_entry["status"] == "FAILED"
+        assert knowledge_entry["error"]["code"] == "KNOWLEDGE_INDEX_UNAVAILABLE"
+        assert knowledge_entry.get("data") is None
+        search_entries = [
+            item for item in tool_payload["tasks"] if item["tool"] == "search_trains"
+        ]
+        assert sorted(
+            item["data"]["data"]["departure_date"] for item in search_entries
+        ) == ["2026-12-25", "2026-12-26"]
+        records = list_tool_executions(database, uuid.UUID(run_id))
+        assert sorted(record.status for record in records) == [
+            "COMPLETED",
+            "COMPLETED",
+            "FAILED",
+        ]
+
+
+def test_policy_tool_dispatches_real_retrieval_evidence_when_index_ready(
+    settings: Settings,
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(conversation_service, "utc_now", lambda: FIXED_NOW)
+    model = ControlledModel(chunks=["退票规定见证据"])
+    encoder = HashingEncoder()
+    reranker = WeightedReranker([("退票", 5.0)])
+    knowledge_holder: dict[str, Any] = {}
+
+    def registry_factory(database: Database) -> ToolRegistry:
+        summary = import_knowledge(DEFAULT_SOURCE_DIR, database)
+        assert summary.ok
+        build_knowledge_index(database, settings.knowledge_index_dir, encoder)
+        knowledge = KnowledgeToolService(
+            database,
+            index_dir=settings.knowledge_index_dir,
+            encoder=encoder,
+            reranker=reranker,
+            clock=lambda: FIXED_NOW,
+        )
+        knowledge_holder["service"] = knowledge
+        return create_tool_registry(
+            database,
+            clock=lambda: FIXED_NOW,
+            settings=settings,
+            knowledge_service=knowledge,
+        )
+
+    with _app_with_tools(
+        settings, model, registry_factory=registry_factory
+    ) as (database, registry, _app, client):
+        conversation_id = create_conversation(client)
+        posted = post_message(client, conversation_id, "退票规定是什么")
+        run_id = posted["run_id"]
+        run = wait_for_run(client, run_id)
+        assert run["status"] == "COMPLETED"
+        events = read_all_events(client, run_id)
+        assert terminal_types(events) == ["run.completed"]
+        completed = [
+            event["payload"]
+            for event in events
+            if event["type"] == "task.completed"
+            and event["payload"]["tool"] == "search_railway_knowledge"
+        ]
+        assert len(completed) == 1
+        assert len(model.calls) == 1
+        system = model.calls[0][0].content
+        tool_payload = _tool_context_payload(system)
+        entry = tool_payload["tasks"][0]
+        assert entry["tool"] == "search_railway_knowledge"
+        assert entry["status"] == "COMPLETED"
+        output = entry["data"]
+        assert output["status"] in {"SUCCESS", "NEEDS_INPUT", "NO_RESULT"}
+        assert output["data"]["items"]
+        first = output["data"]["items"][0]
+        assert first["version"]
+        assert first["source_url"].startswith("https://")
+        assert first["content"]
+        assert first["chunk_id"]
+        records = list_tool_executions(database, uuid.UUID(run_id))
+        assert len(records) == 1
+        assert records[0].tool_name == "search_railway_knowledge"
+        assert records[0].status == "COMPLETED"
+
+        source_spec = registry.spec("get_knowledge_source")
+        assert source_spec is not None and source_spec.handler is not None
+
+        source = source_spec.handler(
+            GetKnowledgeSourceInput(
+                chunk_id=uuid.UUID(first["chunk_id"]),
+                version=first["version"],
+            ),
+            AgentContext(
+                run_id=uuid.uuid4(), conversation_id=uuid.UUID(conversation_id)
+            ),
+        )
+        assert source.status.value == "SUCCESS"
+        assert source.data is not None
+        assert source.data.content
+        assert source.data.source_url == first["source_url"]
 
 
 def test_cancel_during_tool_does_not_dispatch_more_or_call_answer_model(
@@ -432,7 +608,9 @@ def test_cancel_during_tool_does_not_dispatch_more_or_call_answer_model(
     calls = {"count": 0}
 
     def registry_factory(database: Database) -> ToolRegistry:
-        registry = create_tool_registry(database, clock=lambda: FIXED_NOW)
+        registry = create_tool_registry(
+            database, clock=lambda: FIXED_NOW, settings=settings
+        )
 
         def slow_search(payload: Any, context: Any) -> Any:
             calls["count"] += 1
@@ -524,7 +702,9 @@ def test_rejected_plan_does_not_dispatch_or_fake_tool_success(
     calls = {"count": 0}
 
     def registry_factory(database: Database) -> ToolRegistry:
-        registry = create_tool_registry(database, clock=lambda: FIXED_NOW)
+        registry = create_tool_registry(
+            database, clock=lambda: FIXED_NOW, settings=settings
+        )
         registry.override(
             "resolve_station",
             handler=lambda payload, context: calls.__setitem__("count", calls["count"] + 1),

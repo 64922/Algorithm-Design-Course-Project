@@ -49,7 +49,9 @@ def create_app(
     resolved_database = database or Database(resolved_settings)
     resolved_semantic = semantic_service or SemanticService.from_settings(resolved_settings)
     resolved_speech = speech_service or SpeechService.from_settings(resolved_settings)
-    resolved_tools = tool_registry or ToolRegistry.create_default(resolved_database)
+    resolved_tools = tool_registry or ToolRegistry.create_default(
+        resolved_database, settings=resolved_settings
+    )
     run_manager = RunManager(
         resolved_database,
         chat_model or DeepSeekChatModel(resolved_settings),

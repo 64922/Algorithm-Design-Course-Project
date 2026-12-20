@@ -44,7 +44,9 @@ FIXED_NOW = datetime(2026, 12, 20, 2, 0, tzinfo=UTC)
 def _database_registry(settings: Settings) -> tuple[Database, ToolRegistry]:
     upgrade_database(settings.database_url)
     database = Database(settings)
-    registry = create_tool_registry(database, clock=lambda: FIXED_NOW)
+    registry = create_tool_registry(
+        database, clock=lambda: FIXED_NOW, settings=settings
+    )
     return database, registry
 
 

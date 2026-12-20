@@ -44,7 +44,9 @@ def test_delivered_handlers_return_real_domain_results_without_faking(
                 end_date=date(2026, 12, 27),
             )
             seed_passengers(session)
-        registry = create_tool_registry(database, clock=lambda: FIXED_NOW)
+        registry = create_tool_registry(
+            database, clock=lambda: FIXED_NOW, settings=settings
+        )
         context = _context()
 
         resolve_spec = registry.spec("resolve_station")

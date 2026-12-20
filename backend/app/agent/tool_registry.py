@@ -30,7 +30,15 @@ from app.agent.tool_schemas import (
     SearchTrainsInput,
     SearchTrainsOutput,
 )
+from app.core.config import Settings
 from app.core.time import utc_now
+from app.rag.tool_schemas import (  # noqa: F401  # 复用 #19 知识工具契约
+    GetKnowledgeSourceInput,
+    GetKnowledgeSourceOutput,
+    SearchRailwayKnowledgeInput,
+    SearchRailwayKnowledgeOutput,
+)
+from app.rag.tools import KnowledgeToolService
 from app.railway.enums import ToolStatus
 from app.railway.schemas import ToolError
 from app.railway.service import RailwayQueryService
@@ -198,10 +206,16 @@ class ToolRegistry:
         database: Any,
         *,
         clock: Callable[[], Any] = utc_now,
+        settings: Settings | None = None,
+        knowledge_service: KnowledgeToolService | None = None,
     ) -> ToolRegistry:
         registry = cls()
         railway = RailwayQueryService(database, clock=clock)
         planning = _build_planning_service(database, clock=clock)
+        resolved_settings = settings or Settings()
+        knowledge = knowledge_service or KnowledgeToolService.from_settings(
+            database, resolved_settings, clock=clock
+        )
 
         def plan_trip_handler(payload: Any, _context: AgentContext) -> BaseModel:
             request = PlanTripInput.model_validate(payload)
@@ -292,6 +306,18 @@ class ToolRegistry:
                 tool_schemas.GetTripOutput,
                 get_trip_handler,
             ),
+            "search_railway_knowledge": (
+                ToolMode.READ,
+                SearchRailwayKnowledgeInput,
+                SearchRailwayKnowledgeOutput,
+                _railway_handler(knowledge.search_railway_knowledge),
+            ),
+            "get_knowledge_source": (
+                ToolMode.READ,
+                GetKnowledgeSourceInput,
+                GetKnowledgeSourceOutput,
+                _railway_handler(knowledge.get_knowledge_source),
+            ),
         }
         schema_by_name: dict[str, tuple[type[BaseModel], type[BaseModel]]] = {
             "resolve_station": (ResolveStationInput, ResolveStationOutput),
@@ -330,12 +356,12 @@ class ToolRegistry:
                 tool_schemas.PrepareChangeOutput,
             ),
             "search_railway_knowledge": (
-                tool_schemas.SearchKnowledgeInput,
-                tool_schemas.SearchKnowledgeOutput,
+                SearchRailwayKnowledgeInput,
+                SearchRailwayKnowledgeOutput,
             ),
             "get_knowledge_source": (
-                tool_schemas.GetKnowledgeSourceInput,
-                tool_schemas.GetKnowledgeSourceOutput,
+                GetKnowledgeSourceInput,
+                GetKnowledgeSourceOutput,
             ),
         }
         for name in ALL_TOOL_NAMES:
@@ -430,8 +456,15 @@ def create_tool_registry(
     database: Any,
     *,
     clock: Callable[[], Any] = utc_now,
+    settings: Settings | None = None,
+    knowledge_service: KnowledgeToolService | None = None,
 ) -> ToolRegistry:
-    return ToolRegistry.create_default(database, clock=clock)
+    return ToolRegistry.create_default(
+        database,
+        clock=clock,
+        settings=settings,
+        knowledge_service=knowledge_service,
+    )
 
 
 def _build_planning_service(database: Any, *, clock: Callable[[], Any]) -> Any:

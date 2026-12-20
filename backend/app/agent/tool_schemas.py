@@ -13,6 +13,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.planning.schemas import PlanningResult
+from app.rag.tool_schemas import (
+    GetKnowledgeSourceInput,
+    GetKnowledgeSourceOutput,
+)
+from app.rag.tool_schemas import SearchRailwayKnowledgeInput as SearchKnowledgeInput
+from app.rag.tool_schemas import SearchRailwayKnowledgeOutput as SearchKnowledgeOutput
 from app.railway.enums import SeatType
 from app.railway.schemas import (  # noqa: F401  # 复用已交付铁路工具契约
     CheckAvailabilityInput,
@@ -425,90 +431,7 @@ class PrepareChangeOutput(ToolResult[QuoteData]):
     pass
 
 
-# ---- 铁路知识 ----
-
-
-class KnowledgeCondition(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    key: str
-    value: str
-
-
-class SearchKnowledgeInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    original_query: str = Field(min_length=1)
-    resolved_query: str = Field(min_length=1)
-    category: str | None = None
-    conditions: dict[str, str] | None = None
-
-    @field_validator("original_query", "resolved_query", "category")
-    @classmethod
-    def _strip_text(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        stripped = value.strip()
-        if not stripped:
-            raise ValueError("文本不能为空")
-        return stripped
-
-
-class EvidenceItem(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    chunk_id: uuid.UUID
-    content: str
-    section: str
-    location: str
-    source_url: str
-    title: str
-    version: str
-    verified_at: date | None = None
-    effective_at: date | None = None
-    expires_at: date | None = None
-    score: float | None = None
-    verification_status: str = "VERIFIED"
-
-
-class SearchKnowledgeData(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    original_query: str
-    resolved_query: str
-    items: list[EvidenceItem] = Field(default_factory=list)
-    sufficient: bool = False
-    degraded: bool = False
-
-
-class SearchKnowledgeOutput(ToolResult[SearchKnowledgeData]):
-    pass
-
-
-class GetKnowledgeSourceInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    chunk_id: uuid.UUID
-    version: str = Field(min_length=1)
-
-
-class KnowledgeSourceData(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    chunk_id: uuid.UUID
-    version: str
-    content: str
-    section: str
-    location: str
-    source_url: str
-    title: str
-    publisher: str
-    related_ids: list[uuid.UUID] = Field(default_factory=list)
-
-
-class GetKnowledgeSourceOutput(ToolResult[KnowledgeSourceData]):
-    pass
-
+# ---- 铁路知识（复用 #19 已交付的独立 Pydantic 契约，不退化为公共松散模型） ----
 
 __all__ = [
     "CheckAvailabilityInput",
@@ -525,7 +448,6 @@ __all__ = [
     "EstimateFeeData",
     "EstimateFeeInput",
     "EstimateFeeOutput",
-    "EvidenceItem",
     "FeeItem",
     "GetKnowledgeSourceInput",
     "GetKnowledgeSourceOutput",
@@ -536,8 +458,6 @@ __all__ = [
     "GetTrainDetailsOutput",
     "GetTripInput",
     "GetTripOutput",
-    "KnowledgeCondition",
-    "KnowledgeSourceData",
     "ListOrdersData",
     "ListOrdersInput",
     "ListOrdersOutput",
@@ -571,7 +491,6 @@ __all__ = [
     "SaveTripData",
     "SaveTripInput",
     "SaveTripOutput",
-    "SearchKnowledgeData",
     "SearchKnowledgeInput",
     "SearchKnowledgeOutput",
     "SearchTrainsInput",

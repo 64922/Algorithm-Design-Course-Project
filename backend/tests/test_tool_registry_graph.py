@@ -48,7 +48,9 @@ EXPECTED_TOOLS = {
 def _registry(settings: Settings) -> tuple[Database, ToolRegistry]:
     upgrade_database(settings.database_url)
     database = Database(settings)
-    return database, create_tool_registry(database, clock=lambda: FIXED_NOW)
+    return database, create_tool_registry(
+        database, clock=lambda: FIXED_NOW, settings=settings
+    )
 
 
 def _context(**overrides: object) -> AgentContext:
@@ -145,14 +147,12 @@ def test_registry_marks_only_delivered_capabilities_available_and_never_fakes_su
         assert knowledge is not None and source is not None
         assert knowledge.input_model.model_config.get("extra") == "forbid"
         assert source.output_model.model_config.get("extra") == "forbid"
-        if knowledge.available:
-            assert knowledge.handler is not None
-        else:
-            assert knowledge.unavailable_reason
-        if source.available:
-            assert source.handler is not None
-        else:
-            assert source.unavailable_reason
+        assert knowledge.available is True
+        assert source.available is True
+        assert knowledge.handler is not None
+        assert source.handler is not None
+        assert knowledge.unavailable_reason is None
+        assert source.unavailable_reason is None
 
         report = registry.availability_report()
         assert {item.name for item in report} == EXPECTED_TOOLS
