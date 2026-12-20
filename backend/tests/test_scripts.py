@@ -80,6 +80,21 @@ def test_setup_first_and_repeated_startup_preserve_data_and_start_check_passes(
             "VALUES ('11111111111111111111111111111111', '保留的会话', "
             "'2026-12-20 00:00:00', '2026-12-20 00:00:00')"
         )
+        station_count = connection.execute("SELECT COUNT(*) FROM stations").fetchone()[0]
+        service_count = connection.execute(
+            "SELECT COUNT(*) FROM simulated_services"
+        ).fetchone()[0]
+        inventory_count = connection.execute(
+            "SELECT COUNT(*) FROM simulated_inventory"
+        ).fetchone()[0]
+        assert station_count == 32
+        assert service_count > 0
+        assert inventory_count > 0
+        connection.execute(
+            "UPDATE simulated_inventory SET remaining = 7 "
+            "WHERE seat_type = 'SECOND_CLASS' AND remaining = 2 "
+            "AND service_id IN (SELECT id FROM simulated_services WHERE train_number = 'G2368')"
+        )
         connection.commit()
 
     second = _run_powershell(
@@ -92,8 +107,29 @@ def test_setup_first_and_repeated_startup_preserve_data_and_start_check_passes(
             "SELECT title FROM conversations WHERE id = '11111111111111111111111111111111'"
         ).fetchone()
         revision = connection.execute("SELECT version_num FROM alembic_version").fetchone()
+        assert connection.execute("SELECT COUNT(*) FROM stations").fetchone()[0] == station_count
+        assert (
+            connection.execute("SELECT COUNT(*) FROM simulated_services").fetchone()[0]
+            == service_count
+        )
+        assert (
+            connection.execute("SELECT COUNT(*) FROM simulated_inventory").fetchone()[0]
+            == inventory_count
+        )
+        preserved = connection.execute(
+            "SELECT COUNT(*) FROM simulated_inventory "
+            "WHERE seat_type = 'SECOND_CLASS' AND remaining = 7 "
+            "AND service_id IN (SELECT id FROM simulated_services WHERE train_number = 'G2368')"
+        ).fetchone()[0]
+        still_two = connection.execute(
+            "SELECT COUNT(*) FROM simulated_inventory "
+            "WHERE seat_type = 'SECOND_CLASS' AND remaining = 2 "
+            "AND service_id IN (SELECT id FROM simulated_services WHERE train_number = 'G2368')"
+        ).fetchone()[0]
     assert title == ("保留的会话",)
     assert revision == (head_revision(),)
+    assert preserved > 0
+    assert still_two == 0
 
     start_check = _run_powershell("start.ps1", "-CheckOnly", "-NoBrowser", env=env)
     assert start_check.returncode == 0, start_check.stdout + start_check.stderr

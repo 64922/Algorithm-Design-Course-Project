@@ -12,6 +12,7 @@ from app.core.config import Settings
 from app.database.base import Base
 from app.database.migrate import current_revision, head_revision, upgrade_database
 from app.database.session import Database
+from app.railway import models as _railway_models  # noqa: F401
 
 
 def _insert_conversation(database: Database, title: str = "武汉往返上海") -> str:
@@ -154,6 +155,9 @@ def test_model_metadata_matches_created_contract_tables() -> None:
         "messages",
         "conversation_states",
         "agent_runs",
+        "stations",
+        "simulated_services",
+        "simulated_inventory",
     }
     updated_at_indexes = {index.name for index in Base.metadata.tables["conversations"].indexes}
     assert "ix_conversations_updated_at" in updated_at_indexes
