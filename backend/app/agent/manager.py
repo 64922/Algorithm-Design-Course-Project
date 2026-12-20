@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent import repository
+from app.agent.context_stage import build_context_bundle
 from app.agent.errors import ErrorInfo, error_for
 from app.agent.events import RunEvent, make_event
 from app.agent.execution_store import (
@@ -38,15 +39,7 @@ from app.agent.tool_planner import DeterministicToolPlanner, TaskPlanner
 from app.agent.tool_registry import ToolRegistry, create_tool_registry
 from app.agent.tool_scheduler import ToolScheduler
 from app.agent.tool_stage import execute_tool_stage
-from app.conversation.context_builder import (
-    ContextBundle,
-    ContextMessage,
-    ContextRequest,
-    KnowledgeEvidence,
-    build_context,
-    render_context_sections,
-)
-from app.conversation.state_tracker import evolve_conversation_state
+from app.conversation.context_builder import render_context_sections
 from app.database.session import Database
 from app.nlp.schemas import ParseResult
 from app.nlp.service import SemanticService
@@ -89,61 +82,6 @@ class RunManager:
     def semantic_result(self, run_id: uuid.UUID) -> ParseResult | None:
         """返回本执行内存中的最近语义解析结果（供状态追踪/实验室/测试消费）。"""
         return self._semantic_results.get(run_id)
-
-    def _build_context_bundle(
-        self,
-        context: repository.RunContext,
-        semantic_result: ParseResult | None,
-        knowledge_items: tuple[KnowledgeEvidence, ...],
-    ) -> ContextBundle:
-        try:
-            snapshot = repository.load_state_snapshot(
-                self.database, context.conversation_id
-            )
-        except SQLAlchemyError as error:
-            logger.warning("读取会话状态失败，使用空上下文 error=%s", type(error).__name__)
-            snapshot = repository.StateSnapshot({}, {}, None, [], 1)
-        try:
-            trip_context, confirmed_facts = repository.load_bound_trip(
-                self.database, snapshot
-            )
-        except SQLAlchemyError as error:
-            logger.warning("读取绑定行程失败 error=%s", type(error).__name__)
-            trip_context, confirmed_facts = None, {}
-        evolution = evolve_conversation_state(
-            focus=snapshot.focus,
-            slots=snapshot.slots,
-            summary=snapshot.summary,
-            result_refs=snapshot.result_refs,
-            parse_result=semantic_result,
-            confirmed_plan=confirmed_facts or None,
-        )
-        intents = (
-            [item.value for item in semantic_result.business_intents]
-            if semantic_result is not None
-            else []
-        )
-        messages = [
-            ContextMessage(role=message.role, content=message.content)
-            for message in context.messages
-            if message.role in {"user", "assistant"}
-        ]
-        request = ContextRequest(
-            input_text=context.messages[-1].content if context.messages else "",
-            messages=messages,
-            working_memory=evolution.outcome.working_memory,
-            session_memory=evolution.outcome.session_memory,
-            summary=snapshot.summary,
-            intents=intents,
-            requested_attributes=(
-                list(semantic_result.requested_attributes)
-                if semantic_result is not None
-                else []
-            ),
-            trip=trip_context,
-            knowledge_items=list(knowledge_items),
-        )
-        return build_context(request)
 
     def tool_executions(self, run_id: uuid.UUID) -> list[TaskExecutionRecord]:
         """只读返回本执行脱敏工具轨迹（与 SSE 任务事件同源）。"""
@@ -346,8 +284,11 @@ class RunManager:
                     if tool_stage.cancelled or state.cancel_event.is_set():
                         cancelled = True
                     else:
-                        bundle = self._build_context_bundle(
-                            context, semantic_result, tool_stage.knowledge_items
+                        bundle = build_context_bundle(
+                            self.database,
+                            context,
+                            semantic_result,
+                            tool_stage.knowledge_items,
                         )
                         if bundle.summary_updated:
                             summary_update = bundle.summary

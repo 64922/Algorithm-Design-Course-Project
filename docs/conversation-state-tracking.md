@@ -32,8 +32,11 @@
 | `backend/app/conversation/state_models.py` | 状态追踪持久化模型（`TrackedSlot`、`WorkingMemory`、`SessionMemory`、`PendingOperation`、`ReferenceBinding`、`ClarificationRequest`、`AppliedChange`、`TrackingOutcome`、`StateEvolution`）与损坏状态安全解析 |
 | `backend/app/conversation/reference_resolver.py` | 把语义 `REFERENCE` 更新（含“第二趟/第几套”等隐式序数）解析为展示集合中的稳定对象绑定；不唯一或缺失时生成中文澄清项 |
 | `backend/app/conversation/state_tracker.py` | `evolve_conversation_state`：先解析引用，再按对象键与字段合并操作；优先级与摘要保护；多乘客/多行程段独立槽位；单纯咨询保持焦点不变；短答补槽（如政策插问后“九点以后”）归回当前计划；待办暂停/取消但绝不确认或重放；仅镜像无歧义计划级槽位到兼容字段 |
+| `backend/app/conversation/state_updates.py` | 从 `state_tracker.py` 拆出的槽位合并、优先级、焦点判定与过期解析辅助；保持 `state_tracker` 公共导出不变 |
 | `backend/app/conversation/context_builder.py` | 六类来源 `ContextRequest`/`ContextBundle`；Token 估算（中文按字、其余按 4 字符约 1 Token）；近 12 轮窗口与滚动摘要；摘要失败保原文；超预算裁剪顺序（知识降为最高相关证据 → 工具候选压缩 → 历史滚动摘要 → 摘要压缩 → 证据正文压缩 → 超长输入最后兜底）；知识按意图/主题筛选，恢复规划时不携带无关条款 |
+| `backend/app/conversation/context_sections.py` | 从 `context_builder.py` 拆出的常量、Token 估算、六类来源分段组装与渲染辅助；保持 `context_builder` 公共导出不变 |
 | `backend/app/agent/manager.py` | 在标准路径回答生成前基于快照与当前语义结果预览状态/行程绑定并构建六类来源上下文；保持工具上下文在语义段之前；成功完成时传递摘要更新；不新增执行路径 |
+| `backend/app/agent/context_stage.py` | 从 `manager.py` 拆出的上下文阶段：读取会话快照与绑定行程、预览状态演化并构建六类来源上下文 |
 | `backend/app/agent/repository.py` | `load_state_snapshot`、从 `result_refs` 按版本绑定读取已保存计划（`TripContext` 与确认计划事实）；`persist_assistant_message` 在既有事务内合并追踪状态、滚动摘要与 `last_semantic_parse`，`revision` 仍每成功轮次递增一次 |
 | `backend/app/agent/tool_stage.py` | 在既有工具阶段结果基础上提取本轮知识检索证据供 `KNOWLEDGE` 来源使用；失败/不可用不伪造证据 |
 
@@ -110,3 +113,10 @@
 - **前端构建与视觉回归**：未改动 `frontend/`，未运行前端 ESLint/TypeScript/Vitest/Vite 构建/Playwright 视觉回归；`scripts/check.ps1` 完整脚本未在本次执行（已执行其覆盖的后端 Ruff/mypy/pytest 与行数检查）。
 - **其它票范围**：#17、#21、#20、#5、#10 等均未实现；`docs/agents/implement-spec.md` 与既有 ADR 未改动。
 - **多进程/远程数据库并发**：当前为 Windows 本机单进程 SQLite 契约；未做并发多会话压测。
+
+## 7. 集成合并后的行数治理与复验（合并代理补记）
+
+- 合并 T22 到 `codex/railmind-integration` 后复检发现 4 个 #23 交付文件超过 500 行：`backend/app/conversation/state_tracker.py`（542）、`backend/app/conversation/context_builder.py`（508）、`backend/app/agent/manager.py`（531，含 #23 新增 82 行）、`backend/tests/test_state_tracking.py`（509）。
+- 仅做机械拆分，不改变行为、公共导出或断言：`state_tracker.py` → `state_updates.py`；`context_builder.py` → `context_sections.py`；`manager.py` 的上下文构建方法 → `agent/context_stage.py`；测试夹具 `_collection`/`NOW` → `tests/state_tracking_support.py`。
+- 拆分后复验（`backend` 目录，同一 conda 环境）：`python -m ruff check app tests` → `All checks passed!`；`python -m mypy app` → `Success: no issues found in 143 source files`；`python -m pytest -q tests/test_state_tracking.py tests/test_context_builder.py tests/test_state_tracking_integration.py` → `24 passed in 6.29s`；`python -m pytest -q` → `436 passed in 312.54s (0:05:12)`；`backend/app`、`backend/tests` 全部 `.py` 行数检查无超过 500 行。
+- 仓库根复验：`ruff check --config backend/pyproject.toml experiments/nlp experiments/railway experiments/planning experiments/retrieval` → `All checks passed!`；`pytest experiments/retrieval/tests -q` → `20 passed in 53.43s`；`pytest experiments/planning/tests -q` → `2 passed in 2.14s`。
