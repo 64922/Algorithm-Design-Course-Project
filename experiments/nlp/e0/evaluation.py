@@ -26,37 +26,28 @@ from .metrics import (
 )
 
 
-def predict_records(
-    records: Sequence[dict[str, Any]],
+def predict_utterances(
+    utterances: Sequence[str],
     *,
-    split: str,
     intent_model: IntentModel,
     slot_extractor: SlotExtractor,
-    grouping_config: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Predict per-sample intents and slots; only utterance enters model features."""
-    utterances = [model_input_utterance(record) for record in records]
+    """Run frozen intent/slot inference on current utterances only.
+
+    This prediction path never receives records, gold labels, user actions, or
+    grouping metadata; only the current sentence text is read.
+    """
     predicted_multi_hot, probabilities = intent_model.predict_multi_hot(utterances)
     thresholds = intent_model.threshold_map()
     predictions: list[dict[str, Any]] = []
-    for index, record in enumerate(records):
-        utterance = utterances[index]
+    for index, utterance in enumerate(utterances):
         predicted_labels = multi_hot_to_labels(predicted_multi_hot[index])
         extracted = slot_extractor.extract(utterance)
         predicted_char_labels = entities_to_char_labels(utterance, extracted)
         predicted_entities = char_labels_to_entities(utterance, predicted_char_labels)
-        mask = bool(record["intent_loss_mask"])
         predictions.append(
             {
-                "sample_id": record["sample_id"],
-                "split": split,
-                "dialogue_id": record["dialogue_id"],
-                "turn_id": record["turn_id"],
                 "utterance": utterance,
-                "intent_loss_mask": mask,
-                "intent_metrics_included": not mask,
-                "gold_intent_labels": list(record["intent_labels"]),
-                "gold_intent_multi_hot": [int(v) for v in record["intent_multi_hot"]],
                 "predicted_intent_labels": predicted_labels,
                 "predicted_intent_multi_hot": [
                     int(v) for v in predicted_multi_hot[index]
@@ -66,6 +57,48 @@ def predict_records(
                     for column, label in enumerate(INTENT_LABELS)
                 },
                 "intent_thresholds": dict(thresholds),
+                "predicted_entities": predicted_entities,
+                "predicted_char_labels": predicted_char_labels,
+            }
+        )
+    return predictions
+
+
+def attach_evaluation_metadata(
+    records: Sequence[dict[str, Any]],
+    predictions: Sequence[dict[str, Any]],
+    *,
+    split: str,
+    grouping_config: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Attach gold labels and evaluation-only group metadata after prediction.
+
+    Gold labels, masks, and grouping truth (including multi_attribute
+    user_actions) are only read here for evaluation/reporting; they never feed
+    model features, training, selection, thresholds, or sample filtering.
+    """
+    if len(records) != len(predictions):
+        raise ValueError("record and prediction counts must match")
+    enriched: list[dict[str, Any]] = []
+    for record, prediction in zip(records, predictions, strict=True):
+        mask = bool(record["intent_loss_mask"])
+        enriched.append(
+            {
+                "sample_id": record["sample_id"],
+                "split": split,
+                "dialogue_id": record["dialogue_id"],
+                "turn_id": record["turn_id"],
+                "utterance": prediction["utterance"],
+                "intent_loss_mask": mask,
+                "intent_metrics_included": not mask,
+                "gold_intent_labels": list(record["intent_labels"]),
+                "gold_intent_multi_hot": [int(v) for v in record["intent_multi_hot"]],
+                "predicted_intent_labels": prediction["predicted_intent_labels"],
+                "predicted_intent_multi_hot": prediction[
+                    "predicted_intent_multi_hot"
+                ],
+                "intent_probabilities": prediction["intent_probabilities"],
+                "intent_thresholds": prediction["intent_thresholds"],
                 "gold_entities": [
                     {
                         "type": str(entity["type"]),
@@ -75,13 +108,13 @@ def predict_records(
                     }
                     for entity in record["entities"]
                 ],
-                "predicted_entities": predicted_entities,
+                "predicted_entities": prediction["predicted_entities"],
                 "gold_char_labels": list(record["char_labels"]),
-                "predicted_char_labels": predicted_char_labels,
+                "predicted_char_labels": prediction["predicted_char_labels"],
                 "groups": group_memberships(record, grouping_config),
             }
         )
-    return predictions
+    return enriched
 
 
 def _intent_metrics_for_indices(
@@ -124,8 +157,8 @@ def evaluate_predictions(
     for group_name in ("short_answer", "multi_attribute", "reference"):
         group_indices = [
             index
-            for index, prediction in enumerate(predictions)
-            if group_name in prediction["groups"]
+            for index, record in enumerate(records)
+            if group_name in group_memberships(record, grouping_config)
         ]
         group_intent = _intent_metrics_for_indices(records, predictions, group_indices)
         group_entity = _entity_metrics_for_indices(records, predictions, group_indices)

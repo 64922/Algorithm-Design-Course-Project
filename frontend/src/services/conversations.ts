@@ -23,6 +23,7 @@ export type MessageSubmission = {
 }
 
 export type ConversationGroup = '今天' | '昨天' | '过去七天'
+export const USER_MESSAGE_ROLE = 'user'
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
@@ -291,16 +292,21 @@ function shanghaiDay(value: Date): number | null {
   return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000)
 }
 
-export function conversationGroup(updatedAt: string, now: Date = new Date()): ConversationGroup {
+export function conversationGroup(
+  updatedAt: string,
+  now: Date = new Date(),
+): ConversationGroup | null {
   const updated = new Date(updatedAt)
   const updatedDay = shanghaiDay(updated)
   const today = shanghaiDay(now)
-  if (updatedDay === null || today === null) return '过去七天'
+  if (updatedDay === null || today === null) return null
   const difference = today - updatedDay
   if (difference <= 0) return '今天'
   if (difference === 1) return '昨天'
-  // 侧栏只展示今天、昨天、过去七天三组；更早会话归入过去七天，避免静默消失。
-  return '过去七天'
+  // 过去七天严格指 2～7 个日历日前；更早或无法判断日期的会话不进入默认分组侧栏，
+  // 仍可由后端搜索 q 返回并在搜索弹窗中打开。
+  if (difference <= 7) return '过去七天'
+  return null
 }
 
 export function newClientMessageId(): string {

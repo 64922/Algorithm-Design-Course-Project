@@ -64,6 +64,7 @@ def test_offline_demo_reproduces_fixed_clock_chain_and_makes_no_network_calls(
     selected = search["selected"]
     assert selected["train_number"] == "G2368"
     candidate_id = selected["candidate_id"]
+    assert candidate_id == "03c5438b-5978-5c19-a7eb-d32b1cbbc327"
     assert report["selected_candidate_id"] == candidate_id
     assert selected["origin_station"]["station_code"] == "HKN"
     assert selected["destination_station"]["station_code"] == "AOH"
@@ -118,6 +119,7 @@ def test_demo_cli_prints_reproducible_json_without_network_credentials() -> None
     assert result.returncode == 0, result.stdout + result.stderr
     payload = json.loads(result.stdout)
     assert payload["source"] == "LOCAL_SIMULATED"
+    assert payload["selected_candidate_id"] == "03c5438b-5978-5c19-a7eb-d32b1cbbc327"
     assert payload["availability"]["candidate_id"] == payload["selected_candidate_id"]
     assert payload["availability"]["remaining"] == 2
     assert payload["availability"]["price_fen"] == 37100

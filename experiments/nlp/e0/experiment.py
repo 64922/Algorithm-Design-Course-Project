@@ -27,10 +27,11 @@ from .data import (
     verify_processed_dataset,
 )
 from .evaluation import (
+    attach_evaluation_metadata,
     build_error_cases,
     evaluate_predictions,
     measure_latency,
-    predict_records,
+    predict_utterances,
     summarize_errors,
 )
 from .intent import IntentModel, train_and_select_intent
@@ -153,18 +154,26 @@ def run_e0_experiment(
 
     # 3) Test split is loaded only after the frozen model/thresholds exist.
     test_records = load_split(processed_dir, "test")
-    dev_predictions = predict_records(
+    dev_utterances = [model_input_utterance(record) for record in dev_records]
+    dev_predictions = attach_evaluation_metadata(
         dev_records,
+        predict_utterances(
+            dev_utterances,
+            intent_model=intent_model,
+            slot_extractor=slot_extractor,
+        ),
         split="dev",
-        intent_model=intent_model,
-        slot_extractor=slot_extractor,
         grouping_config=effective_config["grouping"],
     )
-    test_predictions = predict_records(
+    test_utterances = [model_input_utterance(record) for record in test_records]
+    test_predictions = attach_evaluation_metadata(
         test_records,
+        predict_utterances(
+            test_utterances,
+            intent_model=intent_model,
+            slot_extractor=slot_extractor,
+        ),
         split="test",
-        intent_model=intent_model,
-        slot_extractor=slot_extractor,
         grouping_config=effective_config["grouping"],
     )
     dev_metrics = evaluate_predictions(

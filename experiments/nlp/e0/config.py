@@ -42,8 +42,14 @@ GROUPING_CONFIG: dict[str, Any] = {
     },
     "multi_attribute": {
         "min_distinct_request_attrs": 2,
-        "source": "当前轮原始 user_actions 中 act=Request 且 domain=火车 的不同属性数",
-        "description": "同轮至少两个不同的火车领域 Request 槽位（多属性请求分组）。",
+        "source": (
+            "预测完成后的评估阶段读取当前轮原始 user_actions 中 act=Request 且 "
+            "domain=火车 的不同属性数；仅作评测分组元数据"
+        ),
+        "description": (
+            "同轮至少两个不同的火车领域 Request 槽位（多属性请求分组）；"
+            "仅在预测完成后的评估报告阶段计算，不参与特征、训练、选模、阈值或样本筛选。"
+        ),
     },
     "reference": {
         "cues": list(REFERENCE_CUES),

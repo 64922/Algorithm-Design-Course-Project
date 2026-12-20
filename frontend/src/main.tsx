@@ -22,10 +22,11 @@ import {CityGallery,CityPhoto} from './Cities'
 import './style.css'
 
 import {routes,type Route} from './services/routes'
-import {History,seeds,type Entry,type HistoryStatus} from './History'
+import {History,seeds,type Entry} from './History'
 import {Voice} from './Voice'
 import {Inspiration} from './Inspiration'
-import {ApiError,conversationGroup,createConversation,deleteConversation,getConversation,getConversationMessages,isFormalRuntime,listConversations,newClientMessageId,postConversationMessage,renameConversation,type Conversation} from './services/conversations'
+import {isFormalRuntime} from './services/conversations'
+import {useConversationHistory} from './services/conversationHistory'
 
 const formal=isFormalRuntime()
 const studio=Number(location.pathname.match(/Studio-([234])[.]html$/)?.[1]??0)
@@ -132,140 +133,22 @@ function App(){
    if(!layout){compare.clearSelection();compare.expand(false);compare.scores(false);compare.details(true)}
  },[active])
  const [editing,setEditing]=useState<Entry>()
- const [hist,Y]=useState<Entry[]>(formal?[]:seeds)
- const [histStatus,setHistStatus]=useState<HistoryStatus|undefined>(formal?{text:'正在加载会话…'}:undefined)
- const [searchHits,setSearchHits]=useState<Conversation[]|null>(null)
  const sequence=useRef(0)
- const serverKeys=useRef(new Map<string,number>())
- const entryServers=useRef(new Map<number,string>())
- const historyChain=useRef(new Map<number,Promise<void>>())
- const historyToken=useRef(0)
- const searchToken=useRef(0)
- const openToken=useRef(0)
- const errorText=(error:unknown)=>error instanceof Error&&error.message?error.message:'操作失败，请稍后重试'
- function keyForServer(id:string){
-   const existing=serverKeys.current.get(id)
-   if(existing!==undefined)return existing
-   const key=++sequence.current
-   serverKeys.current.set(id,key)
-   return key
- }
- function serverEntry(conversation:Conversation):Entry{
-   const key=keyForServer(conversation.id)
-   entryServers.current.set(key,conversation.id)
-   return {key,title:conversation.title??'新对话',group:conversationGroup(conversation.updatedAt),q:'',serverId:conversation.id,updatedAt:conversation.updatedAt}
- }
- function sortEntries(entries:Entry[]){
-   return formal?[...entries].sort((a,b)=>(b.updatedAt??'').localeCompare(a.updatedAt??'')):entries
- }
- function applyServerConversation(key:number,conversation:Conversation){
-   serverKeys.current.set(conversation.id,key)
-   entryServers.current.set(key,conversation.id)
-   Y(old=>sortEntries(old.map(e=>e.key===key?{...e,serverId:conversation.id,title:conversation.title??'新对话',group:conversationGroup(conversation.updatedAt),updatedAt:conversation.updatedAt}:e)))
- }
- function removeEntry(key:number){
-   const serverId=entryServers.current.get(key)
-   entryServers.current.delete(key)
-   if(serverId&&serverKeys.current.get(serverId)===key)serverKeys.current.delete(serverId)
-   Y(old=>old.filter(e=>e.key!==key))
- }
- async function loadHistory(){
-   if(!formal)return
-   const token=++historyToken.current
-   setHistStatus({text:'正在加载会话…'})
-   try{
-     const items=await listConversations()
-     if(token!==historyToken.current)return
-     const entries=items.map(serverEntry)
-     Y(sortEntries(entries))
-     setHistStatus(entries.length?undefined:{text:'还没有会话，发送第一条消息开始记录。'})
-   }catch(error){
-     if(token!==historyToken.current)return
-     setHistStatus({text:`加载会话失败：${errorText(error)}`,retry:()=>{void loadHistory()}})
-   }
- }
- function enqueueHistory(key:number,task:()=>Promise<void>){
-   const previous=historyChain.current.get(key)??Promise.resolve()
-   const next=previous.then(task,task)
-   historyChain.current.set(key,next)
-   void next.finally(()=>{if(historyChain.current.get(key)===next)historyChain.current.delete(key)})
- }
- function persistMessage(key:number,content:string){
-   enqueueHistory(key,async()=>{
-     try{
-       let serverId=entryServers.current.get(key)
-       if(!serverId){
-         const created=await createConversation()
-         serverId=created.id
-         applyServerConversation(key,created)
-       }
-       await postConversationMessage(serverId,{clientMessageId:newClientMessageId(),content,source:'text'})
-       const conversation=await getConversation(serverId)
-       applyServerConversation(key,conversation)
-     }catch(error){
-       F(`消息保存失败：${errorText(error)}`)
-     }
-   })
- }
- async function runSearch(value:string){
-   if(!formal)return
-   const token=++searchToken.current
-   setSearchHits(null)
-   try{
-     const items=await listConversations(value.trim())
-     if(token!==searchToken.current)return
-     setSearchHits(items)
-   }catch(error){
-     if(token!==searchToken.current)return
-     setSearchHits([])
-     F(`搜索会话失败：${errorText(error)}`)
-   }
- }
- async function openServerConversation(entry:Entry){
-   const serverId=entry.serverId??entryServers.current.get(entry.key)
-   if(!serverId){F('会话不存在或已被删除');return}
-   const token=++openToken.current
-   remember()
-   try{
-     const messages=await getConversationMessages(serverId)
-     if(token!==openToken.current)return
-     let context=empty,restored:Turn[]=[]
-     for(const message of messages){
-       if(message.role==='user'){
-         const b=respond(message.content,context,restored)
-         context=b.context;restored=b.turns
-       }
-     }
+ const {hist,setHist:Y,histStatus,searchHits,setSearchHits,loadHistory,persistMessage,runSearch,openServerConversation,serverIdFor,entryForSearch,deleteServerEntry,renameServerEntry}=useConversationHistory(formal,sequence,{
+   notify:message=>F(message),
+   rememberCurrent:()=>remember(),
+   onOpenRestored:(entry,restored)=>{
      setActive(entry.key)
-     show({turns:restored,context})
+     show({turns:restored,context:empty})
      P(0);D('');Q('');I('');C(-1)
-     Y(old=>old.some(e=>e.key===entry.key)?old:sortEntries([entry,...old]))
-   }catch(error){
-     if(token!==openToken.current)return
-     F(`打开会话失败：${errorText(error)}`)
-     if(error instanceof ApiError&&error.status===404)await loadHistory()
-   }
- }
+   },
+ })
  async function confirmEdit(){
    if(!editing)return
    const name=search.trim()
    if(dialog==='删除'){
-     const serverId=formal?editing.serverId??entryServers.current.get(editing.key):undefined
-     if(serverId){
-       try{
-         await deleteConversation(serverId)
-         if(active===editing.key)fresh()
-         removeEntry(editing.key)
-         D('')
-       }catch(error){
-         F(`删除会话失败：${errorText(error)}`)
-         if(error instanceof ApiError&&error.status===404){
-           if(active===editing.key)fresh()
-           removeEntry(editing.key)
-           D('')
-           await loadHistory()
-         }
-       }
+     if(formal&&serverIdFor(editing)){
+       if(await deleteServerEntry(editing,active,fresh))D('')
      }else{
        if(active===editing.key)fresh()
        Y(old=>old.filter(x=>x.key!==editing.key))
@@ -274,16 +157,8 @@ function App(){
      return
    }
    if(!name)return
-   const serverId=formal?editing.serverId??entryServers.current.get(editing.key):undefined
-   if(serverId){
-     try{
-       const updated=await renameConversation(serverId,name)
-       applyServerConversation(editing.key,updated)
-       D('')
-     }catch(error){
-       F(`重命名失败：${errorText(error)}`)
-       if(error instanceof ApiError&&error.status===404){D('');await loadHistory()}
-     }
+   if(formal&&serverIdFor(editing)){
+     if(await renameServerEntry(editing,name))D('')
    }else{
      Y(old=>old.map(x=>x.key===editing.key?{...x,title:name}:x))
      D('')
@@ -480,8 +355,7 @@ function App(){
  {toast&&<div role="status">{toast}</div>}
  <Dialog.Root open={!!dialog} onOpenChange={open=>{if(!open)D('')}}><Dialog.Portal><Dialog.Overlay className="overlay"/><Dialog.Content className="modal" aria-describedby={undefined}><Dialog.Title>{dialog}</Dialog.Title><Dialog.Close aria-label="关闭"><X/></Dialog.Close>
  {dialog==='搜索会话'?<><input autoFocus placeholder="搜索最近对话" value={search} onChange={e=>{const value=e.target.value;Q(value);if(formal)void runSearch(value)}}/>{formal?(searchHits===null?'搜索中…':searchHits.length?searchHits.map(item=>{
-   const existing=hist.find(e=>e.serverId===item.id)
-   const hit:Entry=existing?{...existing,title:item.title??existing.title,group:conversationGroup(item.updatedAt),updatedAt:item.updatedAt}:serverEntry(item)
+   const hit=entryForSearch(item)
    return <button key={item.id} className="history" onClick={()=>openEntry(hit)}>{hit.title}</button>
  }):'没有匹配的对话'):(links(search).length?links(search):'没有匹配的对话')}</>:editing&&(dialog==='重命名'||dialog==='删除')?<form onSubmit={e=>{
    e.preventDefault()

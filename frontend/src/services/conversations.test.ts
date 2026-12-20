@@ -1,4 +1,5 @@
 import {describe, expect, it} from 'vitest'
+import {restoreTurnsFromMessages} from './conversationHistory'
 import {
   ApiError,
   conversationGroup,
@@ -185,14 +186,45 @@ describe('会话服务适配', () => {
     })
   })
 
-  it('按 Asia/Shanghai 日期分组且更早会话归入过去七天避免消失', () => {
+  it('按 Asia/Shanghai 日期分组：2～7 日前属于过去七天，超过 7 日不进入默认侧栏', () => {
     const now = new Date('2026-12-20T04:00:00Z') // 上海 2026-12-20 12:00
     expect(conversationGroup('2026-12-20T03:00:00Z', now)).toBe('今天')
     expect(conversationGroup('2026-12-19T16:30:00Z', now)).toBe('今天') // 上海 00:30
     expect(conversationGroup('2026-12-19T15:59:00Z', now)).toBe('昨天') // 上海前日 23:59
-    expect(conversationGroup('2026-12-18T04:00:00Z', now)).toBe('过去七天')
-    expect(conversationGroup('2026-11-01T04:00:00Z', now)).toBe('过去七天')
-    expect(conversationGroup('invalid-date', now)).toBe('过去七天')
+    expect(conversationGroup('2026-12-18T04:00:00Z', now)).toBe('过去七天') // 2 日前
+    expect(conversationGroup('2026-12-13T15:59:00Z', now)).toBe('过去七天') // 上海 7 日前 23:59
+    expect(conversationGroup('2026-12-12T16:00:00Z', now)).toBe('过去七天') // 上海 7 日前 00:00
+    expect(conversationGroup('2026-12-12T15:59:00Z', now)).toBeNull() // 上海 8 日前 23:59
+    expect(conversationGroup('2026-11-01T04:00:00Z', now)).toBeNull()
+    expect(conversationGroup('invalid-date', now)).toBeNull()
+  })
+
+  it('恢复持久化消息时只展示已落库内容且不伪造助手回复', () => {
+    const turns = restoreTurnsFromMessages([
+      {
+        id: 'm-1',
+        role: 'user',
+        content: '学生票怎么买？',
+        citations: [],
+        status: 'COMPLETED',
+        feedback: null,
+        createdAt: '2026-12-20T03:00:00Z',
+      },
+      {
+        id: 'm-2',
+        role: 'user',
+        content: '那毕业生呢？',
+        citations: [],
+        status: 'COMPLETED',
+        feedback: null,
+        createdAt: '2026-12-20T03:01:00Z',
+      },
+    ])
+    expect(turns).toEqual([
+      {q: '学生票怎么买？', a: '', steps: [], pendingReply: true},
+      {q: '那毕业生呢？', a: '', steps: [], pendingReply: true},
+    ])
+    expect(turns.every(turn => turn.a === '')).toBe(true)
   })
 
   it('生成非空且不超过数据库长度限制的客户端消息 ID', () => {

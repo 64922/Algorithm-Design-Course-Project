@@ -19,7 +19,8 @@
 
 ### 契约扩展与字段语义
 
-- **经停存储**：现有二十张表契约没有经停专表，最小方案是在 `simulated_services` 增加可空 JSON 列 `stops`。每个元素经 Pydantic `StoredStop`（`extra="forbid"`）在写入前和读取时校验：`station_name`、可选 `station_code`、`day_offset >= 0`、可选 `HH:MM` 格式 `arrival_time`/`departure_time`，且至少一个时刻非空。`NULL` 表示经停未知；服务绝不按起终点或线路推导补齐。合法经停按 `day_offset` 与业务日换算为带时区的完整到发时刻返回。
+- **对既有数据库契约的最小扩展及状态（待用户知悉）**：现有二十张表契约没有经停专表与车次查询索引，本票在既有 `stations` / `simulated_services` / `simulated_inventory` 契约之上做了两项最小扩展：`simulated_services` 增加可空 JSON 列 `stops` 保存经停，以及增加 `ix_simulated_services_origin_departure`、`ix_simulated_services_departure_at` 支撑按出发/到达城市与业务日查询。理由：不改表数量与既有列/唯一约束/外键，仅以可空列承载官方经停样本并避免全表扫描；风险：`stops` 的结构约束位于应用边界（Pydantic），SQLite 无 JSON schema CHECK，原生 SQL 写入非法结构只能在读取时报 `FAILED`；若后续需要经停检索或强约束，可能需拆经停专表或补迁移。该扩展仅记录为实施结果，**尚未获得用户对 `docs/database.md` 契约扩展的明确确认，特此标明待用户知悉**；如用户不同意，应按后续决策回退/重建该列与相关查询。
+- **经停存储**：每个 `stops` 元素经 Pydantic `StoredStop`（`extra="forbid"`）在写入前和读取时校验：`station_name`、可选 `station_code`、`day_offset >= 0`、可选 `HH:MM` 格式 `arrival_time`/`departure_time`，且至少一个时刻非空。`NULL` 表示经停未知；服务绝不按起终点或线路推导补齐。合法经停按 `day_offset` 与业务日换算为带时区的完整到发时刻返回。
 - **车型**：不新增列，由车次号首字母确定性推导 `TrainType`（`G/D/C/Z/T/K`，其他为 `OTHER`），附显示名（高铁/动车/城际/直达特快/特快/快速/其他）。
 - **席别枚举**：存储与输出使用稳定英文标识 `SeatType`：`BUSINESS_CLASS`（商务座）、`FIRST_CLASS`（一等座）、`SECOND_CLASS`（二等座）、`SOFT_SLEEPER`（软卧）、`HARD_SLEEPER`（硬卧）、`HARD_SEAT`（硬座）、`NO_SEAT`（无座），不只依赖显示文本。
 - **余票可用性枚举**：`AvailabilityStatus`：`AVAILABLE`（已知余量 ≥ 请求人数）、`INSUFFICIENT`（已知余量 < 请求人数，含 0 张；三人两票必为不足）、`UNKNOWN`（余量为 `NULL`，不能证明满足任何人）、`NOT_OFFERED`（该车次不提供此席别；当前通过席别列表缺失或 `check_availability` 返回 `NO_RESULT` 表达）。`get_train_details` 不带人数输入，按 `required_passengers=1` 给出基线可用性，并在每个席别明示 `required_passengers`。
@@ -127,7 +128,7 @@ python -m app.railway.demo
 | 解析武汉 | `SUCCESS`，`CITY` 武汉，站点 `汉口(HKN)`、`武汉东(WDN)`、`武汉(WHN)` |
 | 解析上海 | `SUCCESS`，`CITY` 上海，站点 `上海虹桥(AOH)`、`上海(SHH)`、`上海南(SNH)` |
 | 查车 2026-12-25 武汉→上海 2 人 | `SUCCESS`，4 趟：`G2368`、`D3012`、`G1022`、`D3096` |
-| 选中候选 ID | `03c5438b-5978-5c19-a7eb-d32b1cbc327` |
+| 选中候选 ID | `03c5438b-5978-5c19-a7eb-d32b1cbbc327` |
 | 选中车次 | `G2368` 汉口 HKN 07:38 → 上海虹桥 AOH 13:02（UTC `2026-12-24T23:38:00Z` → `2026-12-25T05:02:00Z`），324 分钟 |
 | 席别快照 | 商务座 114500 分余 5；一等座 59300 分余 11；二等座 37100 分余 2（均 `AVAILABLE`）；无座 37100 分余票 `null`（`UNKNOWN`） |
 | 经停详情 | `SUCCESS`，12 站，首站汉口（到达 `null`、出发 07:38），末站上海虹桥（到达/出发 13:02），`source=LOCAL_SIMULATED`，`queried_at=2026-12-20T02:00:00Z` |
@@ -166,4 +167,7 @@ Pop-Location
 - 未接入编排器注册、SSE 或 REST 路由（#22 等后续票）；未实现在线查询与降级切换（#14）；未实现模拟购票扣减库存/票据（后续票务票）。本票只读库存，重复初始化不覆盖已修改库存。
 - `stops` JSON 的结构校验在应用边界（写入前与读取时 Pydantic）完成，SQLite 表级没有 JSON schema CHECK；原生 SQL 直接写入非法 JSON 会在读取时返回 `FAILED`（已有测试覆盖）。
 - `seat_type` 的稳定枚举由应用/种子校验，数据库未额外添加枚举 CHECK 以保持迁移最小；`check_availability` 对缺失席别按 `NO_RESULT` 处理。
-- 当前 worktree 为新工作树，未安装前端依赖/构建产物；`scripts/check.ps1` 全量（含前端与 Playwright）与 `tests/test_scripts.py` 末尾依赖 `frontend/dist` 的启动检查需在具备前端构建的环境中复验（改动前基线同样因缺少 `frontend/node_modules/dist` 有 3 项失败，详见交付报告）。
+- 上述第 6 节记录是 #13 实施当时在未安装前端依赖工作树的原始验证；W02 code-review 修复后的独立工作树已安装前端构建并完成全量复验：
+  - `python -m app.railway.demo` 固定时钟链路复现候选 ID `03c5438b-5978-5c19-a7eb-d32b1cbbc327`（`test_railway_demo.py` 已加入该常量断言）；`selected_candidate_id`/经停/余票与第 4 节一致。
+  - `python -m ruff check app tests`、`mypy app`、`pytest`（含 `frontend/dist` 与 Playwright 环境）全部通过（后端 119 passed），`experiments/nlp/tests` 66 passed、`experiments/railway/tests` 31 passed，`frontend/tests/conversations.py` 通过，`scripts/check.ps1` 最终全量退出码 0；期间既有 Playwright PNG/时序抖动及重跑核实记录见 [会话持久化验证记录](conversations-persistence.md)。
+  - 铁路工具捕获 `SQLAlchemyError`/`Exception` 返回 `UNAVAILABLE`/`FAILED` 时均写脱敏日志（只含操作名与错误类型，不含密钥、敏感参数、内部路径或堆栈），由 `test_railway_logging.py` 覆盖。

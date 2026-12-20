@@ -315,7 +315,11 @@ def classify_sample_errors(
 def group_memberships(
     record: dict[str, Any], grouping_config: dict[str, Any] | None = None
 ) -> list[str]:
-    """Return fixed-order deterministic group labels for one sample."""
+    """Return fixed-order deterministic evaluation group labels for one sample.
+
+    This is evaluation-only metadata computed after frozen prediction; it must
+    never enter features, training, selection, thresholds, or sample filtering.
+    """
     config = grouping_config or GROUPING_CONFIG
     utterance = str(record["utterance"])
     groups: list[str] = []

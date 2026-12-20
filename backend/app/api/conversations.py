@@ -2,19 +2,18 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, field_validator
-from sqlalchemy.exc import IntegrityError
 
 from app.conversation import service as conversation_service
+from app.conversation.dto import ConversationDetail, ConversationRecord, MessageRecord
 from app.conversation.errors import (
     ClientMessageConflict,
     ConversationNotFound,
     ConversationValidationError,
 )
-from app.conversation.service import MessageSubmission, ensure_utc
 from app.database.session import Database
 
 router = APIRouter(tags=["conversations"])
@@ -28,14 +27,7 @@ class ConversationCreateRequest(BaseModel):
     @field_validator("title")
     @classmethod
     def _validate_title(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        stripped = value.strip()
-        if not stripped:
-            return None
-        if len(stripped) > conversation_service.MAX_TITLE_LENGTH:
-            raise ValueError(f"会话标题不能超过 {conversation_service.MAX_TITLE_LENGTH} 个字符")
-        return stripped
+        return conversation_service.validate_create_title(value)
 
 
 class ConversationUpdateRequest(BaseModel):
@@ -59,19 +51,12 @@ class MessageCreateRequest(BaseModel):
     @field_validator("client_message_id")
     @classmethod
     def _validate_client_message_id(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("client_message_id 不能为空")
-        if len(value) > conversation_service.MAX_CLIENT_MESSAGE_ID_LENGTH:
-            limit = conversation_service.MAX_CLIENT_MESSAGE_ID_LENGTH
-            raise ValueError(f"client_message_id 不能超过 {limit} 个字符")
-        return value
+        return conversation_service.validate_client_message_id(value)
 
     @field_validator("content")
     @classmethod
     def _validate_content(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("消息内容不能为空")
-        return value
+        return conversation_service.validate_message_content(value)
 
 
 class ConversationResponse(BaseModel):
@@ -79,6 +64,18 @@ class ConversationResponse(BaseModel):
     title: str | None
     created_at: datetime
     updated_at: datetime
+
+
+class ConversationStateResponse(BaseModel):
+    focus: dict[str, Any]
+    slots: dict[str, Any]
+    summary: str | None
+    result_refs: list[dict[str, Any]]
+    revision: int
+
+
+class ConversationDetailResponse(ConversationResponse):
+    state: ConversationStateResponse
 
 
 class ConversationListResponse(BaseModel):
@@ -105,24 +102,41 @@ class MessageSubmitResponse(BaseModel):
     status: str
 
 
-def _conversation_payload(conversation: object) -> ConversationResponse:
+def _conversation_payload(conversation: ConversationRecord) -> ConversationResponse:
     return ConversationResponse(
-        id=conversation.id,  # type: ignore[attr-defined]
-        title=conversation.title,  # type: ignore[attr-defined]
-        created_at=ensure_utc(conversation.created_at),  # type: ignore[attr-defined]
-        updated_at=ensure_utc(conversation.updated_at),  # type: ignore[attr-defined]
+        id=conversation.id,
+        title=conversation.title,
+        created_at=conversation.created_at,
+        updated_at=conversation.updated_at,
     )
 
 
-def _message_payload(message: object) -> MessageResponse:
+def _detail_payload(detail: ConversationDetail) -> ConversationDetailResponse:
+    conversation = detail.conversation
+    return ConversationDetailResponse(
+        id=conversation.id,
+        title=conversation.title,
+        created_at=conversation.created_at,
+        updated_at=conversation.updated_at,
+        state=ConversationStateResponse(
+            focus=detail.state.focus,
+            slots=detail.state.slots,
+            summary=detail.state.summary,
+            result_refs=detail.state.result_refs,
+            revision=detail.state.revision,
+        ),
+    )
+
+
+def _message_payload(message: MessageRecord) -> MessageResponse:
     return MessageResponse(
-        id=message.id,  # type: ignore[attr-defined]
-        role=message.role,  # type: ignore[attr-defined]
-        content=message.content,  # type: ignore[attr-defined]
-        citations=list(message.citations or []),  # type: ignore[attr-defined]
-        status=message.status,  # type: ignore[attr-defined]
-        feedback=message.feedback,  # type: ignore[attr-defined]
-        created_at=ensure_utc(message.created_at),  # type: ignore[attr-defined]
+        id=message.id,
+        role=message.role,
+        content=message.content,
+        citations=message.citations,
+        status=message.status,
+        feedback=message.feedback,
+        created_at=message.created_at,
     )
 
 
@@ -178,15 +192,15 @@ def create_conversation(
 
 @router.get(
     "/conversations/{conversation_id}",
-    response_model=ConversationResponse,
-    summary="读取会话详情",
+    response_model=ConversationDetailResponse,
+    summary="读取会话详情与只读状态",
 )
-def get_conversation(request: Request, conversation_id: uuid.UUID) -> ConversationResponse:
+def get_conversation(request: Request, conversation_id: uuid.UUID) -> ConversationDetailResponse:
     database = _database(request)
     try:
         with database.session() as session:
-            conversation = conversation_service.get_conversation(session, conversation_id)
-            return _conversation_payload(conversation)
+            detail = conversation_service.get_conversation_detail(session, conversation_id)
+            return _detail_payload(detail)
     except ConversationNotFound as error:
         raise _map_domain_error(error) from error
 
@@ -236,28 +250,6 @@ def list_messages(request: Request, conversation_id: uuid.UUID) -> MessageListRe
         raise _map_domain_error(error) from error
 
 
-def _submit_message(
-    database: Database, conversation_id: uuid.UUID, payload: MessageCreateRequest
-) -> MessageSubmission:
-    # 并发重复提交时唯一约束会先于第二次查询拦截，回滚后按幂等语义重读已有消息或执行。
-    last_error: IntegrityError | None = None
-    for _attempt in range(2):
-        try:
-            with database.session() as session:
-                submission = conversation_service.submit_message(
-                    session,
-                    conversation_id,
-                    client_message_id=payload.client_message_id,
-                    content=payload.content,
-                    source=payload.source,
-                )
-                return MessageSubmission(message=submission.message, run=submission.run)
-        except IntegrityError as error:
-            last_error = error
-    assert last_error is not None
-    raise last_error
-
-
 @router.post(
     "/conversations/{conversation_id}/messages",
     status_code=202,
@@ -269,7 +261,13 @@ def submit_message(
 ) -> MessageSubmitResponse:
     database = _database(request)
     try:
-        submission = _submit_message(database, conversation_id, payload)
+        submission = conversation_service.submit_message_with_retry(
+            database,
+            conversation_id,
+            client_message_id=payload.client_message_id,
+            content=payload.content,
+            source=payload.source,
+        )
     except (
         ConversationNotFound,
         ClientMessageConflict,
