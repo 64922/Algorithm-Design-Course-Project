@@ -55,7 +55,7 @@ Python 3.11、FastAPI、Pydantic、pydantic-settings、Uvicorn、HTTPX、SQLAlch
 | frontend/src | app、components/ui、features、services、styles、assets |
 | frontend/src/features | chat、canvas、trips、orders、knowledge、laboratory |
 | backend | app、migrations、tests、pyproject.toml |
-| experiments | nlp、retrieval、planning 三组离线入口 |
+| experiments | nlp、railway（铁路在线数据源离线验证）、retrieval、planning 离线入口 |
 | data | raw、processed、knowledge、railway |
 | artifacts | models、indexes、experiments、database |
 | scripts | setup.ps1、start.ps1、check.ps1 |

@@ -1,0 +1,249 @@
+{
+  "schema_version": 1,
+  "probed_at": "2026-12-20T01:25:49+08:00",
+  "note": "真实未认证网络探测结果；不带 appkey/AppCode/Authorization，不消耗任何付费额度。样本已脱敏。",
+  "summary": {
+    "total": 10,
+    "reachable": 10,
+    "unreachable": 0,
+    "classification_counts": {
+      "AUTH_MISSING": 10
+    },
+    "all_requests_unauthenticated": true,
+    "paid_quota_consumed": 0
+  },
+  "results": [
+    {
+      "id": "jisu_station2s_no_auth",
+      "candidate_id": "jisuapi_official",
+      "name": "极速数据 站站查询 未带 appkey",
+      "method": "GET",
+      "request_url": "https://api.jisuapi.com/train/station2s?start=%E6%AD%A6%E6%B1%89&end=%E4%B8%8A%E6%B5%B7&ishigh=0",
+      "request_auth": "none (未认证可达性探测)",
+      "probed_at": "2026-12-20T01:25:47+08:00",
+      "reachable": true,
+      "http_status": 200,
+      "response_headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "response_body_snippet": "{\"status\":\"101\",\"msg\":\"APPKEY为空\",\"result\":\"\"}",
+      "elapsed_ms": 128.4,
+      "classification": {
+        "category": "AUTH_MISSING",
+        "retryable": false,
+        "code": "101",
+        "message": "APPKEY为空"
+      }
+    },
+    {
+      "id": "jisu_line_no_auth",
+      "candidate_id": "jisuapi_official",
+      "name": "极速数据 车次经停查询 未带 appkey",
+      "method": "GET",
+      "request_url": "https://api.jisuapi.com/train/line?trainno=G34",
+      "request_auth": "none (未认证可达性探测)",
+      "probed_at": "2026-12-20T01:25:48+08:00",
+      "reachable": true,
+      "http_status": 200,
+      "response_headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "response_body_snippet": "{\"status\":\"101\",\"msg\":\"APPKEY为空\",\"result\":\"\"}",
+      "elapsed_ms": 128.4,
+      "classification": {
+        "category": "AUTH_MISSING",
+        "retryable": false,
+        "code": "101",
+        "message": "APPKEY为空"
+      }
+    },
+    {
+      "id": "jisu_ticket_no_auth",
+      "candidate_id": "jisuapi_official",
+      "name": "极速数据 余票查询 未带 appkey",
+      "method": "GET",
+      "request_url": "https://api.jisuapi.com/train/ticket?start=%E6%AD%A6%E6%B1%89&end=%E4%B8%8A%E6%B5%B7&date=2026-12-25",
+      "request_auth": "none (未认证可达性探测)",
+      "probed_at": "2026-12-20T01:25:48+08:00",
+      "reachable": true,
+      "http_status": 200,
+      "response_headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "response_body_snippet": "{\"status\":\"101\",\"msg\":\"APPKEY为空\",\"result\":\"\"}",
+      "elapsed_ms": 106.2,
+      "classification": {
+        "category": "AUTH_MISSING",
+        "retryable": false,
+        "code": "101",
+        "message": "APPKEY为空"
+      }
+    },
+    {
+      "id": "jisu_ticket_empty_appkey",
+      "candidate_id": "jisuapi_official",
+      "name": "极速数据 余票查询 空 appkey",
+      "method": "GET",
+      "request_url": "https://api.jisuapi.com/train/ticket?appkey=REDACTED&start=%E6%AD%A6%E6%B1%89&end=%E4%B8%8A%E6%B5%B7&date=2026-12-25",
+      "request_auth": "none (未认证可达性探测)",
+      "probed_at": "2026-12-20T01:25:48+08:00",
+      "reachable": true,
+      "http_status": 200,
+      "response_headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "response_body_snippet": "{\"status\":\"101\",\"msg\":\"APPKEY为空\",\"result\":\"\"}",
+      "elapsed_ms": 93.3,
+      "classification": {
+        "category": "AUTH_MISSING",
+        "retryable": false,
+        "code": "101",
+        "message": "APPKEY为空"
+      }
+    },
+    {
+      "id": "ali_juhe_query_no_auth",
+      "candidate_id": "aliyun_cmapi00071761",
+      "name": "阿里云市场 聚合数据 列车站到站时刻表 未带 AppCode",
+      "method": "GET",
+      "request_url": "https://trainss.market.alicloudapi.com/fapigw/train/query?search_type=1&departure_station=%E6%AD%A6%E6%B1%89&arrival_station=%E4%B8%8A%E6%B5%B7&date=2026-12-25",
+      "request_auth": "none (未认证可达性探测)",
+      "probed_at": "2026-12-20T01:25:48+08:00",
+      "reachable": true,
+      "http_status": 400,
+      "response_headers": {
+        "content-type": "application/oct-stream",
+        "x-ca-error-message": "Need authorization, `X-Ca-Key` or `Authorization: APPCODE ...` is required",
+        "x-ca-error-code": "A400MA"
+      },
+      "response_body_snippet": "",
+      "elapsed_ms": 90.1,
+      "classification": {
+        "category": "AUTH_MISSING",
+        "retryable": false,
+        "code": "A400MA",
+        "message": "Need authorization, `X-Ca-Key` or `Authorization: APPCODE ...` is required"
+      }
+    },
+    {
+      "id": "ali_jisu_ticket_no_auth",
+      "candidate_id": "aliyun_cmapi011240",
+      "name": "阿里云市场 极速数据 余票查询 未带 AppCode",
+      "method": "GET",
+      "request_url": "https://jisutrain.market.alicloudapi.com/train/ticket?start=%E6%AD%A6%E6%B1%89&end=%E4%B8%8A%E6%B5%B7&date=2026-12-25",
+      "request_auth": "none (未认证可达性探测)",
+      "probed_at": "2026-12-20T01:25:48+08:00",
+      "reachable": true,
+      "http_status": 400,
+      "response_headers": {
+        "content-type": "application/oct-stream",
+        "x-ca-error-message": "Need authorization, `X-Ca-Key` or `Authorization: APPCODE ...` is required",
+        "x-ca-error-code": "A400MA"
+      },
+      "response_body_snippet": "",
+      "elapsed_ms": 118.7,
+      "classification": {
+        "category": "AUTH_MISSING",
+        "retryable": false,
+        "code": "A400MA",
+        "message": "Need authorization, `X-Ca-Key` or `Authorization: APPCODE ...` is required"
+      }
+    },
+    {
+      "id": "ali_lianhua_ticket_no_auth",
+      "candidate_id": "aliyun_cmapi00071389",
+      "name": "阿里云市场 怜花数科 火车票查询 未带 AppCode",
+      "method": "POST",
+      "request_url": "https://lhhcpcx.market.alicloudapi.com/train-query/ticket",
+      "request_auth": "none (未认证可达性探测)",
+      "probed_at": "2026-12-20T01:25:48+08:00",
+      "reachable": true,
+      "http_status": 400,
+      "response_headers": {
+        "content-type": "application/oct-stream",
+        "x-ca-error-message": "Need authorization, `X-Ca-Key` or `Authorization: APPCODE ...` is required",
+        "x-ca-error-code": "A400MA"
+      },
+      "response_body_snippet": "",
+      "elapsed_ms": 113.1,
+      "classification": {
+        "category": "AUTH_MISSING",
+        "retryable": false,
+        "code": "A400MA",
+        "message": "Need authorization, `X-Ca-Key` or `Authorization: APPCODE ...` is required"
+      }
+    },
+    {
+      "id": "ali_jumei_ticket_no_auth",
+      "candidate_id": "aliyun_cmapi00071386",
+      "name": "阿里云市场 聚美智数 火车票查询 未带 AppCode",
+      "method": "POST",
+      "request_url": "https://jmhccx.market.alicloudapi.com/train-query/ticket",
+      "request_auth": "none (未认证可达性探测)",
+      "probed_at": "2026-12-20T01:25:48+08:00",
+      "reachable": true,
+      "http_status": 400,
+      "response_headers": {
+        "content-type": "application/oct-stream",
+        "x-ca-error-message": "Need authorization, `X-Ca-Key` or `Authorization: APPCODE ...` is required",
+        "x-ca-error-code": "A400MA"
+      },
+      "response_body_snippet": "",
+      "elapsed_ms": 100.0,
+      "classification": {
+        "category": "AUTH_MISSING",
+        "retryable": false,
+        "code": "A400MA",
+        "message": "Need authorization, `X-Ca-Key` or `Authorization: APPCODE ...` is required"
+      }
+    },
+    {
+      "id": "ali_chengshu_ticket_no_auth",
+      "candidate_id": "aliyun_cmapi00073741",
+      "name": "阿里云市场 诚数科技 火车票查询 未带 AppCode",
+      "method": "GET",
+      "request_url": "https://hcpcx.market.alicloudapi.com/v3/train_ticket/query?start=%E6%AD%A6%E6%B1%89&end=%E4%B8%8A%E6%B5%B7&isHigh=0&date=2026-12-25",
+      "request_auth": "none (未认证可达性探测)",
+      "probed_at": "2026-12-20T01:25:48+08:00",
+      "reachable": true,
+      "http_status": 400,
+      "response_headers": {
+        "content-type": "application/oct-stream",
+        "x-ca-error-message": "Need authorization, `X-Ca-Key` or `Authorization: APPCODE ...` is required",
+        "x-ca-error-code": "A400MA"
+      },
+      "response_body_snippet": "",
+      "elapsed_ms": 105.2,
+      "classification": {
+        "category": "AUTH_MISSING",
+        "retryable": false,
+        "code": "A400MA",
+        "message": "Need authorization, `X-Ca-Key` or `Authorization: APPCODE ...` is required"
+      }
+    },
+    {
+      "id": "ali_wangji_stops_no_auth",
+      "candidate_id": "aliyun_cmapi00076579",
+      "name": "阿里云市场 网极 经停站查询 未带 AppCode",
+      "method": "GET",
+      "request_url": "https://trainapi.market.alicloudapi.com/stops?from=%E6%AD%A6%E6%B1%89&to=%E4%B8%8A%E6%B5%B7&date=2026-12-25&train_no=G1",
+      "request_auth": "none (未认证可达性探测)",
+      "probed_at": "2026-12-20T01:25:48+08:00",
+      "reachable": true,
+      "http_status": 400,
+      "response_headers": {
+        "content-type": "application/oct-stream",
+        "x-ca-error-message": "Need authorization, `X-Ca-Key` or `Authorization: APPCODE ...` is required",
+        "x-ca-error-code": "A400MA"
+      },
+      "response_body_snippet": "",
+      "elapsed_ms": 92.6,
+      "classification": {
+        "category": "AUTH_MISSING",
+        "retryable": false,
+        "code": "A400MA",
+        "message": "Need authorization, `X-Ca-Key` or `Authorization: APPCODE ...` is required"
+      }
+    }
+  ]
+}

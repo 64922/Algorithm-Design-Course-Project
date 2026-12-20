@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "verified_at": "2026-12-20",
+  "live_verification": {
+    "provider": "jisuapi_official",
+    "verified": true,
+    "requests_made_final_run": 10,
+    "fixture": "fixtures/live_verified_jisu_2026-12-20.json"
+  },
+  "levels": {
+    "DOCUMENTED": "官方/当前文档页面声称，已记录 URL 与抓取日期，但未通过有效凭据的真实接口响应核验。",
+    "VERIFIED_LIVE": "使用真实网络请求并取得可复核响应后核验；默认自动化测试不产生此类调用。",
+    "UNVERIFIED": "无公开文档或本次验证未取得证据，不能当作可用能力。"
+  },
+  "checks": [
+    {
+      "capability": "站点/城市解析与站码",
+      "jisuapi_official": {
+        "level": "DOCUMENTED",
+        "evidence": "站站/余票查询按站名入参；ticket 接口文档列出 stationcode/endstationcode/departstationcode/terminalstationcode，但官方 JSON 示例未包含站码字段；无独立站点查询接口。"
+      },
+      "aliyun_market": {
+        "level": "DOCUMENTED",
+        "evidence": "聚合数据支持 search_type=2 传站码但无站码查询接口；网极 from/to 声称支持三字码/全拼/简拼；诚数返回 departstation_code/terminalstation_code；怜花/聚美仅见站名入参且响应字段未公开。"
+      },
+      "actual_verification": "已验证极速数据官方（2026-12-20，5 条代表路线）：真实 ticket 响应 result 为对象含 list[]，返回 stationcode/endstationcode/departstationcode/terminalstationcode；样例：汉口 HKN→上海虹桥 AOH、北京南 VNP→上海虹桥 AOH、杭州东 HGH→北京南 VNP、广州 GZQ→深圳东 BJQ、成都东 ICW→重庆北 CUW；按城市名查询返回实际出发/到达站名与站码（如武汉→上海首条为汉口→上海虹桥）。阿里云市场候选仍无 AppCode 未验证。",
+      "representative_routes": ["wuhan_shanghai", "beijing_shanghai", "hangzhou_beijing", "guangzhou_shenzhen", "chengdu_chongqing"],
+      "multi_station_cases": "routes.json 列出同城多站候选（如 武汉/汉口/武汉东、上海/上海虹桥/上海南），待有凭据时逐站核对。"
+    },
+    {
+      "capability": "经停站",
+      "jisuapi_official": {
+        "level": "DOCUMENTED",
+        "evidence": "/train/line 参数表与示例给出 result.list[] 的顺序、站名、到达/出发/停留时间、天数；仅返回站名，不含站码；需先有车次号。"
+      },
+      "aliyun_market": {
+        "level": "DOCUMENTED",
+        "evidence": "网极 /stops 明确提供经停站查询（参数与日期 14 天窗口）；怜花/聚美有“过站停留信息查询”标签但参数/URL 未展开；聚合数据描述声称经停站点查询但公开调试区仅见 /fapigw/train/query；诚数仅说明站码可用于查询过站停留信息，未见独立接口。"
+      },
+      "actual_verification": "已验证极速数据官方（2026-12-20）：/train/line 对每条路线首条车次返回有序 result.list[]；样例 G2368 12 站（汉口→上海虹桥）、G531 13 站、G814 14 站、V1231 8 站、D3058 28 站；仅站名无站码。阿里云市场候选未验证。",
+      "representative_routes": ["wuhan_shanghai", "hangzhou_beijing"]
+    },
+    {
+      "capability": "票价与席别",
+      "jisuapi_official": {
+        "level": "DOCUMENTED",
+        "evidence": "三个接口均按席别给出 price* 字段（商务座、特等座、高级软卧、软卧、硬卧、一等座、二等座、软座、硬座、无座、其他、动卧、高级动卧）；站站查询示例对无席位给空串或 \"0.0\"，且同一字段有上/中/下铺多字段。"
+      },
+      "aliyun_market": {
+        "level": "DOCUMENTED",
+        "evidence": "诚数按 yz/wz/rw/ze/swz/yw/zy 对象给出 price/num 及卧铺上中下铺价格；网极/聚合/怜花/聚美声称返回票价与席位但公开页未展示逐项响应字段（聚合、怜花、聚美）。"
+      },
+      "actual_verification": "已验证极速数据官方（2026-12-20）：真实 ticket 响应包含站码与 price*/num* 字段；样例 G2368 商务座 1145 元、一等座 593 元、二等座 371 元、无座 371 元（未开售席别价格与余票为 '-'），G531 二等座可满足 1 人，G814 商务座余票 5 满足 3 人。阿里云市场候选未验证。",
+      "representative_routes": ["wuhan_shanghai", "guangzhou_shenzhen"]
+    },
+    {
+      "capability": "到发时间与跨日",
+      "jisuapi_official": {
+        "level": "DOCUMENTED",
+        "evidence": "departuretime/arrivaltime/costtime/day；line 示例始发站 arrivaltime 为 \"-\"；costtime 在三个接口示例中格式不一致（5时49分 / 06:40 / 21）。"
+      },
+      "aliyun_market": {
+        "level": "DOCUMENTED",
+        "evidence": "诚数字段表含 departuretime/arrivaltime/costtime（未给格式示例）；网极说明含到站与发车时间、停留时长；聚合支持 departure_time_range 筛选；怜花/聚美未展示响应字段。"
+      },
+      "actual_verification": "已验证极速数据官方（2026-12-20）：真实响应含 departuretime/arrivaltime/costtime/day；ticket 样例 costtime 形如 '5小时24分'（已映射为 324 分钟）、day 为数字；line 经停含到发时间与天数。本次 5 条路线样例未遇到跨日车次，跨日语义仍未直接验证。",
+      "representative_routes": ["hangzhou_beijing", "wuhan_shanghai"]
+    },
+    {
+      "capability": "余票数量与多人查询",
+      "jisuapi_official": {
+        "level": "DOCUMENTED",
+        "evidence": "ticket 返回 num* 字段；文档称“余票数量”，示例取值含数字字符串、'无'、'--'，但缺少完整取值图例；无 passenger_count 入参，需客户端解析后按人数比较。"
+      },
+      "aliyun_market": {
+        "level": "DOCUMENTED",
+        "evidence": "诚数 num 仅“有=充足 / 无=无票 / --=无席位”，无具体张数，2 人及以上无法仅凭该字段证明可同行；聚合 enable_booking 仅区分是否可预定，响应余票格式未公开；网极/怜花/聚美余票字段未取得。"
+      },
+      "actual_verification": "已验证极速数据官方（2026-12-20）：真实 num* 返回数字字符串、'无' 与 '-'（均按不可用处理）；按人数核对样例：G531 二等座 1 人 YES、G2368 商务座/一等座 2 人 YES 且二等座 2 人为 UNKNOWN（文本余票未证明 2 人）、G814 商务座 3 人 YES、D3058 5 人各席别为 NO/UNKNOWN；未知不当可用。阿里云市场候选未验证。",
+      "representative_routes": ["wuhan_shanghai", "hangzhou_beijing", "chengdu_chongqing"],
+      "note": "项目要求 1-5 名模拟成人；未知余量不得当成可满足。"
+    },
+    {
+      "capability": "个人可用性、鉴权与开通",
+      "jisuapi_official": {
+        "level": "DOCUMENTED",
+        "evidence": "官网公开文档；页面显示“申请就送50次”，需注册后申请 appkey；静态注册页未见个人实名字段说明；实际注册/申请/鉴权未执行。"
+      },
+      "aliyun_market": {
+        "level": "DOCUMENTED",
+        "evidence": "阿里云市场公开商品页，支持 APPCODE 或 AppKey & AppSecret；各商品有免费试用与付费套餐，需登录阿里云账号订购后获取认证；个人实名/开通流程、是否限购未执行验证。"
+      },
+      "actual_verification": "已验证：10 个文档化接入地址未认证探测均可达，返回缺凭据错误（极速数据 HTTP 200 + status=101 APPKEY为空；阿里云市场网关 HTTP 400 + X-Ca-Error-Code A400MA）。后续用户自行注册并在本地 .env 提供 RAILWAY_JISU_APPKEY 后，极速数据官方 /train/ticket 与 /train/line 已认证调用成功（5 条路线、最终验证 10 次调用全部 classification=OK、verified=true；含结构核对合计 16 次，均在免费 50 次额度内，未购买付费套餐）。未验证：阿里云市场候选个人权限/额度及所有付费 SLA。",
+      "representative_routes": []
+    },
+    {
+      "capability": "费用与预算（铁路 API 上限 30 元）",
+      "jisuapi_official": {
+        "level": "DOCUMENTED",
+        "evidence": "免费套餐 50 次 0 元；Level3 50000 次 750 元；Level4 100000 次 1000 元。付费最低档 750 元超 30 元上限；免费套餐在预算内。"
+      },
+      "aliyun_market": {
+        "level": "DOCUMENTED",
+        "evidence": "各商品免费试用 10-100 次不等；预算内可选：极速数据市场 2 元/100 次、聚合 2 元/100 次、怜花/聚美 3 元/100 次、诚数 3 元/100 次或 27 元/1000 次（新客特惠 0.2 元待确认次数）、网极 9 元/1000 次。更高档套餐多超 30 元。"
+      },
+      "actual_verification": "未购买、未支付、未消耗任何付费额度；价格以 2026-12-20 商品页展示为准，可能变动。",
+      "representative_routes": []
+    }
+  ]
+}

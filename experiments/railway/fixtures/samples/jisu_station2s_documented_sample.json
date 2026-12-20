@@ -1,0 +1,58 @@
+{
+  "_meta": {
+    "source": "https://www.jisuapi.com/api/train/ （站站查询 /train/station2s 官方 JSON 返回示例，节选两条）",
+    "retrieved_at": "2026-12-20",
+    "kind": "DOCUMENTED_OFFICIAL_SAMPLE",
+    "note": "官方文档示例，非实时数据；不含凭据。"
+  },
+  "status": 0,
+  "msg": "ok",
+  "result": [
+    {
+      "trainno": "G34",
+      "type": "高铁",
+      "station": "杭州东",
+      "endstation": "北京南",
+      "departuretime": "07:18",
+      "arrivaltime": "13:07",
+      "sequenceno": "1",
+      "costtime": "5时49分",
+      "distance": "1279",
+      "isend": "1",
+      "pricesw": "",
+      "pricetd": "",
+      "pricegr1": "",
+      "pricegr2": "",
+      "pricerw1": "0.0",
+      "pricerw2": "0.0",
+      "priceyw1": "0.0",
+      "priceyw2": "0.0",
+      "priceyw3": "0.0",
+      "priceyd": "907.0",
+      "priceed": "538.5"
+    },
+    {
+      "trainno": "G32",
+      "type": "高铁",
+      "station": "杭州东",
+      "endstation": "北京南",
+      "departuretime": "08:30",
+      "arrivaltime": "13:28",
+      "sequenceno": "1",
+      "costtime": "4时58分",
+      "distance": "1279",
+      "isend": "1",
+      "pricesw": "",
+      "pricetd": "",
+      "pricegr1": "",
+      "pricegr2": "",
+      "pricerw1": "0.0",
+      "pricerw2": "0.0",
+      "priceyw1": "0.0",
+      "priceyw2": "0.0",
+      "priceyw3": "0.0",
+      "priceyd": "907.0",
+      "priceed": "538.5"
+    }
+  ]
+}
