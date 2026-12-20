@@ -151,6 +151,6 @@ C:\Users\33755\anaconda3\envs\railmind\python.exe -m app.nlp.demo `
 - **`#22` 对话状态追踪与上下文工程**：未实现跨轮焦点合并、槽位写入与候选版本消费；本票只输出供其消费的 `state_updates`/`reference`/缺失/冲突/版本字段，并在 `conversation_states.focus["last_semantic_parse"]` 保留最近一次有界解析快照（保留键契约见第 1.1、1.2.1、3 节），`#22` 迁移/消费前不应覆盖该键。
 - **交易执行与工具编排**：未实现任何模拟购票/改签/退票提交、待办确认执行或工具调用；`CONFIRM`/交易意图只是解析结果，`authorized=false`，仍待后续后端校验。
 - **E2/E3 上下文增强模型**：不在本票范围，未实现。
-- **前端与 `scripts/check.ps1`**：未修改前端页面、交互、截图基准或 `docs/agents/implement-spec.md`；本次代码审查修复仅将既有 `sourceAfterSend()` 纯函数接入 `frontend/src/main.tsx` 的发送后来源重置（无 UI 行为变化），已重新运行前端 `npm run lint`、`npx tsc --noEmit`、`npm test`（6 文件 35 用例通过）、`npm run build`（通过）；未运行 Playwright 与 `scripts/check.ps1`。本票改动集中在 `backend/app/nlp/`、`backend/app/agent/`、统一入口接入与后端测试/文档。
+- **前端与 `scripts/check.ps1`**：未修改前端页面、交互、截图基准或 `docs/agents/implement-spec.md`；本次代码审查修复仅将既有 `sourceAfterSend()` 纯函数接入 `frontend/src/main.tsx` 的发送后来源重置（无 UI 行为变化）。W04 最终集成分支 `ce3166f` 已完整运行 `scripts/check.ps1`（仓库根，退出码 0，全部已执行检查通过：Ruff、mypy、后端 `337 passed`、NLP/铁路实验测试、ESLint、TypeScript、Vitest 6 文件 35 用例、Vite 构建及 10 个 Playwright/视觉回归脚本）；详见[本地语音输入验证记录](local-speech-input.md)第 7 节。本票改动集中在 `backend/app/nlp/`、`backend/app/agent/`、统一入口接入与后端测试/文档。
 - **审查修复后的真实 E1 复测**：本次审查修复保留原 W04 第 4 节真实 E1 实测数据（未伪造新数字）；修复涉及 `rules.py` 费用请求属性、`assist_merge.py`、`intent_rules.py`、`service.py` 与 `agent` 持久化/拆分，未改变 E1 模型产物或其推理路径。
 - **真实服务并发压测/显存占用**：`SemanticService` 设有界并发（信号量 2）且推理移出事件循环，但未做多请求并发压测或显存峰值测量；单进程懒加载与串行锁保证安全。

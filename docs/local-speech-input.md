@@ -195,4 +195,9 @@ Playwright（工作目录仓库根，`python frontend/tests/<script>`；以下�
 - **长音频与多请求并发性能**：仅实测约 5 秒固定夹具；更长录音的耗时/准确度以及多路真实推理排队表现未测（默认并发上限 1，有界并发逻辑由替身验证）。
 - **待用户知悉的契约补充**：`POST /api/audio/transcriptions` 成功响应新增 `language`、`duration_seconds`、`model`、`device`、`degraded`、`degraded_reason` 元数据字段（`text` 为既有契约字段）；错误码 `AUDIO_MISSING`、`AUDIO_EMPTY`、`AUDIO_TOO_LARGE`、`AUDIO_TYPE_UNSUPPORTED`、`AUDIO_INVALID`、`SPEECH_MODEL_MISSING`、`SPEECH_MODEL_UNAVAILABLE`、`SPEECH_TRANSCRIPTION_FAILED` 及 multipart 字段名 `file` 为本次实现明确约定，待用户确认或调整。
 - **模型安装流程**：模型权重不随仓库提交，新机器需手动下载 `Systran/faster-whisper-small` 到 `artifacts/models/speech`；是否将下载步骤写入 `scripts/setup.ps1` 待用户决定。
-- **全量 `scripts/check.ps1`**：已把 `voice.py` 追加到 Playwright 列表，但未整套运行 `check.ps1`（各子项已分别执行并记录于第 5 节）。
+- **全量 `scripts/check.ps1`**：已把 `voice.py` 追加到 Playwright 列表，并在 W04 最终集成分支完整运行通过，见第 7 节。
+
+## 7. W04 集成交付最终全量复验（2026-12-20）
+
+- 提交 `ce3166f` 修复了完整检查发现的转写完成后输入框聚焦时序竞态：原实现 `onComplete` 中 `setVoice(false)` 后立即用 `requestAnimationFrame` 聚焦尚未重新挂载的 textarea，偶发 `document.activeElement` 不是“出行需求”；现改为记录 `pendingFocus` 并在 `voice` 关闭后的 `useEffect` 中聚焦，`voice.py` 稳定通过。
+- 全量 `scripts/check.ps1` 真实运行过程：第 1 次仅 `voice.py` 因上述聚焦竞态失败（其余全部通过）；修复后第 2 次除既有 `trips.py` 1 字节 PNG 截图抖动外全部通过，单独重跑 `frontend/tests/trips.py` 输出 `Trips OK`；第 3 次完整运行退出码 0，汇总“全部已执行检查通过”（Ruff、mypy、后端 `337 passed`、NLP/铁路实验测试、ESLint、TypeScript、Vitest 6 文件 35 用例、Vite 生产构建、preview/chat/planner/comparison/trips/studio/conversations/streaming/knowledge/voice 共 10 个 Playwright 与视觉回归脚本）。
