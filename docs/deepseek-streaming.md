@@ -82,6 +82,21 @@
 - `test_runs_recovery.py`：启动核对遗留 `PENDING`/`RUNNING` 为 `FAILED/INTERRUPTED` 且不重放；已有完成助手消息按已有结果收敛、不重复；关闭 lifespan 取消在途执行并保留部分正文；数据库外已无缓冲的执行 SSE 返回 `resync.required`。
 - `test_runs_openai_mock.py`：本机线程启动标准库 `http.server` 模拟 OpenAI 兼容服务，走真实 `AsyncOpenAI` SDK：记录返回模型标识与实际 usage、请求体上下文角色映射、`stream_options` 被拒 400 时回退且 token 未知为 `null`、超时（部分正文保留）、401/429/503/连接中断分别映射为认证/限流/不可用错误并脱敏。
 
+## 2.1 真实 DeepSeek 连通性验证（2026-12-20）
+
+使用本机已被忽略的 `.env` 配置（未在文档、日志或命令输出中打印密钥）通过 `DeepSeekChatModel` 与 `AsyncOpenAI` 发起一次最小真实流式请求，系统指令使用 `SYSTEM_INSTRUCTION`，用户内容为「你好，请用一句话说明你能做什么。」，请求经本机代理访问默认 `https://api.deepseek.com`。真实返回如下（未知字段不填零，本次无未知字段）：
+
+| 项目 | 真实结果 |
+| --- | --- |
+| 配置模型 / 返回模型标识 | `deepseek-flash` / `deepseek-flash` |
+| 是否成功 | 成功，收到 32 个含正文增量块 |
+| Token 用量 | `prompt_tokens=112`、`completion_tokens=33`、`total_tokens=145`（模型标识 `deepseek-flash`） |
+| 总耗时 | 1.193 秒（客户端计时，含网络与流式接收） |
+| 输出 | 仅中文最终答复（46 字符），未输出隐藏推理；标准 OpenAI 兼容流式参数被接受，未触发 `stream_options` 回退 |
+
+- 本次调用消耗了极小真实额度，仅作为一次性连通性与模型/用量记录；默认测试仍全部使用受控流或本地 mock 服务，不消耗外部额度。
+- 未单独探测思考模式（未传非标准思考开关）或真实 401/429/503 行为；相关路径仍由本地 mock 覆盖，真实服务错误行为列为未测项。
+
 ## 3. 实施中的失败、修复与注意事项
 
 1. 任务说明称 `openai==3.74.1` 已安装到 `railmind` 环境；实测 `import openai` 报 `ModuleNotFoundError`。在 `railmind` 环境执行 `python -m pip install openai==3.74.1` 安装成功（新增 `httpx2`、`httpcore2`、`jiter`、`sniffio`、`truststore`），并同步锁定到三处依赖文件；`test_lockfile.py` 通过。
@@ -94,8 +109,8 @@
 
 ## 4. 未测项与后续边界
 
-- **真实 DeepSeek 外部连通性、真实模型标识与真实 Token 用量**：本任务按约束未使用真实密钥、未请求外网；由主代理另行执行真实连通性验证并记录实际返回的 `model` 与用量，不伪造外部结果。
-- **真实 DeepSeek 思考模式行为**：普通回答按标准 OpenAI 兼容参数流式请求，未传非标准思考开关；真实服务是否返回 `reasoning_content` 以及其兼容性待主代理实测确认。
+- **真实 DeepSeek 外部连通性、真实模型标识与真实 Token 用量**：已由主代理于 2026-12-20 完成一次最小真实流式调用并记录在 2.1 节（成功，`deepseek-flash`，112/33/145 tokens）；未做批量真实调用。
+- **真实 DeepSeek 思考模式行为与真实错误状态行为**：普通回答按标准 OpenAI 兼容参数流式请求，未传非标准思考开关；真实服务返回的内容未出现隐藏推理，但思考模式及真实 401/429/503 未单独实测，相关兼容路径由本地 mock 覆盖。
 - **全量 `scripts/check.ps1`**：按任务要求未修改也未执行，由主代理统一整合 `streaming.py` 与回归检查。
 - **浏览器端缓冲溢出重同步 E2E**：后端集成测试覆盖 512 条有界缓冲溢出返回 `resync.required` 与快照续订；前端 Vitest 覆盖 `resync.required` 解析/返回与门控，`formalRun.ts` 已接入重读 `GET /runs` 与消息对账；未在浏览器中构造超过 512 条事件的完整 UI 溢出演习。
 - **真实外部 API 的限流/认证服务端行为**：仅用本地 mock OpenAI 兼容服务模拟 401/429/503、超时、断连与 `stream_options` 拒绝；未消耗真实 DeepSeek 配额。
