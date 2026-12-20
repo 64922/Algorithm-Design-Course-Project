@@ -24,9 +24,11 @@ import './style.css'
 import {routes,type Route} from './services/routes'
 import {History,seeds,type Entry} from './History'
 import {Voice} from './Voice'
+import {VoiceRecorder} from './VoiceRecorder'
 import {Inspiration} from './Inspiration'
-import {isFormalRuntime} from './services/conversations'
+import {isFormalRuntime, type MessageSource} from './services/conversations'
 import {useConversationHistory} from './services/conversationHistory'
+import {appendTranscript, degradedNotice, sourceAfterEdit, sourceAfterSend, sourceAfterTranscription} from './services/voice'
 import {createActiveRun,requestCancel,startFormalRun,type ActiveRun,type FormalRunDeps} from './services/formalRun'
 
 const formal=isFormalRuntime()
@@ -98,7 +100,7 @@ function App(){
  function show(b:Branch){
    pendingOrder.current=undefined
    const {route,id,num,mode}=b.context
-   T(b.turns);setTrip(b.context.trip);setCurrent(route);S(id);N(num);H(mode);readSource(0);setVoice(false);C(-1)
+   T(b.turns);setTrip(b.context.trip);setCurrent(route);S(id);N(num);H(mode);readSource(0);setVoice(false);setVoiceNotice('');updateSource('text');C(-1)
  }
  function launch(n:number,reason=0){
    const b=scenario(n,reason)
@@ -148,6 +150,8 @@ function App(){
  }
  function sendFormal(raw:string,reset=false){
    if(running)return
+   const messageSource:MessageSource=reset?'text':sourceRef.current
+   updateSource(sourceAfterSend());setVoiceNotice('')
    let entryKey=reset?0:(active||0)
    if(!entryKey){
      entryKey=++sequence.current
@@ -159,7 +163,7 @@ function App(){
    T(old=>freshConversation?[{q:raw,a:'',steps:[]}]:[...old,{q:raw,a:'',steps:[]}])
    setScene(0);setVoice(false);readSource(0)
    P(0);D('');Q('');I('');F('')
-   const run=createActiveRun(entryKey,turnIndex)
+   const run=createActiveRun(entryKey,turnIndex,messageSource)
    activeRunRef.current=run
    setStep(0)
    C(FORMAL_COUNT)
@@ -173,7 +177,12 @@ function App(){
  const [saved,B]=useState<Plan[]>([{route:routes[0],id:0,num:2}])
  const [current,setCurrent]=useState<Route>()
  const [voice,setVoice]=useState(false)
+ const [voiceNotice,setVoiceNotice]=useState('')
+ const pendingFocus=useRef(false)
+ const sourceRef=useRef<MessageSource>('text')
+ function updateSource(next:MessageSource){sourceRef.current=next}
  const [active,setActive]=useState(0)
+ useEffect(()=>{if(!voice&&pendingFocus.current){pendingFocus.current=false;field.current?.focus()}},[voice])
  useEffect(()=>{
    if(!layout){compare.clearSelection();compare.expand(false);compare.scores(false);compare.details(true)}
  },[active])
@@ -225,11 +234,11 @@ function App(){
    Y(old=>old.map(e=>e.key===active?{...e,turns:snapshot,draft:input,...state}:e))
  }
  function fresh(){
-   pendingOrder.current=undefined;remember();abortActiveRun();setScene(0);readSource(0);setTrip(undefined);setCurrent(undefined);setActive(0);setVoice(false)
+   pendingOrder.current=undefined;remember();abortActiveRun();setScene(0);readSource(0);setTrip(undefined);setCurrent(undefined);setActive(0);setVoice(false);setVoiceNotice('');updateSource('text')
    T([]);I('');N(2);S(0);M(false);H(0);P(0);C(-1);D('');F('')
  }
  function openEntry(e:Entry){
-   pendingOrder.current=undefined;readSource(0);setScene(0)
+   pendingOrder.current=undefined;readSource(0);setScene(0);setVoiceNotice('');updateSource('text')
    if(e.key===active){P(0);if(current||trip)H(1);D('');return}
    if(formal){abortActiveRun();void openServerConversation(e);return}
    if(!e.turns){send(e.q,true,undefined,undefined,e.key);return}
@@ -277,6 +286,7 @@ function App(){
  }
  function fill(value:string){
    I(value)
+   if(voice){pendingFocus.current=true;return}
    requestAnimationFrame(()=>field.current?.focus())
  }
  const links=(filter:string)=>hist.filter(x=>x.title.includes(filter)).map(e=>
@@ -310,12 +320,13 @@ function App(){
    show({turns:interrupted(),context})
  }
  const composer=<div className="composer">
-  {voice?<Voice finish={accept=>{setVoice(false);if(accept){if(last?.failure===5){T(turns.map(t=>t===last?{...t,steps:[],failure:undefined,a:'示例转写已填入输入框，请检查后发送。'}:t));fill(input+'，两个人从成都出发。')}else fill(input+route.prompt)}}}/>:<><textarea aria-label="出行需求" ref={field} rows={2} placeholder="描述你的出行计划，或问我铁路出行问题…" value={input} onChange={e=>I(e.target.value)}
+  {voice?(formal?<VoiceRecorder onCancel={()=>setVoice(false)} onComplete={result=>{setVoice(false);updateSource(sourceAfterTranscription());setVoiceNotice(degradedNotice(result)??'');fill(appendTranscript(input,result.text.trim()))}}/>:<Voice finish={accept=>{setVoice(false);if(accept){if(last?.failure===5){T(turns.map(t=>t===last?{...t,steps:[],failure:undefined,a:'示例转写已填入输入框，请检查后发送。'}:t));fill(input+'，两个人从成都出发。')}else fill(input+route.prompt)}}}/>):<><textarea aria-label="出行需求" ref={field} rows={2} placeholder="描述你的出行计划，或问我铁路出行问题…" value={input} onChange={e=>{const value=e.target.value;I(value);if(formal)updateSource(sourceAfterEdit(sourceRef.current,value))}}
   onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(!running)send(input)}}}/>
   <div className="flex items-center justify-end gap-2">
-   <button title="语音听写演示" aria-label="语音听写演示" disabled={running} onClick={()=>setVoice(true)}><Mic/></button>
+   <button title={formal?'语音听写':'语音听写演示'} aria-label={formal?'语音听写':'语音听写演示'} disabled={running} onClick={()=>{if(formal)setVoiceNotice('');setVoice(true)}}><Mic/></button>
    <button className="send" aria-label={running?'停止生成':'发送消息'} disabled={!running&&!input.trim()} onClick={()=>running?stop():send(input)}>{running?<Square size={15} fill="white"/>:<ArrowUp/>}</button>
-  </div></>}</div>
+  </div></>}
+  {!voice&&voiceNotice&&<div className="voiceStatus" role="status">{voiceNotice}</div>}</div>
  const intro=<div className="intro B">
  <div className="introText">
  <small><span className="miniLine"/> RAILMIND　/　出行工作台</small>
@@ -324,7 +335,7 @@ function App(){
  {composer}
  <div className="suggestions">{suggestions.map((q,i)=>{
    const Icon=[MapPinned,Tickets,BookOpen][i]
-   return <button key={q} onClick={()=>fill(q)}><Icon/>{q}<ArrowUpRight/></button>
+   return <button key={q} onClick={()=>{if(formal)updateSource('text');fill(q)}}><Icon/>{q}<ArrowUpRight/></button>
  })}</div>
  </div>
  <Inspiration editing={!!input||voice||!!dialog} onPlan={q=>send(q,true)}/>
@@ -365,7 +376,7 @@ function App(){
  <button className="new" title="新建对话" onClick={fresh}><SquarePen/><span>新建对话</span></button>
  <button title="搜索会话" onClick={()=>{Q('');if(formal){setSearchHits(null);void runSearch('')}D('搜索会话')}}><Search/><span>搜索会话</span></button>
  <hr/>
- {nav.map((n,i)=>{const Icon=icons[i];return <button key={n} title={n} className={(page===i?'active ':'')+(i===4?'lab':'')} onClick={()=>{P(i);H(0);setVoice(false);readSource(0);setScene(0)}}><Icon/><span>{n}</span></button>})}
+ {nav.map((n,i)=>{const Icon=icons[i];return <button key={n} title={n} className={(page===i?'active ':'')+(i===4?'lab':'')} onClick={()=>{P(i);H(0);setVoice(false);setVoiceNotice('');updateSource('text');readSource(0);setScene(0)}}><Icon/><span>{n}</span></button>})}
  <History entries={hist} active={active} open={openEntry} edit={(e,a)=>{setEditing(e);Q(e.title);D(a)}} status={formal?histStatus:undefined}/>
  <button className="info" title="关于 RailMind" onClick={()=>D('关于 RailMind')}><Info/><span>关于 RailMind</span></button>
  </nav>

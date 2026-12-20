@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.agent.manager import RunManager
@@ -19,8 +20,12 @@ from app.api.router import api_router
 from app.conversation import models as _conversation_models  # noqa: F401
 from app.core.config import Settings
 from app.database.session import Database
+from app.nlp.service import SemanticService
 from app.rag import models as _rag_models  # noqa: F401
 from app.railway import models as _railway_models  # noqa: F401
+from app.speech.service import SpeechService
+from app.trips import models as _trips_models  # noqa: F401
+from app.trips.seed import seed_passengers
 
 logger = logging.getLogger("railmind")
 
@@ -31,17 +36,32 @@ def create_app(
     settings: Settings | None = None,
     database: Database | None = None,
     chat_model: ChatModel | None = None,
+    semantic_service: SemanticService | None = None,
+    speech_service: SpeechService | None = None,
 ) -> FastAPI:
     resolved_settings = settings or Settings()
     resolved_database = database or Database(resolved_settings)
+    resolved_semantic = semantic_service or SemanticService.from_settings(resolved_settings)
+    resolved_speech = speech_service or SpeechService.from_settings(resolved_settings)
     run_manager = RunManager(
         resolved_database,
         chat_model or DeepSeekChatModel(resolved_settings),
+        semantic_service=resolved_semantic,
     )
+
+    def _ensure_passengers_seeded() -> None:
+        try:
+            with resolved_database.session() as session:
+                seed_passengers(session)
+        except SQLAlchemyError as error:
+            logger.warning("启动乘车人初始化跳过 error=%s", type(error).__name__)
+        except Exception as error:  # pragma: no cover - 防御性兜底，不阻断启动
+            logger.error("启动乘车人初始化失败 error=%s", type(error).__name__)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         run_manager.recover_startup()
+        _ensure_passengers_seeded()
         try:
             yield
         finally:
@@ -52,6 +72,8 @@ def create_app(
     app.state.settings = resolved_settings
     app.state.database = resolved_database
     app.state.run_manager = run_manager
+    app.state.semantic_service = resolved_semantic
+    app.state.speech_service = resolved_speech
 
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next):  # type: ignore[no-untyped-def]

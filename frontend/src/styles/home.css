@@ -57,6 +57,9 @@ header b{max-width:60%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden
 .voice{min-height:95px;font-size:14px;color:var(--blue)}
 .wave{flex:1;justify-content:center;overflow:hidden}
 .wave i{background:var(--blue);width:3px;border-radius:4px;animation:wave .65s ease-in-out infinite alternate}
+.wave.live i{animation:none}
+.voiceError{flex:1;color:#b42318;line-height:1.5}
+.voiceStatus{margin-top:8px;font-size:13px;color:var(--blue)}
 @keyframes wave{from{transform:scaleY(.3)}}
 @media(max-height:800px){
   .intro.B{width:min(1060px,90%);padding:16px 0;gap:6%}

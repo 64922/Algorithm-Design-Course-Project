@@ -17,12 +17,14 @@ from app.railway.enums import (
     SEAT_TYPE_NAMES,
     SOURCE_LOCAL_SIMULATED,
     LocationKind,
+    SeatType,
     ToolStatus,
     TrainType,
     train_type_from_number,
 )
 from app.railway.locations import resolve_location_matches
 from app.railway.models import SimulatedService, Station
+from app.railway.planning_queries import query_trains_between
 from app.railway.queries import (
     build_stops,
     build_train,
@@ -441,6 +443,41 @@ class RailwayQueryService:
             missing_fields=[],
             degraded=False,
         )
+
+    def find_trains_between(
+        self,
+        *,
+        origin: str,
+        destination: str,
+        departure_from: datetime,
+        departure_to: datetime,
+        passenger_count: int,
+        train_types: list[TrainType] | None = None,
+        seat_types: list[SeatType] | None = None,
+    ) -> list[Train]:
+        """规划内部辅助查询：在绝对时间窗内返回标准化车次。
+
+        这不是新增工具协议；仅复用现有查询与标准化模型，不向调用方暴露 ORM。
+        """
+        if isinstance(passenger_count, bool) or not 1 <= passenger_count <= 5:
+            raise ValueError("passenger_count 必须是 1～5 的整数")
+        start = to_utc(departure_from)
+        end = to_utc(departure_to)
+        if end <= start:
+            return []
+        queried_at = self._now()
+        with self._database.session() as session:
+            return query_trains_between(
+                session,
+                origin=origin,
+                destination=destination,
+                departure_from=start,
+                departure_to=end,
+                passenger_count=passenger_count,
+                train_types=train_types,
+                seat_types=seat_types,
+                queried_at=queried_at,
+            )
 
 
 __all__ = [
