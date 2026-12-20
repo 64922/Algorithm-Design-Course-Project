@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent import repository
+from app.agent.context_stage import build_context_bundle
 from app.agent.errors import ErrorInfo, error_for
 from app.agent.events import RunEvent, make_event
 from app.agent.execution_store import (
@@ -38,6 +39,7 @@ from app.agent.tool_planner import DeterministicToolPlanner, TaskPlanner
 from app.agent.tool_registry import ToolRegistry, create_tool_registry
 from app.agent.tool_scheduler import ToolScheduler
 from app.agent.tool_stage import execute_tool_stage
+from app.conversation.context_builder import render_context_sections
 from app.database.session import Database
 from app.nlp.schemas import ParseResult
 from app.nlp.service import SemanticService
@@ -233,6 +235,7 @@ class RunManager:
         model_name: str | None = None
         usage: TokenUsage | None = None
         semantic_result: ParseResult | None = None
+        summary_update: str | None = None
         try:
             context = repository.load_context(self.database, run_id)
             if context is None:
@@ -281,16 +284,30 @@ class RunManager:
                     if tool_stage.cancelled or state.cancel_event.is_set():
                         cancelled = True
                     else:
+                        bundle = build_context_bundle(
+                            self.database,
+                            context,
+                            semantic_result,
+                            tool_stage.knowledge_items,
+                        )
+                        if bundle.summary_updated:
+                            summary_update = bundle.summary
+                        context_prefix = render_context_sections(bundle)
                         messages = [
                             ChatMessage(
                                 role="system",
                                 content=(
                                     SYSTEM_INSTRUCTION
+                                    + "\n\n"
+                                    + context_prefix
                                     + tool_stage.context_text
                                     + semantic_suffix
                                 ),
                             ),
-                            *context.messages,
+                            *[
+                                ChatMessage(role=item.role, content=item.content)
+                                for item in bundle.messages
+                            ],
                         ]
                         outcome = StreamOutcome()
                         try:
@@ -360,6 +377,7 @@ class RunManager:
                     content,
                     status="COMPLETED",
                     semantic_result=semantic_result,
+                    summary_update=summary_update,
                 )
                 payload = {"status": "COMPLETED"}
                 if assistant_final_id is not None:
@@ -423,6 +441,7 @@ class RunManager:
         *,
         status: str,
         semantic_result: ParseResult | None = None,
+        summary_update: str | None = None,
     ) -> str | None:
         if not content.strip():
             return None
@@ -438,6 +457,9 @@ class RunManager:
             status=status,
             citations=[],
             semantic_snapshot=snapshot,
+            parse_result=semantic_result,
+            track_state=status == "COMPLETED",
+            summary_update=summary_update if status == "COMPLETED" else None,
         )
         if persisted_id is None:
             raise RunGone()

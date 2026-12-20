@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -15,9 +16,11 @@ from app.agent.state import RunGone
 from app.agent.state_stage import ConversationBinding, load_conversation_binding
 from app.agent.task_graph import TaskGraphError
 from app.agent.tool_context import build_rejected_plan_context, build_tool_context_text
+from app.agent.tool_outcome import TaskExecutionOutcome
 from app.agent.tool_planner import DeterministicToolPlanner, TaskPlanner
 from app.agent.tool_registry import AgentContext, ToolRegistry
 from app.agent.tool_scheduler import EmitCallback, ToolScheduler
+from app.conversation.context_builder import KnowledgeEvidence
 from app.database.session import Database
 from app.nlp.schemas import ParseResult
 
@@ -28,6 +31,53 @@ logger = logging.getLogger("railmind")
 class ToolStageOutcome:
     context_text: str = ""
     cancelled: bool = False
+    knowledge_items: tuple[KnowledgeEvidence, ...] = ()
+
+
+def _extract_knowledge(
+    outcomes: Sequence[TaskExecutionOutcome],
+) -> tuple[KnowledgeEvidence, ...]:
+    items: list[KnowledgeEvidence] = []
+    for outcome in outcomes:
+        if outcome.task.tool != "search_railway_knowledge":
+            continue
+        result = outcome.result
+        if result is None:
+            continue
+        payload = result.model_dump(mode="json")
+        data = payload.get("data")
+        raw_items = data.get("items") if isinstance(data, dict) else None
+        if not isinstance(raw_items, list):
+            continue
+        for index, raw in enumerate(raw_items[:5]):
+            if not isinstance(raw, dict):
+                continue
+            chunk_id = raw.get("chunk_id")
+            version = raw.get("version")
+            content = raw.get("content")
+            if (
+                not isinstance(chunk_id, str)
+                or not isinstance(version, str)
+                or not isinstance(content, str)
+            ):
+                continue
+            citation = " ".join(
+                str(part)
+                for part in (raw.get("title"), raw.get("section"), raw.get("location"))
+                if isinstance(part, str) and part.strip()
+            )[:200]
+            relevance = round(max(0.0, min(1.0, 1.0 - index * 0.15)), 2)
+            items.append(
+                KnowledgeEvidence(
+                    chunk_id=chunk_id,
+                    version=version,
+                    content=content[:2000],
+                    citation=citation,
+                    relevance=relevance,
+                    related_intents=["QUERY_POLICY"],
+                )
+            )
+    return tuple(items)
 
 
 def _rejected(code: str, message: str | None = None) -> ToolStageOutcome:
@@ -169,7 +219,8 @@ async def execute_tool_stage(
     if not outcome.outcomes:
         return ToolStageOutcome()
     return ToolStageOutcome(
-        context_text=build_tool_context_text(outcome.outcomes, registry)
+        context_text=build_tool_context_text(outcome.outcomes, registry),
+        knowledge_items=_extract_knowledge(outcome.outcomes),
     )
 
 
