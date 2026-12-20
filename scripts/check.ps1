@@ -132,6 +132,7 @@ $visualChecks = @(
     @{ Name = 'Playwright 会话持久化与历史管理（conversations.py）'; Script = 'frontend/tests/conversations.py' },
     @{ Name = 'Playwright DeepSeek 流式对话（streaming.py）'; Script = 'frontend/tests/streaming.py' },
     @{ Name = 'Playwright 官方铁路知识库（knowledge.py）'; Script = 'frontend/tests/knowledge.py' }
+    @{ Name = 'Playwright 本地语音输入（voice.py）'; Script = 'frontend/tests/voice.py' }
 )
 
 if ($SkipE2E) {
