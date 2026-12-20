@@ -28,6 +28,9 @@ from app.planning.transfer import StationTransferPolicy  # noqa: E402
 from app.trips.schemas import TripPlan  # noqa: E402
 
 from experiments.planning.fixtures import PlanningScenario  # noqa: E402
+from experiments.planning.recommendation_experiment import (  # noqa: E402
+    run_recommendation_experiment,
+)
 from experiments.planning.scenarios import build_scenarios  # noqa: E402
 
 SCHEMA_VERSION = "railmind-planning-search-p0-p2-v1"
@@ -323,8 +326,9 @@ def run_experiment(
                 "rank_key": "ascending (total_price_fen, total_travel_minutes)",
                 "tie_break": "stable segment/leg signature, then option_id",
                 "scope_note": (
-                    "仅用于 #16 P0/P1/P2 对照；完整五维加权评分、Pareto 与推荐"
-                    "由 #17 替换/扩展"
+                    "P0/P1/P2 搜索对照保留最小确定性排序；"
+                    "统一五维评分、Pareto 推荐与放宽试算的 P0/P2 一致率见 "
+                    "recommendation_experiment（#17）"
                 ),
             },
             "node_definition": (
@@ -339,6 +343,7 @@ def run_experiment(
         },
         "scenarios": scenario_entries,
         "summary": _summarize(scenario_entries),
+        "recommendation_experiment": run_recommendation_experiment(policy),
     }
 
 

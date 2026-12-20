@@ -23,6 +23,7 @@ from app.planning.enums import (
     IssueCode,
     OptionVerdict,
 )
+from app.planning.recommendation import recommend_trip_plan
 from app.planning.schemas import (
     PlanningRequest,
     PlanningResult,
@@ -386,6 +387,13 @@ class PlanningService:
             queried_at=queried_at,
             coverage_note=_coverage_note(coverage_mode, queried_at),
         )
+        recommendation = recommend_trip_plan(
+            plan,
+            final_evaluations,
+            options_by_segment=final_options_by_position,
+            policy=self._policy,
+            information_gaps=[gap.message for gap in gaps],
+        )
         return PlanningResult(
             feasible=feasible,
             conflicts=conflicts,
@@ -398,6 +406,7 @@ class PlanningService:
                 "结果仅基于已查范围与 LOCAL_SIMULATED 本地模拟数据，"
                 "不代表实时余票或开行承诺；未覆盖路线不做不可行断言，不宣称全网最优。"
             ),
+            recommendation=recommendation,
         )
 
 

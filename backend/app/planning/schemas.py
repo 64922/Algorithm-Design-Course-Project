@@ -1,18 +1,25 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from app.planning.enums import (
+    ConditionKind,
     CoverageMode,
     ExpansionReason,
     GapSeverity,
     IssueCode,
     OptionVerdict,
+    PreferenceProfile,
+    RecommendationStatus,
+    RecommendationTag,
+    RelaxationKind,
+    RelaxationUnit,
+    ScoreDimension,
 )
-from app.railway.enums import DataSource
+from app.railway.enums import DataSource, SeatType, TrainType
 from app.trips.schemas import BudgetSpec, PlanLeg, SegmentLocation, TripPlan
 
 
@@ -140,6 +147,162 @@ class OptionEvaluation(BaseModel):
     pending: list[ConstraintIssue] = Field(default_factory=list)
 
 
+class RecommendationPreferences(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile: PreferenceProfile = PreferenceProfile.COMPREHENSIVE
+    preferred_departure_window_start: time | None = None
+    preferred_departure_window_end: time | None = None
+    preferred_train_types: list[TrainType] = Field(default_factory=list)
+    preferred_seat_types: list[SeatType] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_preferences(self) -> RecommendationPreferences:
+        start, end = self.preferred_departure_window_start, self.preferred_departure_window_end
+        if (start is None) != (end is None):
+            raise ValueError("偏好出发时间窗必须同时提供开始和结束时间")
+        if start is not None and end is not None:
+            if (start.tzinfo is not None) or (end.tzinfo is not None):
+                raise ValueError("偏好出发时间窗使用当地无时区时刻")
+            if start >= end:
+                raise ValueError("偏好出发时间窗开始必须早于结束")
+        if len(set(self.preferred_train_types)) != len(self.preferred_train_types):
+            raise ValueError("偏好车型不能重复")
+        if len(set(self.preferred_seat_types)) != len(self.preferred_seat_types):
+            raise ValueError("偏好席别不能重复")
+        return self
+
+
+class NormalizationRange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dimension: ScoreDimension
+    min_value: int | None = None
+    max_value: int | None = None
+    constant: bool = False
+    formula: str
+
+
+class DimensionScore(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dimension: ScoreDimension
+    utility: float = Field(ge=0, le=1)
+    weight_percent: int = Field(ge=0, le=100)
+    weighted_points: float = Field(ge=0, le=100)
+    formula: str
+    explanation: str
+    evidence: list[str] = Field(default_factory=list)
+
+
+class ScoreBreakdown(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile: PreferenceProfile
+    dimensions: list[DimensionScore]
+    total_score: float = Field(ge=0, le=100)
+    normalization_ranges: list[NormalizationRange] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_dimensions(self) -> ScoreBreakdown:
+        if [item.dimension for item in self.dimensions] != list(ScoreDimension):
+            raise ValueError("评分明细必须按固定顺序包含五个维度")
+        return self
+
+
+class ConditionMatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: ConditionKind
+    segment_position: int | None = None
+    requirement: str
+    matched: bool
+    evidence: str
+
+
+class RecommendationReason(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    message: str
+
+
+class RecommendedOption(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    option_id: uuid.UUID
+    evaluation: OptionEvaluation
+    tags: list[RecommendationTag] = Field(default_factory=list)
+    score_breakdowns: list[ScoreBreakdown] = Field(default_factory=list)
+    comprehensive_score: float = Field(ge=0, le=100)
+    profile_score: float = Field(ge=0, le=100)
+    price_difference_fen: int = 0
+    duration_difference_minutes: int = 0
+    reasons: list[RecommendationReason] = Field(default_factory=list)
+    conditions: list[ConditionMatch] = Field(default_factory=list)
+
+
+class ProfileBest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile: PreferenceProfile
+    option_id: uuid.UUID
+    total_score: float = Field(ge=0, le=100)
+
+
+class RelaxationChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: RelaxationKind
+    unit: RelaxationUnit
+    delta: int = Field(gt=0)
+    field: str
+    segment_position: int | None = None
+    previous_value: str
+    relaxed_value: str
+    message: str
+
+
+class RelaxationSuggestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    changed_condition_count: int = Field(ge=1, le=2)
+    changes: list[RelaxationChange] = Field(min_length=1, max_length=2)
+    unit_summaries: list[str] = Field(default_factory=list)
+    resulting_feasible_option_ids: list[uuid.UUID] = Field(min_length=1)
+    message: str
+
+
+class RelaxationExplanation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    data_sufficient: bool = True
+    suggestions: list[RelaxationSuggestion] = Field(default_factory=list)
+    minimum_budget_increment_fen: int | None = None
+    minimum_time_adjustment_minutes: int | None = None
+    budget_increment_display: str | None = None
+    time_adjustment_display: str | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class RecommendationResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    plan_id: uuid.UUID
+    plan_revision: int
+    profile: PreferenceProfile
+    status: RecommendationStatus
+    feasible_count: int = 0
+    pareto_option_ids: list[uuid.UUID] = Field(default_factory=list)
+    profile_best: list[ProfileBest] = Field(default_factory=list)
+    recommended: list[RecommendedOption] = Field(default_factory=list, max_length=3)
+    relaxation: RelaxationExplanation | None = None
+    information_gaps: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+    optimality_claim: str = "NOT_GLOBAL_OPTIMUM"
+    disclaimer: str
+
+
 class TransferHubScope(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -210,6 +373,7 @@ class PlanningResult(BaseModel):
     source: DataSource
     queried_at: datetime
     disclaimer: str
+    recommendation: RecommendationResult | None = None
 
     @field_validator("queried_at", mode="after")
     @classmethod
@@ -221,13 +385,25 @@ class PlanningResult(BaseModel):
 
 __all__ = [
     "BudgetAssessment",
+    "ConditionMatch",
     "ConstraintIssue",
+    "DimensionScore",
+    "NormalizationRange",
     "OptionEvaluation",
     "OptionSegment",
     "PassengerCost",
     "PlanOption",
     "PlanningRequest",
     "PlanningResult",
+    "ProfileBest",
+    "RecommendationPreferences",
+    "RecommendationReason",
+    "RecommendationResult",
+    "RecommendedOption",
+    "RelaxationChange",
+    "RelaxationExplanation",
+    "RelaxationSuggestion",
+    "ScoreBreakdown",
     "SearchGap",
     "SearchScope",
     "SegmentCost",
