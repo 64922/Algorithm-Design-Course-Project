@@ -1,20 +1,19 @@
 from __future__ import annotations
 
 import json
-import uuid
-
-import httpx
 import os
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
-from typing import Iterator
 
+import httpx
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -230,7 +229,9 @@ def _verify_api(base: str, historical_id: uuid.UUID) -> None:
         _assert_error(
             api.get(f"/api/knowledge/{uuid.uuid4()}"), 404, "NOT_FOUND", "知识文档不存在"
         )
-        _assert_error(api.get("/api/knowledge/not-a-uuid"), 422, "VALIDATION_ERROR", "请求参数不合法")
+        _assert_error(
+            api.get("/api/knowledge/not-a-uuid"), 422, "VALIDATION_ERROR", "请求参数不合法"
+        )
 
 
 def _verify_page(base: str, historical_id: uuid.UUID) -> None:
@@ -306,7 +307,9 @@ def _verify_page(base: str, historical_id: uuid.UUID) -> None:
         button("行李与物品").click()
         expect(loc(".sxDocs .sxList button")).to_have_count(2)
         expect(loc(".sxDocs .sxList")).to_contain_text("不可用")
-        loc(".sxDocs .sxList button").filter(has_text="铁路旅客禁止、限制携带和托运物品目录").click()
+        loc(".sxDocs .sxList button").filter(
+            has_text="铁路旅客禁止、限制携带和托运物品目录"
+        ).click()
         expect(loc(".sxRead .sxNotice")).to_contain_text("该版本当前不可用")
         expect(loc(".sxRead .sxNotice")).to_contain_text("尚未完成人工核验")
         expect(loc(".sxRead")).to_contain_text("未展示原文片段")
@@ -367,7 +370,10 @@ def _verify_page(base: str, historical_id: uuid.UUID) -> None:
         offline.get_by_label("铁路提问").fill("学生票核验")
         offline.get_by_role("button", name="提问", exact=True).click()
         expect(offline.locator(".sxRead")).to_contain_text("学生优惠")
-        print("OK: knowledge formal API + UI categories, search, chunks, keywords, versions, unavailable, empty, retry, layout, offline regression")
+        print(
+            "OK: knowledge formal API + UI categories, search, chunks, keywords, versions, "
+            "unavailable, empty, retry, layout, offline regression"
+        )
         browser.close()
 
 
