@@ -9,7 +9,7 @@ from sqlalchemy import literal_column, select
 from sqlalchemy.orm import Session
 
 from app.agent.model import ChatMessage
-from app.conversation.models import AgentRun, Conversation, Message
+from app.conversation.models import AgentRun, Conversation, ConversationState, Message
 from app.core.time import to_utc, utc_now
 from app.database.session import Database
 
@@ -44,6 +44,8 @@ class RunContext:
     conversation_id: uuid.UUID
     message_id: uuid.UUID
     messages: tuple[ChatMessage, ...]
+    created_at: datetime
+    state_revision: int
 
 
 def assistant_client_message_id(run_id: uuid.UUID) -> str:
@@ -118,10 +120,19 @@ def load_context(database: Database, run_id: uuid.UUID) -> RunContext | None:
             for row in rows[: current_index + 1]
             if row.role in (USER_ROLE, ASSISTANT_ROLE) and row.content.strip()
         )
+        current = rows[current_index]
+        created_at = to_utc(current.created_at)
+        state_revision = session.scalar(
+            select(ConversationState.revision).where(
+                ConversationState.conversation_id == conversation_id
+            )
+        )
     return RunContext(
         conversation_id=conversation_id,
         message_id=message_id,
         messages=messages,
+        created_at=created_at,
+        state_revision=int(state_revision) if state_revision is not None else 1,
     )
 
 

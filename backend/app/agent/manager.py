@@ -21,6 +21,8 @@ from app.agent.model import (
 )
 from app.agent.state import ResyncNotice, RunGone, RunState, Subscription
 from app.database.session import Database
+from app.nlp.context import build_semantic_context
+from app.nlp.service import SemanticService
 
 logger = logging.getLogger("railmind")
 
@@ -81,6 +83,7 @@ class RunManager:
         database: Database,
         model: ChatModel,
         *,
+        semantic_service: SemanticService | None = None,
         max_events: int = 512,
         max_states: int = 128,
         cancel_grace_seconds: float = 5.0,
@@ -89,6 +92,7 @@ class RunManager:
             raise ValueError("事件缓冲上限与状态上限必须大于 0")
         self.database = database
         self._model = model
+        self._semantic_service = semantic_service
         self.max_events = max_events
         self.max_states = max_states
         self.cancel_grace_seconds = cancel_grace_seconds
@@ -97,6 +101,61 @@ class RunManager:
 
     def set_model(self, model: ChatModel) -> None:
         self._model = model
+
+    def set_semantic_service(self, semantic_service: SemanticService | None) -> None:
+        self._semantic_service = semantic_service
+
+    async def _parse_semantics(
+        self,
+        run_id: uuid.UUID,
+        context: repository.RunContext,
+        state: RunState,
+    ) -> tuple[str, bool]:
+        """在回答生成前执行第二层语义解析；异常降级，取消不阻塞。"""
+
+        if self._semantic_service is None:
+            return "", False
+        content = context.messages[-1].content if context.messages else ""
+        parse_task = asyncio.create_task(
+            self._semantic_service.parse(
+                content,
+                session_time=context.created_at,
+                revision=context.state_revision,
+            )
+        )
+        cancel_task = asyncio.create_task(state.cancel_event.wait())
+        try:
+            done, _pending = await asyncio.wait(
+                {parse_task, cancel_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if cancel_task in done and cancel_task.result():
+                parse_task.cancel()
+                await asyncio.gather(parse_task, return_exceptions=True)
+                return "", True
+            cancel_task.cancel()
+            await asyncio.gather(cancel_task, return_exceptions=True)
+            try:
+                result = await parse_task
+            except asyncio.CancelledError:
+                return "", state.cancel_event.is_set()
+            except Exception as error:
+                logger.warning(
+                    "语义解析异常 run_id=%s error=%s", run_id, type(error).__name__
+                )
+                return build_semantic_context(None, reason="SEMANTIC_PARSE_FAILED"), False
+            try:
+                return build_semantic_context(result), False
+            except Exception as error:
+                logger.warning(
+                    "语义上下文构建异常 run_id=%s error=%s", run_id, type(error).__name__
+                )
+                return build_semantic_context(None, reason="SEMANTIC_CONTEXT_FAILED"), False
+        except asyncio.CancelledError:
+            parse_task.cancel()
+            cancel_task.cancel()
+            await asyncio.gather(parse_task, cancel_task, return_exceptions=True)
+            raise
 
     def recover_startup(self) -> int:
         try:
@@ -314,75 +373,83 @@ class RunManager:
             if state.cancel_event.is_set():
                 cancelled = True
             else:
-                messages = [
-                    ChatMessage(role="system", content=SYSTEM_INSTRUCTION),
-                    *context.messages,
-                ]
-                stream: AsyncIterator[ModelChunk] | None = None
-                try:
-                    stream = self._model.stream(messages)
-                    while True:
-                        next_task = asyncio.create_task(_next_chunk(stream))
-                        cancel_task = asyncio.create_task(state.cancel_event.wait())
-                        done, _pending = await asyncio.wait(
-                            {next_task, cancel_task},
-                            return_when=asyncio.FIRST_COMPLETED,
-                        )
-                        if cancel_task in done and cancel_task.result():
-                            next_task.cancel()
-                            await asyncio.gather(next_task, return_exceptions=True)
-                            cancelled = True
-                            break
-                        cancel_task.cancel()
-                        await asyncio.gather(cancel_task, return_exceptions=True)
-                        try:
-                            chunk = next_task.result()
-                        except StopAsyncIteration:
-                            break
-                        except ModelFailure as error:
-                            failure = error.info
-                            break
-                        except Exception as error:
-                            logger.warning(
-                                "模型流异常 run_id=%s error=%s",
-                                run_id,
-                                type(error).__name__,
+                semantic_suffix, semantic_cancelled = await self._parse_semantics(
+                    run_id, context, state
+                )
+                if semantic_cancelled or state.cancel_event.is_set():
+                    cancelled = True
+                else:
+                    messages = [
+                        ChatMessage(
+                            role="system", content=SYSTEM_INSTRUCTION + semantic_suffix
+                        ),
+                        *context.messages,
+                    ]
+                    stream: AsyncIterator[ModelChunk] | None = None
+                    try:
+                        stream = self._model.stream(messages)
+                        while True:
+                            next_task = asyncio.create_task(_next_chunk(stream))
+                            cancel_task = asyncio.create_task(state.cancel_event.wait())
+                            done, _pending = await asyncio.wait(
+                                {next_task, cancel_task},
+                                return_when=asyncio.FIRST_COMPLETED,
                             )
-                            failure = error_for("DEEPSEEK_UNAVAILABLE")
-                            break
-                        if chunk.model:
-                            model_name = chunk.model
-                        if chunk.usage is not None:
-                            usage = chunk.usage
-                            if model_name is None and chunk.usage.model:
-                                model_name = chunk.usage.model
-                        if chunk.text:
-                            if state.cancel_event.is_set():
+                            if cancel_task in done and cancel_task.result():
+                                next_task.cancel()
+                                await asyncio.gather(next_task, return_exceptions=True)
                                 cancelled = True
                                 break
-                            accumulated.append(chunk.text)
-                            self._emit(
-                                run_id,
-                                "message.delta",
-                                {
-                                    "message_id": str(assistant_message_id),
-                                    "text": chunk.text,
-                                },
-                            )
-                except ModelFailure as error:
-                    failure = error.info
-                except RunGone:
-                    raise
-                except Exception as error:
-                    logger.warning(
-                        "模型调用异常 run_id=%s error=%s",
-                        run_id,
-                        type(error).__name__,
-                    )
-                    failure = error_for("DEEPSEEK_UNAVAILABLE")
-                finally:
-                    if stream is not None:
-                        await _close_stream(stream)
+                            cancel_task.cancel()
+                            await asyncio.gather(cancel_task, return_exceptions=True)
+                            try:
+                                chunk = next_task.result()
+                            except StopAsyncIteration:
+                                break
+                            except ModelFailure as error:
+                                failure = error.info
+                                break
+                            except Exception as error:
+                                logger.warning(
+                                    "模型流异常 run_id=%s error=%s",
+                                    run_id,
+                                    type(error).__name__,
+                                )
+                                failure = error_for("DEEPSEEK_UNAVAILABLE")
+                                break
+                            if chunk.model:
+                                model_name = chunk.model
+                            if chunk.usage is not None:
+                                usage = chunk.usage
+                                if model_name is None and chunk.usage.model:
+                                    model_name = chunk.usage.model
+                            if chunk.text:
+                                if state.cancel_event.is_set():
+                                    cancelled = True
+                                    break
+                                accumulated.append(chunk.text)
+                                self._emit(
+                                    run_id,
+                                    "message.delta",
+                                    {
+                                        "message_id": str(assistant_message_id),
+                                        "text": chunk.text,
+                                    },
+                                )
+                    except ModelFailure as error:
+                        failure = error.info
+                    except RunGone:
+                        raise
+                    except Exception as error:
+                        logger.warning(
+                            "模型调用异常 run_id=%s error=%s",
+                            run_id,
+                            type(error).__name__,
+                        )
+                        failure = error_for("DEEPSEEK_UNAVAILABLE")
+                    finally:
+                        if stream is not None:
+                            await _close_stream(stream)
 
             if state.cancel_event.is_set() and failure is None:
                 cancelled = True
