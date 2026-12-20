@@ -38,6 +38,15 @@ from app.agent.tool_planner import DeterministicToolPlanner, TaskPlanner
 from app.agent.tool_registry import ToolRegistry, create_tool_registry
 from app.agent.tool_scheduler import ToolScheduler
 from app.agent.tool_stage import execute_tool_stage
+from app.conversation.context_builder import (
+    ContextBundle,
+    ContextMessage,
+    ContextRequest,
+    KnowledgeEvidence,
+    build_context,
+    render_context_sections,
+)
+from app.conversation.state_tracker import evolve_conversation_state
 from app.database.session import Database
 from app.nlp.schemas import ParseResult
 from app.nlp.service import SemanticService
@@ -80,6 +89,61 @@ class RunManager:
     def semantic_result(self, run_id: uuid.UUID) -> ParseResult | None:
         """返回本执行内存中的最近语义解析结果（供状态追踪/实验室/测试消费）。"""
         return self._semantic_results.get(run_id)
+
+    def _build_context_bundle(
+        self,
+        context: repository.RunContext,
+        semantic_result: ParseResult | None,
+        knowledge_items: tuple[KnowledgeEvidence, ...],
+    ) -> ContextBundle:
+        try:
+            snapshot = repository.load_state_snapshot(
+                self.database, context.conversation_id
+            )
+        except SQLAlchemyError as error:
+            logger.warning("读取会话状态失败，使用空上下文 error=%s", type(error).__name__)
+            snapshot = repository.StateSnapshot({}, {}, None, [], 1)
+        try:
+            trip_context, confirmed_facts = repository.load_bound_trip(
+                self.database, snapshot
+            )
+        except SQLAlchemyError as error:
+            logger.warning("读取绑定行程失败 error=%s", type(error).__name__)
+            trip_context, confirmed_facts = None, {}
+        evolution = evolve_conversation_state(
+            focus=snapshot.focus,
+            slots=snapshot.slots,
+            summary=snapshot.summary,
+            result_refs=snapshot.result_refs,
+            parse_result=semantic_result,
+            confirmed_plan=confirmed_facts or None,
+        )
+        intents = (
+            [item.value for item in semantic_result.business_intents]
+            if semantic_result is not None
+            else []
+        )
+        messages = [
+            ContextMessage(role=message.role, content=message.content)
+            for message in context.messages
+            if message.role in {"user", "assistant"}
+        ]
+        request = ContextRequest(
+            input_text=context.messages[-1].content if context.messages else "",
+            messages=messages,
+            working_memory=evolution.outcome.working_memory,
+            session_memory=evolution.outcome.session_memory,
+            summary=snapshot.summary,
+            intents=intents,
+            requested_attributes=(
+                list(semantic_result.requested_attributes)
+                if semantic_result is not None
+                else []
+            ),
+            trip=trip_context,
+            knowledge_items=list(knowledge_items),
+        )
+        return build_context(request)
 
     def tool_executions(self, run_id: uuid.UUID) -> list[TaskExecutionRecord]:
         """只读返回本执行脱敏工具轨迹（与 SSE 任务事件同源）。"""
@@ -233,6 +297,7 @@ class RunManager:
         model_name: str | None = None
         usage: TokenUsage | None = None
         semantic_result: ParseResult | None = None
+        summary_update: str | None = None
         try:
             context = repository.load_context(self.database, run_id)
             if context is None:
@@ -281,16 +346,27 @@ class RunManager:
                     if tool_stage.cancelled or state.cancel_event.is_set():
                         cancelled = True
                     else:
+                        bundle = self._build_context_bundle(
+                            context, semantic_result, tool_stage.knowledge_items
+                        )
+                        if bundle.summary_updated:
+                            summary_update = bundle.summary
+                        context_prefix = render_context_sections(bundle)
                         messages = [
                             ChatMessage(
                                 role="system",
                                 content=(
                                     SYSTEM_INSTRUCTION
+                                    + "\n\n"
+                                    + context_prefix
                                     + tool_stage.context_text
                                     + semantic_suffix
                                 ),
                             ),
-                            *context.messages,
+                            *[
+                                ChatMessage(role=item.role, content=item.content)
+                                for item in bundle.messages
+                            ],
                         ]
                         outcome = StreamOutcome()
                         try:
@@ -360,6 +436,7 @@ class RunManager:
                     content,
                     status="COMPLETED",
                     semantic_result=semantic_result,
+                    summary_update=summary_update,
                 )
                 payload = {"status": "COMPLETED"}
                 if assistant_final_id is not None:
@@ -423,6 +500,7 @@ class RunManager:
         *,
         status: str,
         semantic_result: ParseResult | None = None,
+        summary_update: str | None = None,
     ) -> str | None:
         if not content.strip():
             return None
@@ -438,6 +516,9 @@ class RunManager:
             status=status,
             citations=[],
             semantic_snapshot=snapshot,
+            parse_result=semantic_result,
+            track_state=status == "COMPLETED",
+            summary_update=summary_update if status == "COMPLETED" else None,
         )
         if persisted_id is None:
             raise RunGone()
