@@ -227,6 +227,73 @@ describe('会话服务适配', () => {
     expect(turns.every(turn => turn.a === '')).toBe(true)
   })
 
+  it('恢复持久化消息时识别助手回复、取消与失败状态', () => {
+    const turns = restoreTurnsFromMessages([
+      {
+        id: 'u-1',
+        role: 'user',
+        content: '第一问',
+        citations: [],
+        status: 'COMPLETED',
+        feedback: null,
+        createdAt: '2026-12-20T03:00:00Z',
+      },
+      {
+        id: 'a-1',
+        role: 'assistant',
+        content: '第一答',
+        citations: [],
+        status: 'COMPLETED',
+        feedback: null,
+        createdAt: '2026-12-20T03:00:01Z',
+      },
+      {
+        id: 'u-2',
+        role: 'user',
+        content: '第二问',
+        citations: [],
+        status: 'COMPLETED',
+        feedback: null,
+        createdAt: '2026-12-20T03:00:02Z',
+      },
+      {
+        id: 'a-2',
+        role: 'assistant',
+        content: '部分回答',
+        citations: [],
+        status: 'CANCELLED',
+        feedback: null,
+        createdAt: '2026-12-20T03:00:03Z',
+      },
+      {
+        id: 'u-3',
+        role: 'user',
+        content: '第三问',
+        citations: [],
+        status: 'COMPLETED',
+        feedback: null,
+        createdAt: '2026-12-20T03:00:04Z',
+      },
+      {
+        id: 'a-3',
+        role: 'assistant',
+        content: '超时前内容',
+        citations: [],
+        status: 'FAILED',
+        feedback: null,
+        createdAt: '2026-12-20T03:00:05Z',
+      },
+    ])
+    expect(turns.map(turn => [turn.q, turn.a])).toEqual([
+      ['第一问', '第一答'],
+      ['第二问', '部分回答'],
+      ['第三问', '超时前内容'],
+    ])
+    expect(turns[0].pendingReply).toBe(false)
+    expect(turns[1].stopped).toBe(true)
+    expect(turns[2].error?.title).toBe('上次回复未完成')
+  })
+
   it('生成非空且不超过数据库长度限制的客户端消息 ID', () => {
     const first = newClientMessageId()
     const second = newClientMessageId()
