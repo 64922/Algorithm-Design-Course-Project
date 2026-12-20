@@ -119,6 +119,11 @@ ERRORS: dict[str, ErrorInfo] = {
         message="工具计划未通过后端校验，未执行",
         retryable=False,
     ),
+    "TOOL_DEPENDENCY_UNAVAILABLE": ErrorInfo(
+        code="TOOL_DEPENDENCY_UNAVAILABLE",
+        message="工具依赖暂不可用，未执行工具，请稍后重试",
+        retryable=True,
+    ),
 }
 
 DEFAULT_ERROR_CODE = "DEEPSEEK_UNAVAILABLE"

@@ -2,14 +2,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-
-class ToolStatus(StrEnum):
-    SUCCESS = "SUCCESS"
-    NO_RESULT = "NO_RESULT"
-    NEEDS_INPUT = "NEEDS_INPUT"
-    UNAVAILABLE = "UNAVAILABLE"
-    CONFLICT = "CONFLICT"
-    FAILED = "FAILED"
+from app.tool_contract import ToolStatus as ToolStatus
 
 
 class LocationKind(StrEnum):

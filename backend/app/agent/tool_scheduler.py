@@ -10,8 +10,7 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -20,7 +19,6 @@ from app.agent.errors import ErrorInfo, error_for
 from app.agent.execution_store import (
     RedactedSummary,
     finish_task_execution,
-    record_terminal_task_execution,
     start_task_execution,
 )
 from app.agent.task_graph import (
@@ -32,83 +30,25 @@ from app.agent.task_graph import (
     validate_scope_for_params,
     validate_task_graph,
 )
+from app.agent.tool_outcome import (
+    EmitCallback,
+    TaskExecutionOutcome,
+    ToolExecutionOutcome,
+    base_payload,
+    consume_task_result,
+    emit_failed_before_dispatch,
+    emit_skipped,
+    emit_unexpected_failure,
+    error_from_graph,
+    error_from_tool,
+    item_count,
+    log_task_failure,
+    release,
+    status_value,
+)
 from app.agent.tool_registry import AgentContext, ToolMode, ToolRegistry, ToolSpec
 from app.database.session import Database
-
-EmitCallback = Callable[[str, dict[str, Any]], object]
-
-
-@dataclass(frozen=True)
-class TaskExecutionOutcome:
-    task: TaskDefinition
-    status: str
-    duration_ms: float | None = None
-    result: BaseModel | None = None
-    error: ErrorInfo | None = None
-    blocked_by: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class ToolExecutionOutcome:
-    outcomes: tuple[TaskExecutionOutcome, ...]
-    cancelled: bool = False
-
-
-def _consume_task_result(task: asyncio.Task[Any]) -> None:
-    try:
-        task.exception()
-    except (asyncio.CancelledError, Exception):
-        return
-
-
-def _release(permit: Any) -> None:
-    try:
-        permit.release()
-    except Exception:
-        return
-
-
-def _base_payload(task: TaskDefinition, spec: ToolSpec) -> dict[str, Any]:
-    return {
-        "task_id": task.task_id,
-        "tool": spec.name,
-        "display_text": spec.display_text,
-        "depends_on": list(task.depends_on),
-    }
-
-
-def _error_from_tool(output: BaseModel) -> ErrorInfo:
-    raw = getattr(output, "error", None)
-    if raw is not None:
-        code = getattr(raw, "code", None)
-        message = getattr(raw, "message", None)
-        retryable = getattr(raw, "retryable", None)
-        if isinstance(code, str) and isinstance(message, str):
-            return ErrorInfo(
-                code=code,
-                message=message,
-                retryable=bool(retryable) if isinstance(retryable, bool) else False,
-            )
-    return error_for("TOOL_EXECUTION_FAILED")
-
-
-def _status_value(output: BaseModel) -> str:
-    raw = getattr(output, "status", None)
-    value = getattr(raw, "value", raw)
-    return str(value) if value is not None else "FAILED"
-
-
-def _item_count(output: BaseModel) -> int | None:
-    data = getattr(output, "data", None)
-    if data is None:
-        return None
-    items = getattr(data, "items", None)
-    if isinstance(items, list):
-        return len(items)
-    feasible = getattr(data, "feasible", None)
-    if isinstance(feasible, list):
-        return len(feasible)
-    return None
+from app.tool_contract import ToolResult
 
 
 class ToolScheduler:
@@ -138,17 +78,19 @@ class ToolScheduler:
         if not ordered:
             return ToolExecutionOutcome(outcomes=(), cancelled=cancel_event.is_set())
         specs: dict[str, ToolSpec] = {}
+        by_id: dict[str, TaskDefinition] = {}
         for task in ordered:
             spec = self._registry.spec(task.tool)
             assert spec is not None and spec.handler is not None
             specs[task.task_id] = spec
+            by_id[task.task_id] = task
 
         pending: dict[str, TaskDefinition] = {task.task_id: task for task in ordered}
         order = [task.task_id for task in ordered]
         success_outputs: dict[str, BaseModel] = {}
         outcomes: dict[str, TaskExecutionOutcome] = {}
         blocked: set[str] = set()
-        produced: set[uuid.UUID] = set()
+        produced: dict[str, set[uuid.UUID]] = {}
         running: dict[asyncio.Task[TaskExecutionOutcome | None], str] = {}
         read_semaphore = asyncio.Semaphore(self._max_read_concurrency)
         write_lock = asyncio.Lock()
@@ -177,8 +119,13 @@ class ToolScheduler:
                     spec = specs[task_id]
                     blocked_deps = tuple(dep for dep in task.depends_on if dep in blocked)
                     if blocked_deps:
-                        self._emit_skipped(
-                            run_id, task, spec, blocked_deps, emit
+                        emit_skipped(
+                            self._database,
+                            run_id,
+                            task,
+                            spec,
+                            blocked_deps,
+                            emit,
                         )
                         outcomes[task_id] = TaskExecutionOutcome(
                             task=task,
@@ -197,14 +144,22 @@ class ToolScheduler:
                             spec,
                             success_outputs,
                             context,
-                            frozenset(produced),
+                            {
+                                kind: frozenset(ids)
+                                for kind, ids in produced.items()
+                            },
                         )
                     except TaskGraphError as error:
-                        self._emit_failed_before_dispatch(
-                            run_id, task, spec, error, emit
+                        emit_failed_before_dispatch(
+                            self._database,
+                            run_id,
+                            task,
+                            spec,
+                            error,
+                            emit,
                         )
                         outcomes[task_id] = TaskExecutionOutcome(
-                            task=task, status="FAILED", error=_error_from_graph(error)
+                            task=task, status="FAILED", error=error_from_graph(error)
                         )
                         blocked.add(task_id)
                         del pending[task_id]
@@ -228,9 +183,6 @@ class ToolScheduler:
                 if cancel_event.is_set():
                     continue
                 if not running:
-                    if pending:
-                        # 理论上拓扑顺序下不会留下无法就绪的任务；保守地停止派发。
-                        break
                     break
                 cancel_wait = asyncio.create_task(cancel_event.wait())
                 done, _pending = await asyncio.wait(
@@ -243,18 +195,37 @@ class ToolScheduler:
                     task_id = running.pop(task_obj)
                     try:
                         outcome = task_obj.result()
-                    except Exception:
-                        outcome = TaskExecutionOutcome(
-                            task=pending.get(task_id, ordered[order.index(task_id)]),
-                            status="FAILED",
-                            error=error_for("TOOL_EXECUTION_FAILED"),
+                    except Exception as exc:
+                        error_type = type(exc).__name__
+                        task = by_id[task_id]
+                        spec = specs[task_id]
+                        log_task_failure(run_id, task_id, spec.name, error_type)
+                        failure = error_for("TOOL_EXECUTION_FAILED")
+                        emit_unexpected_failure(
+                            self._database,
+                            run_id,
+                            task,
+                            spec,
+                            failure,
+                            error_type,
+                            emit,
                         )
+                        outcomes[task_id] = TaskExecutionOutcome(
+                            task=task,
+                            status="FAILED",
+                            error=failure,
+                            error_type=error_type,
+                        )
+                        blocked.add(task_id)
+                        continue
                     if outcome is None:
                         continue
                     outcomes[task_id] = outcome
                     if outcome.status == "COMPLETED" and outcome.result is not None:
                         success_outputs[task_id] = outcome.result
-                        produced.update(extract_produced_ids(outcome.result))
+                        for kind, ids in extract_produced_ids(outcome.result).items():
+                            if ids:
+                                produced.setdefault(kind, set()).update(ids)
                     else:
                         blocked.add(task_id)
         finally:
@@ -277,7 +248,7 @@ class ToolScheduler:
         spec: ToolSpec,
         outputs: Mapping[str, BaseModel],
         context: AgentContext,
-        produced: frozenset[uuid.UUID],
+        produced: Mapping[str, frozenset[uuid.UUID]],
     ) -> BaseModel:
         bound = bind_task_params(task.params, task_id=task.task_id, outputs=outputs)
         try:
@@ -296,48 +267,6 @@ class ToolScheduler:
         )
         return validated
 
-    def _emit_skipped(
-        self,
-        run_id: uuid.UUID,
-        task: TaskDefinition,
-        spec: ToolSpec,
-        blocked_by: tuple[str, ...],
-        emit: EmitCallback,
-    ) -> None:
-        error = error_for("DEPENDENCY_FAILED")
-        payload = {
-            **_base_payload(task, spec),
-            "blocked_by": list(blocked_by),
-            "error": error.to_payload(),
-        }
-        emit("task.skipped", payload)
-        summary = RedactedSummary(
-            status="SKIPPED",
-            error_code=error.code,
-            blocked_by=list(blocked_by),
-        )
-        record_terminal_task_execution(
-            self._database, run_id, task=task, summary=summary
-        )
-
-    def _emit_failed_before_dispatch(
-        self,
-        run_id: uuid.UUID,
-        task: TaskDefinition,
-        spec: ToolSpec,
-        error: TaskGraphError,
-        emit: EmitCallback,
-    ) -> None:
-        payload = {
-            **_base_payload(task, spec),
-            "error": error.to_error_payload(),
-        }
-        emit("task.failed", payload)
-        summary = RedactedSummary(status="FAILED", error_code=error.code)
-        record_terminal_task_execution(
-            self._database, run_id, task=task, summary=summary
-        )
-
     async def _acquire(self, permit: Any, cancel_event: asyncio.Event) -> bool:
         acquire_task: asyncio.Task[Any] = asyncio.create_task(permit.acquire())
         cancel_task = asyncio.create_task(cancel_event.wait())
@@ -354,7 +283,7 @@ class ToolScheduler:
                 cancel_task.cancel()
                 await asyncio.gather(cancel_task, return_exceptions=True)
                 if cancel_event.is_set():
-                    _release(permit)
+                    release(permit)
                     return False
                 return True
             acquire_task.cancel()
@@ -387,10 +316,35 @@ class ToolScheduler:
         try:
             if cancel_event.is_set():
                 return None
-            base = _base_payload(task, spec)
+            base = base_payload(task, spec)
             started_at = time.perf_counter()
+            if not start_task_execution(self._database, run_id, task):
+                duration_ms = round((time.perf_counter() - started_at) * 1000.0, 3)
+                log_task_failure(
+                    run_id, task.task_id, spec.name, "DuplicateTaskExecution"
+                )
+                error = ErrorInfo(
+                    code="TOOL_EXECUTION_FAILED",
+                    message="任务执行记录冲突，已拒绝重复执行",
+                    retryable=False,
+                )
+                emit(
+                    "task.failed",
+                    {
+                        **base,
+                        "duration_ms": duration_ms,
+                        "error": error.to_payload(),
+                        "error_type": "DuplicateTaskExecution",
+                    },
+                )
+                return TaskExecutionOutcome(
+                    task=task,
+                    status="FAILED",
+                    duration_ms=duration_ms,
+                    error=error,
+                    error_type="DuplicateTaskExecution",
+                )
             emit("task.started", base)
-            start_task_execution(self._database, run_id, task)
             inner: asyncio.Task[BaseModel] = asyncio.create_task(
                 asyncio.to_thread(spec.handler, payload_input, context)
             )
@@ -401,7 +355,7 @@ class ToolScheduler:
 
             if cancel_wait in done and cancel_wait.result():
                 inner.cancel()
-                inner.add_done_callback(_consume_task_result)
+                inner.add_done_callback(consume_task_result)
                 await asyncio.gather(inner, return_exceptions=True)
                 duration_ms = round((time.perf_counter() - started_at) * 1000.0, 3)
                 emit("task.cancelled", {**base, "duration_ms": duration_ms})
@@ -417,17 +371,26 @@ class ToolScheduler:
 
             cancel_wait.cancel()
             await asyncio.gather(cancel_wait, return_exceptions=True)
-            output: BaseModel | None
+            output: object
+            error_type: str | None = None
             try:
                 output = inner.result()
-            except Exception:
+            except Exception as exc:
                 output = None
+                error_type = type(exc).__name__
+                log_task_failure(run_id, task.task_id, spec.name, error_type)
             duration_ms = round((time.perf_counter() - started_at) * 1000.0, 3)
-            if not isinstance(output, BaseModel):
+            if not isinstance(output, ToolResult):
                 error = error_for("TOOL_EXECUTION_FAILED")
+                resolved_error_type = error_type or "INVALID_OUTPUT"
                 emit(
                     "task.failed",
-                    {**base, "duration_ms": duration_ms, "error": error.to_payload()},
+                    {
+                        **base,
+                        "duration_ms": duration_ms,
+                        "error": error.to_payload(),
+                        "error_type": resolved_error_type,
+                    },
                 )
                 finish_task_execution(
                     self._database,
@@ -437,20 +400,22 @@ class ToolScheduler:
                         status="FAILED",
                         duration_ms=duration_ms,
                         error_code=error.code,
+                        error_type=resolved_error_type,
                     ),
                 )
                 return TaskExecutionOutcome(
-                    task=task, status="FAILED", duration_ms=duration_ms, error=error
+                    task=task,
+                    status="FAILED",
+                    duration_ms=duration_ms,
+                    error=error,
+                    error_type=resolved_error_type,
                 )
 
-            result_status = _status_value(output)
-            degraded = bool(getattr(output, "degraded", False))
-            missing = getattr(output, "missing_fields", None)
-            missing_fields = (
-                [str(item) for item in missing] if isinstance(missing, list) else []
-            )
+            result_status = status_value(output)
+            degraded = bool(output.degraded)
+            missing_fields = [str(item) for item in output.missing_fields]
             if result_status in {"FAILED", "UNAVAILABLE", "CONFLICT"}:
-                error = _error_from_tool(output)
+                error = error_from_tool(output)
                 emit(
                     "task.failed",
                     {**base, "duration_ms": duration_ms, "error": error.to_payload()},
@@ -481,7 +446,7 @@ class ToolScheduler:
                     status="COMPLETED",
                     duration_ms=duration_ms,
                     result_status=result_status,
-                    item_count=_item_count(output),
+                    item_count=item_count(output),
                     degraded=degraded,
                     missing_fields=missing_fields,
                 ),
@@ -493,16 +458,12 @@ class ToolScheduler:
                 result=output,
             )
         finally:
-            _release(permit)
+            release(permit)
 
 
-def _error_from_graph(error: TaskGraphError) -> ErrorInfo:
-    info = error_for(error.code)
-    return ErrorInfo(
-        code=error.code,
-        message=error.message or info.message,
-        retryable=info.retryable,
-    )
-
-
-__all__ = ["TaskExecutionOutcome", "ToolExecutionOutcome", "ToolScheduler"]
+__all__ = [
+    "EmitCallback",
+    "TaskExecutionOutcome",
+    "ToolExecutionOutcome",
+    "ToolScheduler",
+]

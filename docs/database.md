@@ -49,7 +49,7 @@ Q80～Q83、Q86 已确认。下表是领域表基线，列出必要字段和约�
 ### 工具执行轨迹实现补充（W05 #22，迁移 0006）
 
 - 按原契约创建 `tool_executions` 表：`id`（UUID 主键）、`run_id`（外键 `agent_runs.id`，`ON DELETE CASCADE`）、`task_id`、`tool_name`、`depends_on`（JSON 任务 ID 列表）、`status`（`RUNNING`/`COMPLETED`/`FAILED`/`SKIPPED`/`CANCELLED` 的 `CHECK`）、可空 `started_at`/`finished_at`、可空 JSON `redacted_summary`。同一执行内 `task_id` 唯一（`uq_tool_executions_run_id_task_id`），并按 `run_id` 建索引 `ix_tool_executions_run_id`。
-- `redacted_summary` 写入前经 Pydantic `RedactedSummary`（`extra="forbid"`）校验，仅保存状态、耗时、结果状态、条目数、脱敏错误码、降级标记、缺失字段与阻塞依赖，不保存原始参数、密钥、异常栈或绝对路径。被跳过的任务 `started_at` 为空、`finished_at` 非空；取消的在途任务保留已记录的 `started_at` 并把状态置为 `CANCELLED`，晚到结果不覆写。
+- `redacted_summary` 写入前经 Pydantic `RedactedSummary`（`extra="forbid"`）校验，仅保存状态、耗时、结果状态、条目数、脱敏错误码、异常类名 `error_type`、降级标记、缺失字段、阻塞依赖与 `usage`（工具任务无模型 token 时显式 `null`，不补零伪造），不保存原始参数、密钥、异常栈或绝对路径。被跳过的任务 `started_at` 为空、`finished_at` 非空；取消的在途任务保留已记录的 `started_at` 并把状态置为 `CANCELLED`，晚到结果不覆写。run 实际 token 用量仍只保存在 `agent_runs.token_usage`，通过 `RunManager.execution_trace(run_id)` 与任务轨迹一起只读核对；无新增表/列或迁移。
 - 删除会话时显式清理 `agent_runs`，由外键级联清理其 `tool_executions`；不触碰独立业务记录。本次未扩展其他表列契约。
 
 删除会话只清理其消息、状态、执行轨迹及未提交待办。已办理记录保留，解除失效会话关联；不能级联删除订单、车票及独立保存的计划。删除计划可级联删除段、区间和乘车人关联，不删除乘车人或历史订单。revision 只用于并发校验。

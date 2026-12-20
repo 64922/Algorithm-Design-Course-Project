@@ -21,7 +21,7 @@
 | `sufficiency.py` | 证据充分性规则：无证据、固定语料“开车后退票”普通限制 vs 异常情形冲突/澄清、缺字段提示 |
 | `build_index.py` | 从数据库幂等构建到 `settings.knowledge_index_dir`；先写暂存目录并回读校验，再原子替换 `current.json`；CLI 入口 |
 | `model_runtime.py` | 本地 `BgeEncoder`（bge-small-zh-v1.5，查询指令 + CLS 池化 + L2 归一化）与 `BgeReranker`（bge-reranker-base 交叉编码打分）适配；严格离线懒加载、优先 GPU、失败缓存与 CPU 回退降级；错误只带脱敏原因码 |
-| `retrieval.py` | 检索流水线：适用范围/时效过滤 → BM25 与向量各取前 10 → 无证据词元覆盖门控 → RRF → 前 6 重排 → 取前 3 → 有界关联扩展 → 调用充分性规则 → 轨迹与耗时 |
+| `retrieval.py` | 检索流水线：适用范围/时效过滤 → BM25 与向量各取前 10（阈值不截断候选）→ RRF → 无证据充分性判断（不截断候选）→ 支持时前 6 重排 → 取前 3 → 有界关联扩展 → 调用充分性规则 → 轨迹与耗时 |
 | `tool_schemas.py` | `docs/tools.md` 公共结果信封、两项工具输入/输出 Pydantic 模型（`extra="forbid"`）、Evidence/充分性/轨迹/耗时模型 |
 | `tools.py` | `KnowledgeToolService`：`search_railway_knowledge`、`get_knowledge_source`；只读访问索引与数据库 |
 | `verify_real_models.py` | 真实本地 BGE 模型单独验证 CLI（临时 SQLite + 固定语料，不参与默认离线测试） |
@@ -30,7 +30,7 @@
 
 1. **候选过滤**：数据库快照包含 `enabled=true` 且 `verified_at` 非空的文档/片段（含历史版本，保证重建幂等与不依赖构建日期）；查询时按 `Asia/Shanghai` 当日日期过滤有效文档，同一 `source_url` 只选最高版本字符串的可用版本作为代表版本（与 W03 REST 一致），再按 `category` 过滤（六类之外返回成功空结果 `NO_RESULT`）。BM25/向量都只在过滤后的候选下标中排序，因此“先过滤后各取前 10”。
 2. **中文 BM25**：查询词元来自 `resolved_query`，若传入 `conditions` 则按键名排序把“键：值”追加到检索文本（`original_query` 原样保留在结果与轨迹中，不参与拼接）。不使用未安装的 jieba/rank_bm25，不新增依赖。
-3. **向量精确检索**：构建索引用 `encoder.encode_documents` 编码 `标题 + 章节路径 + 关键词 + 正文`；查询用 `encode_queries` 加 BGE 中文检索指令 `为这个句子生成表示以用于检索相关文章：`（`query_instruction_version=bge-zh-v1.5-v1`）。构建时再次显式 L2 归一化为 float32 矩阵；查询向量也归一化后用 `matrix @ query` 本地矩阵点积（即余弦相似度），按相似度降序取前 10，起点阈值 `DEFAULT_MIN_VECTOR_SIMILARITY=0.45`。
+3. **向量精确检索**：构建索引用 `encoder.encode_documents` 编码 `标题 + 章节路径 + 关键词 + 正文`；查询用 `encode_queries` 加 BGE 中文检索指令 `为这个句子生成表示以用于检索相关文章：`（`query_instruction_version=bge-zh-v1.5-v1`）。构建时再次显式 L2 归一化为 float32 矩阵；查询向量也归一化后用 `matrix @ query` 本地矩阵点积（即余弦相似度），按相似度降序取前 10。起点阈值 `DEFAULT_MIN_VECTOR_SIMILARITY=0.45` 只作为无证据判断的充分性信号，**不作为候选过滤/截断条件**；BM25 与向量均在适用范围/时效过滤后各取前 10。
 4. **去重与 RRF**：代表版本过滤避免同来源新旧版本混入；命中列表内与合并时按片段 ID 去重；RRF 从名次 1 起按 `1/(60+rank)` 累加，`trace` 公开 `bm25`、`vector`、`rrf` 的每个名次、分数与来源名次，便于 #21 复算。
 5. **重排**：RRF 前 6 条（或实际不足 6 条）交给重排器，以 `检索文本` 为 query、`标题 + 章节路径 + 正文` 为 passage，按重排分数降序取前 3（并列按 RRF 最优名次和片段顺序）；保留重排全 6 条分数/名次轨迹。
 6. **有界关联条款扩展**：只对前 3 基础证据做**一跳**扩展，按种子名次顺序、每个种子按 `父片段（child→parent）→ related_ids（同版本交叉引用）→ 子片段（parent→children，按 position）` 顺序补齐；**全局最多新增 4 条**，不递归扩展新加入片段，不跨文档/跨版本，不重复加入已有片段。扩展证据 `rank_source=RELATED_EXPANSION`，记录 `expanded_from` 与 `expansion_reason∈{parent,related,child}`，无重排/融合名次；最终证据数最多 3+4=7 条。
@@ -39,11 +39,11 @@
    - 退票 + 开车后/已经开等表述 + 未提供晚点/停运/运行中断/自然灾害/铁路运输企业责任等异常情形：`status=NEEDS_INPUT`、`missing_fields=["conditions.refund_reason"]`；若候选中同时出现“不办理退票”等普通限制条款与“不收退票费/退还全部票款”等异常规则，则 `level=CONFLICT` 且 `conflicts` 给出具体片段 ID，否则 `level=NEEDS_CLARIFICATION`；补充 `conditions={"refund_reason":"列车晚点"}` 或等价补全条件后按正常证据返回；
    - 其余有证据：`level=SUFFICIENT`，`reasons` 明示“排名/相似度不能单独证明问题可回答”。
    - 这是针对固定官方语料与已知易混场景（普通退票 vs 异常运输情形）的**有界规则**，不宣称通用语义判断；阈值与规则后续由 #21 固定题集校准。
-8. **无证据保守门控**：真实模型验证发现“量子纠缠火星旅行是什么”虽向量全部低于阈值，BM25 仍会因“什么/旅行”等通用词返回不相关片段。因此在向量候选为空时，仅保留与问题实词二元组有实质覆盖的 BM25 命中：去掉低信息疑问/通用二元组后，要求某命中的词元覆盖率 ≥ 0.35，或命中至少 2 个词元且覆盖率 ≥ 0.2；否则丢弃 BM25 命中并按 `NO_RESULT` 处理（轨迹 `bm25=[]`）。阈值与低信息词表为起点参数，待 #21 校准。
+8. **无证据判断（只影响充分性与状态，不截断候选）**：候选轨迹始终保留过滤后 BM25 与向量各前 10，不因未校准阈值或“向量候选为空”清空 BM25 命中，也不修改 BM25 轨迹。检索完成后计算支持性信号：BM25 命中与问题实词二元组有实质覆盖（去掉低信息疑问/通用二元组后，某命中覆盖率 ≥ 0.35，或命中至少 2 个词元且覆盖率 ≥ 0.2），**或**向量候选最高相似度 ≥ 起点阈值 0.45。任一成立才进入重排与最终证据组装；否则保留 `trace.bm25/vector/rrf` 供核对，但 `items=[]`、`reranked=false`、`final_chunk_ids=[]`、`sufficiency=NONE`，工具状态 `NO_RESULT`，不伪造证据、不调用重排器。编码器缺失/设备/推理失败降级为 BM25-only 时，合法 BM25 命中仍按此规则返回候选并标 `degraded=true`；只有 BM25 亦无实质覆盖时才按 `NO_RESULT` 说明。阈值与低信息词表为起点参数，待 #21 校准。
 9. **降级**：
    - 索引缺失 / 损坏 / 与数据库指纹不一致：`UNAVAILABLE`，错误码分别为 `KNOWLEDGE_INDEX_UNAVAILABLE`、`KNOWLEDGE_INDEX_INVALID`、`KNOWLEDGE_INDEX_STALE`，`data=null`，不调用编码器/重排器，不伪造证据；
-   - 向量编码模型缺失、输出无效、推理失败或显存/设备不足：降级为仅关键词 BM25 检索，`degraded=true`，`data.degraded_reasons` 给出脱敏中文原因（不含异常原文、路径或设备细节）；
-   - 重排模型缺失、输出无效、推理失败或显存/设备不足：保留 RRF 前 3 顺序与扩展，`degraded=true`，原因如“重排模型推理失败或设备显存不足，已返回 RRF 融合结果”，`trace.reranked=false`、`trace.rerank=null`、基础证据 `rank_source=RRF_FALLBACK`、`rerank_score=null`；
+   - 向量编码模型缺失、输出无效、推理失败或显存/设备不足（仅捕获 `ModelRuntimeError` 与 `ModelOutputError`）：降级为仅关键词 BM25 检索并返回合法候选，`degraded=true`，`data.degraded_reasons` 给出脱敏中文原因（不含异常原文、路径或设备细节）；其他非模型异常不归因为模型缺失/显存不足，记录脱敏日志并明确返回 `FAILED`（`KNOWLEDGE_SEARCH_FAILED`）；
+   - 重排模型缺失、输出无效、推理失败或显存/设备不足（同样仅捕获上述已定义模型/输出错误）：保留 RRF 前 3 顺序与扩展，`degraded=true`，原因如“重排模型推理失败或设备显存不足，已返回 RRF 融合结果”，`trace.reranked=false`、`trace.rerank=null`、基础证据 `rank_source=RRF_FALLBACK`、`rerank_score=null`；其他非模型异常记录脱敏日志并明确返回 `FAILED`；
    -  GPU 优先：模型默认优先 CUDA，未检测到 CUDA 或 GPU 加载/推理失败时自动改 CPU 并带降级原因（`prefer_gpu=False` 显式 CPU 不标降级）；模型加载失败结果在实例内缓存，避免每次请求重复尝试加载；日志只记录操作与异常类名。
 
 ## 3. 索引格式、同版校验与原子切换
@@ -121,10 +121,11 @@
   - 同条多片段：第五十条父/子 5 个片段去重、父种子扩展 4 子片段（预算上限、无重复、`rank>3`、`expanded_from`）；
   - 交叉引用/父扩展：子片段补齐父条；第九十二条 `related_ids` 一跳补齐第五十条；
   - 否定条件与补全：不办理退票命中问答 3/规程 46，`original_query` 与 `resolved_query` 均保留；补全“毕业生如何购买学生优惠票”命中问答 4；
-  - 无证据：“量子纠缠”返回 `NO_RESULT`、`sufficiency=NONE`、空证据、不调用重排器；含通用词“什么/旅行”的“量子纠缠火星旅行是什么”在向量无候选时被词元覆盖门控拦截，BM25/向量/最终轨迹均为空且返回 `NO_RESULT`。
-- `test_rag_hybrid_degradation.py`（5 项）：
+  - 无证据：“量子纠缠”返回 `NO_RESULT`、`sufficiency=NONE`、空证据、不调用重排器；含通用词“什么/旅行”的“量子纠缠火星旅行是什么”保留 BM25/向量各前 10 轨迹与 RRF 轨迹，但最终 `items=[]`、`final_chunk_ids=[]`、`sufficiency=NONE`，不调用重排器并返回 `NO_RESULT`。
+- `test_rag_hybrid_degradation.py`（6 项）：
   - 退票开车后冲突/澄清：官方语料“列车已经开了还能退票吗”返回 `NEEDS_INPUT` 与 `conditions.refund_reason`；临时两文档语料验证 `level=CONFLICT` 与冲突片段 ID 对；补充“列车晚点”条件后 `SUFFICIENT` 并命中第五十一条；
-  - 设备/模型不足：编码器显存异常/模型缺失降级 BM25-only 且原因脱敏；重排失败退回 RRF 前三、`RRF_FALLBACK`、`reranked=false`、原因脱敏；CPU 回退原因保留且重排成功；
+  - 设备/模型不足：编码器 `ModelRuntimeError` 降级 BM25-only 仍返回候选且 `degraded=true`、原因脱敏；模型缺失降级且原因脱敏；重排 `ModelRuntimeError` 失败退回 RRF 前三、`RRF_FALLBACK`、`reranked=false`、原因脱敏；CPU 回退原因保留且重排成功；
+  - 非模型异常：编码器或重排器抛出非 `ModelRuntimeError`/`ModelOutputError` 的 `RuntimeError` 时记录脱敏日志（仅类名）并返回 `FAILED`，不误报为模型缺失/显存不足；
   - 只读与正文数据化：捕获 SQL 无写语句、注入式正文原样返回且数据库不变。
 - `test_rag_index.py`（6 项）：构建文件/清单/向量归一化与幂等 `unchanged`；新语料构建新 generation、旧版本保留；编码器缺失/输出形状错误/零向量/数据库来源或引用非法时构建失败且旧指针与旧文件不变、暂存清理；加载拒绝文件篡改/缺文件/坏指针；载荷校验拒绝行数、分词版本、关键词、向量未归一化/形状、交叉引用不一致；索引缺失/过期/损坏返回对应 `UNAVAILABLE` 错误且不调用编码器/重排器；CLI 注入编码器幂等构建、未迁移库与缺失模型子进程失败无异常栈且旧版保留；本地 BGE 适配器缺失模型原因码脱敏与配置默认值。
 - `test_rag_tools.py`（5 项）：输入拒绝未知字段/空值/超限并去空白、输出契约键集合；`get_knowledge_source` 精确原文/出处/版本/核验状态与父/子/related 关联条款、版本不匹配/未知 ID 返回 `NO_RESULT`；过期历史可回读且未核验文档不泄露正文；数据库不可用返回可重试 `UNAVAILABLE` 脱敏；`from_settings` 在 BGE 模型目录缺失时可控降级为 BM25 + RRF。
@@ -161,6 +162,8 @@
 - 每个有证据样本的首条证据调用 `get_knowledge_source` 均返回 `SUCCESS`（`related=0` 或 `related=2`，耗时 3.1～9.0ms），关联条款与数据库正文一致。
 - 观察：真实重排将“学生票怎么买”的第 1 名由 RRF 的问答 5 提升为问答 4，将“可以带多少香烟”的香烟条款由第 2 升至第 1，并保持退票费/改签费/否定条件题的第 1 名正确；开车后普通限制与异常情形同时暴露并触发澄清。上述仅为本票固定样例复核，不是 #21 的 30 题正式评测。
 
+> 注：第 6 节表格为 #19 验收时的真实模型原始记录。W05 代码审查修复后，候选不再按未校准阈值截断，无证据判断只影响充分性与最终证据（`trace.bm25/vector/rrf` 保留候选，`items=[]`/`NO_RESULT`）；本次修复未重新加载真实权重复跑该表，表格仅保留原验收记录。修复后的检查记录见第 8 节与 `docs/w05-review-fixes.md`。
+
 ## 7. 实际检查记录与未测项
 
 2026-12-20 在 worktree `C:\Users\33755\AppData\Local\Temp\opencode\railmind-w05-t18`，`railmind` 环境 Python 3.11.18 执行；分支已合并本地集成分支 `codex/railmind-integration` 的 `50ecc95`（T15 合并提交；`git fetch` 因网络连接被重置失败，本地集成分支已含最新提交）：
@@ -184,3 +187,11 @@
 - 真实模型仅在本机 RTX 4060 CUDA 上以 9 个固定样例复核；未在真实 GPU 上人为制造驱动故障/OOM 验证自动 CPU 回退，也未测量真实模型 CPU 推理耗时与正式预热后 P95；相关降级路径由受控假编码器/假重排器测试覆盖。真实重排器首次查询耗时含一次模型加载（约 6.6s），后续热重排约 37～123ms；编码器与重排器同时驻留 GPU 峰值约 1.27GB 分配（非最终并发驻留方案）。
 - 契约待用户知悉项：`conditions` 结构选定为自由键值字典（仅 `refund_reason` 参与充分性识别）、`degraded_reasons` 放在 `data` 而非扩大公共信封、Evidence/轨迹新增 `rank_source` 等可复现实验字段、`get_knowledge_source` 的 `rank=null` 与耗时字段、两个 BGE 模型目录配置名；无数据库迁移或表结构契约变更。
 - 全量 backend pytest 的 3 个环境前置失败（缺 `frontend/node_modules` 与 `frontend/dist`）需在具备前端构建的集成工作树复跑确认。
+
+## 8. W05 代码审查修复后检查（2026-12-21）
+
+- 恢复契约：过滤适用范围与时效后 BM25/BGE 各取前 10，未校准阈值 0.45 与无证据判断只影响充分性/状态，不截断候选；编码器降级 BM25-only 仍返回候选并标 `degraded=true`；无依据题保留轨迹但返回 `NO_RESULT`、`sufficiency=NONE` 且不伪造证据（`test_rag_hybrid_retrieval.py` 与 `test_rag_hybrid_degradation.py` 已更新/补充固定断言）。
+- 模型异常收窄：仅捕获 `ModelRuntimeError`/`ModelOutputError` 并在降级原因中脱敏；其他异常记录类名日志并返回 `FAILED`（`KNOWLEDGE_SEARCH_FAILED`），不误归因为模型缺失或显存不足。
+- 适配器去重：`model_runtime.py` 抽取共享懒加载/锁/GPU 回退/失败缓存基类，保持 `BgeEncoder`/`BgeReranker` 默认值与降级文案不变；缺失模型原因码脱敏测试保持通过。
+- 本工作树定向测试：`python -m pytest -q tests/test_rag_index.py tests/test_rag_hybrid_retrieval.py tests/test_rag_hybrid_degradation.py tests/test_rag_tools.py tests/test_knowledge_api.py tests/test_knowledge_cli.py tests/test_knowledge_database.py tests/test_knowledge_import.py tests/test_startup.py tests/test_config.py` → `73 passed in 71.60s`。
+- 契约待用户知悉项未回退亦未扩大：`conditions: dict[str,str]`、`degraded_reasons` 在 `data`、Evidence/轨迹扩展字段、`get_knowledge_source` 的 `rank=null`/耗时字段、两个 BGE 模型目录配置名，仍待用户确认。

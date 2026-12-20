@@ -202,7 +202,7 @@ def test_category_validity_and_representative_version_filter_before_ranking(
         student.data.items
     )
 
-    # 已过期文档虽在索引中，但当日不可用，不参与 BM25/向量候选，也不伪造证据。
+    # 已过期文档不参与候选；合法分类内向量仍按契约取前 10 轨迹，但不作为证据。
     expired = service.search_railway_knowledge(
         SearchRailwayKnowledgeInput(
             original_query="过期独有词是什么",
@@ -214,7 +214,8 @@ def test_category_validity_and_representative_version_filter_before_ranking(
     assert expired.data is not None
     assert expired.data.items == []
     assert expired.data.trace.bm25 == []
-    assert expired.data.trace.vector == []
+    assert 1 <= len(expired.data.trace.vector) <= 10
+    assert expired.data.trace.final_chunk_ids == []
     assert expired.data.sufficiency.level == "NONE"
     assert expired.data.original_query == "过期独有词是什么"
 
@@ -410,7 +411,7 @@ def test_no_evidence_query_returns_no_result_without_fabricating_citations(
     assert reranker.calls == []
 
 
-def test_weak_common_token_bm25_hits_are_gated_when_vector_has_no_candidate(
+def test_weak_common_token_query_keeps_top10_traces_but_is_insufficient_as_evidence(
     settings: Settings, fixed_database
 ) -> None:
     encoder = HashingEncoder()
@@ -428,8 +429,10 @@ def test_weak_common_token_bm25_hits_are_gated_when_vector_has_no_candidate(
     assert result.degraded is False
     assert result.data is not None
     assert result.data.items == []
-    assert result.data.trace.bm25 == []
-    assert result.data.trace.vector == []
+    # 候选检索仍按契约保留 BM25/向量各前 10 轨迹，无证据判断只影响充分性与最终证据。
+    assert 1 <= len(result.data.trace.bm25) <= 10
+    assert 1 <= len(result.data.trace.vector) <= 10
+    assert result.data.trace.final_chunk_ids == []
     assert result.data.sufficiency.level == "NONE"
     assert reranker.calls == []
 

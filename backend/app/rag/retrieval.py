@@ -16,7 +16,12 @@ from app.rag.bm25 import search_bm25
 from app.rag.fusion import RrfEntry, reciprocal_rank_fusion
 from app.rag.index_format import IndexChunk, IndexDocument, chunk_search_text
 from app.rag.index_store import LoadedIndex, select_eligible_indices
-from app.rag.model_runtime import ModelRuntimeError, QueryEncoder, Reranker
+from app.rag.model_runtime import (
+    ModelOutputError,
+    ModelRuntimeError,
+    QueryEncoder,
+    Reranker,
+)
 from app.rag.sufficiency import assess_sufficiency
 from app.rag.tokenization import tokenize
 from app.rag.tool_schemas import (
@@ -85,18 +90,18 @@ def passage_text(document: IndexDocument, chunk: IndexChunk) -> str:
     return f"{document.title}\n{chunk.section}\n{chunk.content}"
 
 
-def _encoder_degradation_reason(error: Exception) -> str:
+def _encoder_degradation_reason(error: ModelRuntimeError | ModelOutputError) -> str:
     if isinstance(error, ModelRuntimeError) and error.reason_code == "MODEL_MISSING":
         return "向量检索模型缺失或尚未安装，已降级为仅关键词检索"
-    if isinstance(error, ValueError):
+    if isinstance(error, ModelOutputError):
         return "向量编码输出无效，已降级为仅关键词检索"
     return "向量检索模型推理失败或设备显存不足，已降级为仅关键词检索"
 
 
-def _reranker_degradation_reason(error: Exception) -> str:
-    if isinstance(error, ValueError):
+def _reranker_degradation_reason(error: ModelRuntimeError | ModelOutputError) -> str:
+    if isinstance(error, ModelOutputError):
         return "重排模型输出无效，已返回 RRF 融合结果"
-    if isinstance(error, ModelRuntimeError) and error.reason_code == "MODEL_MISSING":
+    if error.reason_code == "MODEL_MISSING":
         return "重排模型缺失或尚未安装，已返回 RRF 融合结果"
     return "重排模型推理失败或设备显存不足，已返回 RRF 融合结果"
 
@@ -106,7 +111,6 @@ def _vector_hits(
     eligible: Sequence[int],
     query_text: str,
     encoder: QueryEncoder,
-    min_similarity: float,
     degraded_reasons: list[str],
 ) -> list[tuple[int, float]]:
     try:
@@ -118,7 +122,7 @@ def _vector_hits(
             or raw.shape[1] != dimension
             or not bool(np.all(np.isfinite(raw)))
         ):
-            raise ValueError("invalid encoder output")
+            raise ModelOutputError("invalid encoder output")
         norm = float(np.linalg.norm(raw[0].astype(np.float64)))
         if norm <= 0.0:
             hits: list[tuple[int, float]] = []
@@ -128,24 +132,23 @@ def _vector_hits(
             hits = [
                 (chunk_index, float(similarities[chunk_index]))
                 for chunk_index in eligible
-                if float(similarities[chunk_index]) >= min_similarity
             ]
             hits.sort(key=lambda item: (-item[1], item[0]))
             hits = hits[:HYBRID_TOP_K]
         _append_reason(degraded_reasons, getattr(encoder, "degraded_reason", None))
         return hits
-    except Exception as error:
+    except (ModelRuntimeError, ModelOutputError) as error:
         logger.warning("knowledge vector retrieval degraded: %s", type(error).__name__)
         _append_reason(degraded_reasons, _encoder_degradation_reason(error))
         return []
 
 
-def _lexical_evidence_is_strong(
+def _lexical_support_is_strong(
     index: LoadedIndex,
     query_tokens: Sequence[str],
     bm25_hits: Sequence[tuple[int, float]],
 ) -> bool:
-    """向量候选为空的保守门控：仅保留与问题词元有实质覆盖的 BM25 命中。"""
+    """充分性信号：问题实词二元组对 BM25 候选是否有实质覆盖。"""
 
     query_terms = {token for token in query_tokens if token not in _LOW_INFO_TOKENS}
     if not query_terms:
@@ -159,6 +162,20 @@ def _lexical_evidence_is_strong(
         if coverage >= 0.35 or (matched >= 2 and coverage >= 0.2):
             return True
     return False
+
+
+def _evidence_is_supported(
+    index: LoadedIndex,
+    query_tokens: Sequence[str],
+    bm25_hits: Sequence[tuple[int, float]],
+    vector_hits: Sequence[tuple[int, float]],
+    min_vector_similarity: float,
+) -> bool:
+    """无证据判断只影响充分性/最终状态，不截断 BM25/向量前 10 候选。"""
+
+    if _lexical_support_is_strong(index, query_tokens, bm25_hits):
+        return True
+    return any(score >= min_vector_similarity for _index, score in vector_hits)
 
 
 def _evidence(
@@ -238,19 +255,15 @@ def run_retrieval(
             eligible,
             query_text,
             encoder,
-            min_vector_similarity,
             degraded_reasons,
         )
         if eligible
         else []
     )
     vector_ms = _elapsed_ms(vector_start)
-    if (
-        bm25_hits
-        and not vector_hits
-        and not _lexical_evidence_is_strong(index, query_tokens, bm25_hits)
-    ):
-        bm25_hits = []
+    supported = _evidence_is_supported(
+        index, query_tokens, bm25_hits, vector_hits, min_vector_similarity
+    )
 
     fusion_start = time.perf_counter()
     entries = reciprocal_rank_fusion(
@@ -263,7 +276,7 @@ def run_retrieval(
     fusion_ranks = {entry.chunk_index: rank for rank, entry in enumerate(entries, start=1)}
 
     rerank_start = time.perf_counter()
-    candidates = entries[:RERANK_CANDIDATES]
+    candidates = entries[:RERANK_CANDIDATES] if supported else []
     reranked = False
     rerank_hits: list[RerankHit] | None = None
     base: list[tuple[RrfEntry, float | None, RankSource]] = []
@@ -277,11 +290,14 @@ def run_retrieval(
         ]
         try:
             raw_scores = reranker.score(query_text, passages)
-            scores = [float(score) for score in raw_scores]
+            try:
+                scores = [float(score) for score in raw_scores]
+            except (TypeError, ValueError) as error:
+                raise ModelOutputError("invalid reranker output") from error
             if len(scores) != len(candidates) or not all(
                 math.isfinite(score) for score in scores
             ):
-                raise ValueError("invalid reranker output")
+                raise ModelOutputError("invalid reranker output")
             reranked = True
             _append_reason(degraded_reasons, getattr(reranker, "degraded_reason", None))
             order = sorted(
@@ -301,7 +317,7 @@ def run_retrieval(
                 (candidates[position], scores[position], "RERANK")
                 for position in order[:FINAL_BASE_COUNT]
             ]
-        except Exception as error:
+        except (ModelRuntimeError, ModelOutputError) as error:
             logger.warning("knowledge rerank degraded: %s", type(error).__name__)
             _append_reason(degraded_reasons, _reranker_degradation_reason(error))
             reranked = False

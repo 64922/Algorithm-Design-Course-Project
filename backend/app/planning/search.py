@@ -184,6 +184,38 @@ def _evaluate_leaf(
     return evaluate_option(plan, option_segments, policy=policy)
 
 
+def _candidate_has_hard_conflict(
+    segments_by_position: Mapping[int, PlanSegment],
+    positions: list[int],
+    index: int,
+    chosen: list[list[PlanLeg]],
+    legs: list[PlanLeg],
+    *,
+    passenger_count: int,
+    policy: StationTransferPolicy,
+    check_segment: bool,
+) -> bool:
+    position = positions[index]
+    segment = segments_by_position[position]
+    if index > 0 and check_cross_segment_constraints(
+        segments_by_position[positions[index - 1]],
+        chosen[-1],
+        segment,
+        legs,
+    ):
+        return True
+    if check_segment:
+        conflicts, _pending = check_segment_constraints(
+            segment,
+            legs,
+            passenger_count=passenger_count,
+            policy=policy,
+        )
+        if conflicts:
+            return True
+    return False
+
+
 def _local_greedy_key(
     position: int,
     legs: list[PlanLeg],
@@ -273,25 +305,19 @@ def search_options(
         examined = 0
         pruned = 0
         for index, position in enumerate(positions):
-            segment = segments_by_position[position]
             viable: list[list[PlanLeg]] = []
             for legs in effective[position]:
                 examined += 1
-                if index > 0 and check_cross_segment_constraints(
-                    segments_by_position[positions[index - 1]],
-                    greedy_chosen[-1],
-                    segment,
-                    legs,
-                ):
-                    pruned += 1
-                    continue
-                conflicts, _pending = check_segment_constraints(
-                    segment,
+                if _candidate_has_hard_conflict(
+                    segments_by_position,
+                    positions,
+                    index,
+                    greedy_chosen,
                     legs,
                     passenger_count=len(plan.passengers),
                     policy=resolved_policy,
-                )
-                if conflicts:
+                    check_segment=True,
+                ):
                     pruned += 1
                     continue
                 viable.append(legs)
@@ -405,27 +431,21 @@ def search_options(
             )
             return
         position = positions[index]
-        segment = segments_by_position[position]
         for option_index, legs in enumerate(effective[position]):
             examined += 1
-            if index > 0 and check_cross_segment_constraints(
-                segments_by_position[positions[index - 1]],
-                p2_chosen[-1],
-                segment,
+            # 最后一段只在完整叶节点由 evaluate_option 复核，保留 W04 既有冲突解释输出。
+            if _candidate_has_hard_conflict(
+                segments_by_position,
+                positions,
+                index,
+                p2_chosen,
                 legs,
+                passenger_count=len(plan.passengers),
+                policy=resolved_policy,
+                check_segment=index + 1 < len(positions),
             ):
                 pruned += 1
                 continue
-            if index + 1 < len(positions):
-                conflicts, _pending = check_segment_constraints(
-                    segment,
-                    legs,
-                    passenger_count=len(plan.passengers),
-                    policy=resolved_policy,
-                )
-                if conflicts:
-                    pruned += 1
-                    continue
             p2_chosen.append(legs)
             chosen_costs[position] = costs_by_position[position][option_index]
             if _budget_prune(index + 1, chosen_costs):

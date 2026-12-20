@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import UTC, date, datetime
-from typing import Generic, TypeVar
 
 from pydantic import (
     BaseModel,
@@ -20,9 +19,10 @@ from app.railway.enums import (
     DataSource,
     LocationKind,
     SeatType,
-    ToolStatus,
     TrainType,
 )
+from app.tool_contract import ToolError as ToolError
+from app.tool_contract import ToolResult as ToolResult
 
 _TIME_PATTERN = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 _DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -55,29 +55,6 @@ _STORED_STOPS_ADAPTER: TypeAdapter[list[StoredStop]] = TypeAdapter(list[StoredSt
 
 def validate_stored_stops(raw: object) -> list[StoredStop]:
     return _STORED_STOPS_ADAPTER.validate_python(raw)
-
-
-class ToolError(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    code: str
-    message: str
-    retryable: bool
-
-
-DataT = TypeVar("DataT")
-
-
-class ToolResult(BaseModel, Generic[DataT]):
-    """docs/tools.md 约定的统一工具结果信封。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    status: ToolStatus
-    data: DataT | None = None
-    error: ToolError | None = None
-    missing_fields: list[str] = Field(default_factory=list)
-    degraded: bool = False
 
 
 class StationInfo(BaseModel):

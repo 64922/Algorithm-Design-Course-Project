@@ -13,8 +13,8 @@
 
 1. **输入绑定**：沿用既有消息/执行创建与上下文加载（用户原话、会话消息、当前状态 revision）。
 2. **语义解析**：沿用 W04 `execute_semantic_stage`；失败/降级仍继续回答；取消语义不变。
-3. **状态绑定（最小只读接缝）**：`agent/state_stage.py` 读取当前 `conversation_states`（`revision`、`slots`、`focus`、`result_refs`），不写入状态、不实现 #23 的跨轮槽位合并。确定性规划器只把 `slots`/`focus["last_semantic_parse"]` 中的 `origin`/`destination` 作为本轮缺省路线上下文（例如先查询“武汉到上海”后再说“比较周五周六票价”），本轮解析字段优先。
-4. **工具计划/校验/执行**：`agent/tool_stage.py` 调用 `DeterministicToolPlanner`（或注入的 `TaskPlanner`）生成 `TaskGraph`，由 `agent/task_graph.py` 全量静态校验，再由 `agent/tool_scheduler.py` 用 `graphlib.TopologicalSorter` + `asyncio` 调度；调用通过 `asyncio.to_thread` 移出事件循环。
+3. **状态绑定（最小只读接缝）**：`agent/state_stage.py` 用严格 Pydantic 边界模型读取当前 `conversation_states`（`revision`、`slots`、`focus`、`result_refs`），损坏字段安全降级并记录脱敏日志，不崩溃、不写入状态、不实现 #23 的跨轮槽位合并。`result_refs` 中带 `revision` 的 `plan`/`trip` 引用会在 `build_agent_context` 形成服务端绑定的 `trip_revisions`；非 UUID/非法引用忽略，冲突版本不绑定。确定性规划器只把 `slots`/`focus["last_semantic_parse"]` 中的 `origin`/`destination` 作为本轮缺省路线上下文（例如先查询“武汉到上海”后再说“比较周五周六票价”），本轮解析字段优先。
+4. **工具计划/校验/执行**：`agent/tool_stage.py` 调用 `DeterministicToolPlanner`（或注入的 `TaskPlanner`）生成 `TaskGraph`，由 `agent/task_graph.py` + `task_graph_scope.py` 全量静态校验（对象归属按类型隔离上游产出，嵌套 `plan.revision` 等对象版本必须匹配服务端绑定版本，无绑定即拒绝），再由 `agent/tool_scheduler.py` 用 `graphlib.TopologicalSorter` + `asyncio` 调度；调用通过 `asyncio.to_thread` 移出事件循环。
 5. **回答生成**：工具结果上下文（有界、脱敏，位于语义标记之前，兼容 W04 `_semantic_payload` 解析）与语义上下文一起进入原 `SYSTEM_INSTRUCTION` 系统消息；无工具时不额外注入。模型仍由原 DeepSeek 流式入口生成回答。
 6. **持久化记录**：沿用消息/助手消息/状态保存；`tool_executions` 短事务记录开始、终态与脱敏摘要；SSE 任务事件与数据库轨迹来自同一 `TaskExecutionOutcome` 结构。
 
@@ -29,10 +29,12 @@
 | `tool_planner.py` | 确定性规划器：仅从 `ParseResult` + 最小状态绑定生成任务图，不调用额外模型 |
 | `state_stage.py` | 只读状态绑定接缝 |
 | `tool_context.py` | 有界脱敏工具结果上下文、拒绝计划说明 |
-| `tool_stage.py` | 工具阶段编排与异常降级，不新增执行器 |
-| `execution_store.py` / `models.py` | `tool_executions` ORM、短事务读写、脱敏摘要 `RedactedSummary` |
-| `manager.py` / `main.py` | 接入工具阶段；`create_app` 可选注入 `tool_registry`/`tool_planner`/`max_read_concurrency`；`RunManager.tool_executions(run_id)` 只读轨迹 |
-| `errors.py` | 新增脱敏工具/图校验错误码（中文消息） |
+| `tool_stage.py` | 工具阶段编排与异常区分（计划拒绝 / 依赖不可用 `TOOL_DEPENDENCY_UNAVAILABLE` / 非预期失败 `TOOL_EXECUTION_FAILED`），脱敏日志，不新增执行器 |
+| `task_graph_scope.py` / `task_errors.py` | 对象按类型授权、上游产出按类型提取、嵌套对象 revision 绑定校验与共享图错误 |
+| `execution_store.py` / `models.py` | `tool_executions` ORM、短事务读写、脱敏摘要 `RedactedSummary`（含 `usage`、`error_type`） |
+| `manager.py` / `manager_lifecycle.py` / `main.py` | 接入工具阶段；`create_app` 可选注入 `tool_registry`/`tool_planner`/`max_read_concurrency`；`RunManager.tool_executions(run_id)` 与 `RunManager.execution_trace(run_id)` 只读脱敏轨迹；`set_tool_registry` 保留构造时并发配置 |
+| `tool_outcome.py` / `primitives.py` | 任务结果结构、事件/错误辅助与共用 UUID 解析 |
+| `errors.py` | 新增脱敏工具/图校验错误码（中文消息），含依赖不可用 `TOOL_DEPENDENCY_UNAVAILABLE` |
 
 迁移 0006：`backend/migrations/versions/0006_tool_executions.py`（`down_revision="0005_trips_passengers"`），创建 `tool_executions` 表、`(run_id, task_id)` 唯一约束、`run_id` 索引、`agent_runs.id` 外键 `ON DELETE CASCADE`、状态 CHECK。`migrations/env.py`、`main.py`、`core/startup.py` 均已注册模型；`docs/database.md` 已补充实现说明。
 
@@ -69,19 +71,20 @@
 
 ## 4. DAG 校验、并发、失败与取消
 
-- 静态全量校验在任何派发前完成：唯一 `task_id`、未知字段（Pydantic `extra="forbid"` 与顶层字段检查）、未知工具、不可用工具、重复任务 ID、缺失依赖、环路（`graphlib.TopologicalSorter`/`CycleError`）、未声明依赖引用、非法引用语法、禁止的上下文参数（`conversation_id`/`run_id`/`user_id`/`authorized`/`confirmation`/`source` 等）、越权对象（trip/order/ticket/candidate/option/passenger 不在服务端允许集合/上游产物集合）与失效 `revision`。
-- 依赖引用语法严格为 `${outputs.<task_id>.<字段路径>}`（整串匹配）；上游完成后解析 JSON 路径并再次用下游 Pydantic 输入模型校验，再做范围/版本校验；绑定或校验失败仅标记该任务 `task.failed`（不派发 handler），传递依赖项 `task.skipped`，独立任务继续。
+- 静态全量校验在任何派发前完成：唯一 `task_id`、未知字段（Pydantic `extra="forbid"` 与顶层字段检查）、未知工具、不可用工具、重复任务 ID、缺失依赖、环路（`graphlib.TopologicalSorter`/`CycleError`）、未声明依赖引用、非法引用语法、禁止的上下文参数（`conversation_id`/`run_id`/`user_id`/`authorized`/`confirmation`/`source` 等）、越权对象（trip/order/ticket/candidate/option/passenger 不在该对象种类的服务端允许集合/同类型上游产物集合）与失效 `revision`。上游产出 ID 按对象类型严格建模，`trip` ID 不能被冒充为 `candidate`/`ticket` 等跨类型使用；`plan` 嵌套对象校验 `plan.id` 归属与 `plan.revision`，必须匹配服务端绑定的当前版本，未绑定上下文（含仅与 `state_revision` 数字相同的伪造版本）一律以 `REVISION_CONFLICT` 拒绝，不静默接受。
+- 依赖引用语法严格为 `${outputs.<task_id>.<字段路径>}`（整串匹配）；上游完成后解析 JSON 路径并再次用下游 Pydantic 输入模型校验，再做按类型范围/版本校验；绑定或校验失败仅标记该任务 `task.failed`（不派发 handler），传递依赖项 `task.skipped`，独立任务继续。
 - 只有待所有依赖成功才开始下游；`emit` 发出的事件与 `tool_executions` 记录使用同一终态/耗时/错误结构。独立只读任务由 `asyncio.Semaphore(max_read_concurrency)`（默认 4，可配置）限量并发；写任务由 `asyncio.Lock` 串行并在派发前复核版本。
 - 前置任务失败（工具返回 `FAILED`/`UNAVAILABLE`/`CONFLICT` 或 handler 抛异常）只跳过其传递依赖项（`task.skipped` 携带 `task_id`、`tool`、`display_text`、`depends_on`、`blocked_by`、脱敏错误），独立任务结果保留；回答生成收到可用结果 + 失败/跳过/降级信息。
-- 取消：`cancel_event` 置位后不再派发等待中的任务；在途任务取消等待并写 `task.cancelled` 与轨迹 `CANCELLED`；同步线程晚到结果被丢弃，不写事件、不覆盖轨迹、不调用回答模型；由既有 `RunManager` 走唯一 `run.cancelled` 终态。
+- 取消：`cancel_event` 置位后不再派发等待中的任务；在途任务取消等待并写 `task.cancelled` 与轨迹 `CANCELLED`；等待信号量尚未开始的任务按“停止后不再派发”保持未派发（不写事件或轨迹）；同步线程晚到结果被丢弃，不写事件、不覆盖轨迹、不调用回答模型；由既有 `RunManager` 走唯一 `run.cancelled` 终态。
 - 无工具/澄清轮完全保持既有事件序列与 `answer_generation` 任务 payload（`{"task_id":"answer_generation","tool":"deepseek_chat","display_text":"生成回复"}`），不写入 `tool_executions`；`GET /api/runs/{id}` 响应字段集合未改动。
 
 ## 5. 事件与脱敏轨迹
 
-- 工具任务事件：`task.started` 携带 `task_id`、`tool`、`display_text`、`depends_on`；`task.completed` 增加实测 `duration_ms`；`task.failed` 增加 `duration_ms`（已派发时）与脱敏 `error{code,message,retryable}`；`task.skipped` 增加 `blocked_by` 与 `DEPENDENCY_FAILED` 错误；`task.cancelled` 增加 `duration_ms`。
-- `tool_executions` 开始/结束均为短事务，不跨工具调用或模型生成持有写事务；路径列：`run_id`、`task_id`、`tool_name`、`depends_on`、`status`、`started_at`、`finished_at`、`redacted_summary`。`redacted_summary` 经 `RedactedSummary` 校验，只含状态、耗时、结果状态、条目数、错误码、降级标记、缺失字段、阻塞依赖，不含原始参数、密钥、异常栈或绝对路径。
-- 工具结果上下文（最多约 6000 字符）只含任务状态、耗时、脱敏错误与有界领域输出，置于语义标记之前；包含失败/跳过/降级说明。Token 用量沿用既有 `AgentRun.token_usage`/回答事件，缺失为 `null`，不伪造。
-- `RunManager.tool_executions(run_id)` 与 `execution_store.list_tool_executions` 提供只读脱敏轨迹供测试/后续实验室消费；未新增 REST 字段，避免破坏现有响应断言。
+- 工具任务事件：`task.started` 携带 `task_id`、`tool`、`display_text`、`depends_on`、`usage`（工具任务无模型 token 时显式为 `null`，不伪造）；`task.completed` 增加实测 `duration_ms`；`task.failed` 增加 `duration_ms`（已派发时）、脱敏 `error{code,message,retryable}` 与可诊断 `error_type`（仅异常类名/`INVALID_OUTPUT`/`DuplicateTaskExecution`）；`task.skipped` 增加 `blocked_by` 与 `DEPENDENCY_FAILED` 错误；`task.cancelled` 增加 `duration_ms`。答案任务 `answer_generation` 的 payload 保持既有字段与无工具轮事件序列不变。
+- `tool_executions` 开始/结束均为短事务，不跨工具调用或模型生成持有写事务；路径列：`run_id`、`task_id`、`tool_name`、`depends_on`、`status`、`started_at`、`finished_at`、`redacted_summary`。`redacted_summary` 经 `RedactedSummary` 校验，只含状态、耗时、结果状态、条目数、错误码、异常类名 `error_type`、降级标记、缺失字段、阻塞依赖与 `usage`（缺失为 `null`），不含原始参数、密钥、异常栈或绝对路径。`start_task_execution` 遇唯一约束冲突时记录脱敏日志并返回 `False`，调度器据此使任务明确失败而不派发 handler。
+- 工具结果上下文（最多约 6000 字符）只含任务状态、耗时、脱敏错误与有界领域输出，置于语义标记之前；包含失败/跳过/降级说明。实际 token 用量与 `AgentRun.token_usage` 同源：`RunManager.execution_trace(run_id)` 返回该 run 的实际 `token_usage` 与各任务脱敏记录（任务 `usage` 缺失为 `null`，不补零），`RunManager.tool_executions(run_id)` 保持只读任务列表；无用量时字段保持 `null`，不伪造。
+- 异常与日志：工具 handler 异常或 `task_obj.result()` 异常均记录脱敏日志（仅 `run_id`/`task_id`/`tool`/错误类名等，不含参数、路径或异常文本），并在摘要与失败事件保留 `error_type`；`tool_stage` 区分计划校验拒绝（`TaskGraphError`）、依赖不可用（`TOOL_DEPENDENCY_UNAVAILABLE`）与非预期失败（`TOOL_EXECUTION_FAILED`），不把数据库读取失败伪装为参数问题。
+- `RunManager.tool_executions(run_id)`、`RunManager.execution_trace(run_id)` 与 `execution_store.list_tool_executions` 提供只读脱敏轨迹供测试/后续实验室消费；未新增 REST 字段，避免破坏现有响应断言。
 - 删除会话时 `agent_runs` 清理并通过外键级联删除其 `tool_executions`（已由接口测试验证）。
 
 ## 6. 自动化测试与真实检查结果
@@ -116,3 +119,4 @@
 - **`get_knowledge_source` 自动调度**：仅注册并在测试中直接验证可用；确定性规划器当前不自动派发二跳原文读取（检索证据已含原文），留待 #20 引用与追问接线。
 - **前端与完整仓库检查**：未改动 `frontend/`，因此未重跑前端 ESLint/TypeScript/Vitest/Vite 构建/Playwright 视觉回归；`scripts/check.ps1` 的整体前端阶段未在本工作树执行。临时 junction 仅用于让既有后端测试通过，不进入提交。
 - **网络操作**：`git fetch` 超时失败；合并使用本地已存在的集成分支最新提交 `f826edd`（主代理通知的 tip），未推送、未合并进集成分支或 main。
+- **W05 代码审查修复**：逐项修复、真实测试命令结果与待用户确认项见 `docs/w05-review-fixes.md`；测试文件按职责拆分为 `test_runs_tools.py`、`test_runs_tools_policy_cancel.py`、`test_runs_tools_trace.py`、`test_tool_scheduler.py`、`test_tool_scheduler_failures.py`、`test_tool_scheduler_store.py`、`test_tools_review_hardening.py`（共享 `tools_api_support.py`/`scheduler_test_support.py`），所有生产与测试文件均 ≤500 行。

@@ -4,40 +4,13 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from enum import StrEnum
-from typing import Generic, Literal, TypeVar
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-
-class ToolStatus(StrEnum):
-    SUCCESS = "SUCCESS"
-    NO_RESULT = "NO_RESULT"
-    NEEDS_INPUT = "NEEDS_INPUT"
-    UNAVAILABLE = "UNAVAILABLE"
-    CONFLICT = "CONFLICT"
-    FAILED = "FAILED"
-
-
-class ToolError(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    code: str
-    message: str
-    retryable: bool
-
-
-DataT = TypeVar("DataT")
-
-
-class ToolResult(BaseModel, Generic[DataT]):
-    model_config = ConfigDict(extra="forbid")
-
-    status: ToolStatus
-    data: DataT | None = None
-    error: ToolError | None = None
-    missing_fields: list[str] = Field(default_factory=list)
-    degraded: bool = False
+from app.tool_contract import ToolError as ToolError
+from app.tool_contract import ToolResult as ToolResult
+from app.tool_contract import ToolStatus as ToolStatus
 
 
 class SearchRailwayKnowledgeInput(BaseModel):

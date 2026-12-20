@@ -177,9 +177,7 @@ def test_encoder_failure_or_missing_model_degrades_to_bm25_with_sanitized_reason
     reranker = WeightedReranker([("哪些情况不办理退票", 10.0)])
     build_knowledge_index(fixed_database, settings.knowledge_index_dir, encoder)
 
-    failing = HashingEncoder(
-        fail=RuntimeError("CUDA out of memory at C:\\Users\\secret\\model.bin")
-    )
+    failing = HashingEncoder(fail=ModelRuntimeError("MODEL_INFERENCE_FAILED"))
     service = _service(settings, fixed_database, failing, reranker)
     result = service.search_railway_knowledge(
         SearchRailwayKnowledgeInput(
@@ -195,7 +193,8 @@ def test_encoder_failure_or_missing_model_degrades_to_bm25_with_sanitized_reason
     assert "降级" in reason_text
     assert "CUDA" not in reason_text and "secret" not in reason_text and "C:\\" not in reason_text
     assert result.data.trace.vector == []
-    assert result.data.trace.bm25
+    assert 1 <= len(result.data.trace.bm25) <= 10
+    assert result.data.items
     assert "不办理退票" in result.data.items[0].content
 
     missing = HashingEncoder(fail=ModelRuntimeError("MODEL_MISSING"))
@@ -230,9 +229,7 @@ def test_reranker_failure_returns_rrf_order_degraded_and_sanitized_reason(
     encoder = HashingEncoder()
     build_knowledge_index(fixed_database, settings.knowledge_index_dir, encoder)
 
-    failing = WeightedReranker(
-        fail=RuntimeError("CUDA out of memory at C:\\Users\\secret\\reranker.bin")
-    )
+    failing = WeightedReranker(fail=ModelRuntimeError("MODEL_INFERENCE_FAILED"))
     service = _service(settings, fixed_database, encoder, failing)
     result = service.search_railway_knowledge(
         SearchRailwayKnowledgeInput(
@@ -273,6 +270,51 @@ def test_reranker_failure_returns_rrf_order_degraded_and_sanitized_reason(
     assert "GPU 推理失败或显存不足" in " ".join(ok.data.degraded_reasons)
     assert ok.data.trace.reranked is True
     assert ok.data.items[0].rank_source == "RERANK"
+
+
+def test_unexpected_retrieval_exception_fails_clearly_without_model_misattribution(
+    settings: Settings, fixed_database, caplog: pytest.LogCaptureFixture
+) -> None:
+    encoder = HashingEncoder()
+    reranker = WeightedReranker([("不办理退票", 10.0)])
+    build_knowledge_index(fixed_database, settings.knowledge_index_dir, encoder)
+
+    unexpected_encoder = HashingEncoder(fail=RuntimeError("bug at C:\\secret\\enc.bin"))
+    with caplog.at_level("ERROR", logger="railmind.rag.tools"):
+        encoder_result = _service(
+            settings, fixed_database, unexpected_encoder, reranker
+        ).search_railway_knowledge(
+            SearchRailwayKnowledgeInput(
+                original_query="哪些情况不办理退票？",
+                resolved_query="哪些情况不办理退票",
+            )
+        )
+    assert encoder_result.status.value == "FAILED"
+    assert encoder_result.data is None
+    assert encoder_result.degraded is False
+    assert encoder_result.error is not None
+    assert encoder_result.error.code == "KNOWLEDGE_SEARCH_FAILED"
+    assert "显存" not in encoder_result.error.message
+    assert "缺失" not in encoder_result.error.message
+    assert "secret" not in encoder_result.error.message
+    assert any("RuntimeError" in record.getMessage() for record in caplog.records)
+    assert "secret" not in " ".join(record.getMessage() for record in caplog.records)
+
+    unexpected_reranker = WeightedReranker(fail=RuntimeError("bug at C:\\secret\\rerank.bin"))
+    reranker_result = _service(
+        settings, fixed_database, encoder, unexpected_reranker
+    ).search_railway_knowledge(
+        SearchRailwayKnowledgeInput(
+            original_query="哪些情况不办理退票？",
+            resolved_query="哪些情况不办理退票",
+        )
+    )
+    assert reranker_result.status.value == "FAILED"
+    assert reranker_result.error is not None
+    assert reranker_result.error.code == "KNOWLEDGE_SEARCH_FAILED"
+    assert "RRF" not in reranker_result.error.message
+    assert "显存" not in reranker_result.error.message
+    assert "secret" not in reranker_result.error.message
 
 
 def test_retrieval_content_is_literal_data_and_tools_only_issue_read_queries(

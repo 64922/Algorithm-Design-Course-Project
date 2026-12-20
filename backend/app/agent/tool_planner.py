@@ -97,12 +97,11 @@ def _snapshot_fields(binding: ConversationBinding) -> dict[str, object]:
     if not isinstance(fields, list):
         return values
     for item in fields:
-        if (
-            isinstance(item, dict)
-            and isinstance(item.get("field"), str)
-            and "value" in item
-        ):
-            values[item["field"]] = item["value"]
+        if not isinstance(item, dict) or "value" not in item:
+            continue
+        field_name = item.get("field")
+        if isinstance(field_name, str):
+            values[field_name] = item["value"]
     return values
 
 
