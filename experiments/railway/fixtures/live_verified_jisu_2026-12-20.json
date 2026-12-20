@@ -1,0 +1,2563 @@
+{
+  "schema_version": 1,
+  "verified_at": "2026-12-20",
+  "kind": "VERIFIED_LIVE_REDACTED",
+  "note": "极速数据官方 /train/ticket 与 /train/line 已认证 live 验证的脱敏结果；请求 URL 中的 appkey 已替换为 REDACTED，响应头仅保留白名单，输出前断言凭据值未出现。仅代表 2026-12-20 当次查询，不构成实时余票或开行承诺，不写入在线库存。",
+  "provider": "jisuapi_official",
+  "status": "COMPLETED",
+  "requests_made": 10,
+  "verified": true,
+  "quota_note": "最终验证运行发出 10 次已认证调用（5 条路线 ticket + 各首条车次 line）；开发核对阶段另有 6 次调用（首次 5 次 ticket + 1 次响应结构核对），合计 16 次，均使用极速数据免费 50 次额度，未购买付费套餐。",
+  "results": [
+    {
+      "route_id": "wuhan_shanghai",
+      "endpoint": "/train/ticket",
+      "request_url": "https://api.jisuapi.com/train/ticket?appkey=REDACTED&start=%E6%AD%A6%E6%B1%89&end=%E4%B8%8A%E6%B5%B7&date=2026-12-25",
+      "http_status": 200,
+      "response_headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "response_body_snippet": "\n{\"status\":0,\"msg\":\"ok\",\"result\":{\"start\":\"武汉\",\"end\":\"上海\",\"date\":\"2026-12-25\",\"list\":[{\"trainno\":\"G2368\",\"trainno12306\":\"39000G236801\",\"type\":\"G\",\"typename\":\"高铁\",\"isend\":1,\"station\":\"汉口\",\"endstation\":\"上海虹桥\",\"sequenceno\":1,\"departuretime\":\"07:38\",\"arrivaltime\":\"13:02\",\"costtime\":\"5小时24分\",\"day\":1,\"departstation\":\"汉口\",\"terminalstation\":\"上海虹桥\",\"departstationcode\":\"HKN\",\"terminalstationcode\":\"AOH\",\"stationcode\":\"HKN\",\"endstationcode\":\"AOH\",\"canbuy\":\"Y\",\"startdate\":\"20261225\",\"numgr\":\"-\",\"numqt\":\"-\",\"",
+      "classification": {
+        "category": "OK",
+        "retryable": false,
+        "code": null,
+        "message": "ok"
+      },
+      "train_count": 60,
+      "sample": {
+        "raw_field_names": [
+          "arrivaltime",
+          "canbuy",
+          "costtime",
+          "day",
+          "departstation",
+          "departstationcode",
+          "departuretime",
+          "endstation",
+          "endstationcode",
+          "isend",
+          "numed",
+          "numgr",
+          "numqt",
+          "numrw",
+          "numrz",
+          "numsw",
+          "numtd",
+          "numwz",
+          "numyd",
+          "numyw",
+          "numyz",
+          "pricebxyw",
+          "pricedgnz",
+          "pricedw",
+          "pricedw1",
+          "pricedw2",
+          "priceed",
+          "priceedbx",
+          "priceedrw",
+          "priceedw",
+          "priceedw1",
+          "priceedw2",
+          "priceedw3",
+          "priceerrb",
+          "pricegjdw",
+          "pricegr",
+          "pricegr1",
+          "pricegr2",
+          "pricehbrw",
+          "pricehbrz",
+          "pricehbyw",
+          "pricehbyz",
+          "priceqt",
+          "pricerw",
+          "pricerw1",
+          "pricerw2",
+          "pricerz",
+          "pricesw",
+          "pricetd",
+          "pricetdrz",
+          "pricewz",
+          "priceyd",
+          "priceydrw",
+          "priceydw",
+          "priceydw1",
+          "priceydw2",
+          "priceyrrb",
+          "priceyrrb1",
+          "priceyrrb2",
+          "priceyw",
+          "priceyw1",
+          "priceyw2",
+          "priceyw3",
+          "priceyxyd",
+          "priceyz",
+          "sequenceno",
+          "startdate",
+          "station",
+          "stationcode",
+          "terminalstation",
+          "terminalstationcode",
+          "trainno",
+          "trainno12306",
+          "type",
+          "typename"
+        ],
+        "mapped_first_train": {
+          "provider": "jisuapi",
+          "train_no": "G2368",
+          "train_type": "G",
+          "departure_station": "汉口",
+          "arrival_station": "上海虹桥",
+          "origin_station": "汉口",
+          "terminal_station": "上海虹桥",
+          "departure_station_code": "HKN",
+          "arrival_station_code": "AOH",
+          "origin_station_code": "HKN",
+          "terminal_station_code": "AOH",
+          "departure_time": "07:38",
+          "arrival_time": "13:02",
+          "duration_minutes": 324,
+          "day": 1,
+          "distance_km": null,
+          "sequence_no": 1,
+          "is_terminal": 1,
+          "start_date": "20261225",
+          "seat_classes": {
+            "商务座": {
+              "price_fen": 114500,
+              "price_variants_fen": {
+                "pricesw": 114500
+              },
+              "availability": {
+                "status": "COUNT",
+                "available": true,
+                "remaining": 5,
+                "raw": "5"
+              },
+              "availability_variants": {
+                "numsw": {
+                  "status": "COUNT",
+                  "available": true,
+                  "remaining": 5,
+                  "raw": "5"
+                }
+              }
+            },
+            "特等座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricetd": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numtd": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "一等座": {
+              "price_fen": 59300,
+              "price_variants_fen": {
+                "priceyd": 59300
+              },
+              "availability": {
+                "status": "COUNT",
+                "available": true,
+                "remaining": 11,
+                "raw": "11"
+              },
+              "availability_variants": {
+                "numyd": {
+                  "status": "COUNT",
+                  "available": true,
+                  "remaining": 11,
+                  "raw": "11"
+                }
+              }
+            },
+            "二等座": {
+              "price_fen": 37100,
+              "price_variants_fen": {
+                "priceed": 37100
+              },
+              "availability": {
+                "status": "YES_UNKNOWN_COUNT",
+                "available": true,
+                "remaining": null,
+                "raw": "有"
+              },
+              "availability_variants": {
+                "numed": {
+                  "status": "YES_UNKNOWN_COUNT",
+                  "available": true,
+                  "remaining": null,
+                  "raw": "有"
+                }
+              }
+            },
+            "软座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricerz": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numrz": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "硬座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceyz": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numyz": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "高级软卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricegr1": null,
+                "pricegr2": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numgr": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "软卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricerw1": null,
+                "pricerw2": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numrw": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "硬卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceyw1": null,
+                "priceyw2": null,
+                "priceyw3": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numyw": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "动卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricedw": null
+              },
+              "availability": {
+                "status": "UNKNOWN",
+                "available": null,
+                "remaining": null,
+                "raw": null
+              },
+              "availability_variants": null
+            },
+            "高级动卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricedw1": null
+              },
+              "availability": {
+                "status": "UNKNOWN",
+                "available": null,
+                "remaining": null,
+                "raw": null
+              },
+              "availability_variants": null
+            },
+            "无座": {
+              "price_fen": 37100,
+              "price_variants_fen": {
+                "pricewz": 37100
+              },
+              "availability": {
+                "status": "YES_UNKNOWN_COUNT",
+                "available": true,
+                "remaining": null,
+                "raw": "有"
+              },
+              "availability_variants": {
+                "numwz": {
+                  "status": "YES_UNKNOWN_COUNT",
+                  "available": true,
+                  "remaining": null,
+                  "raw": "有"
+                }
+              }
+            },
+            "其他": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceqt": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numqt": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            }
+          },
+          "availability_verified_live": true
+        },
+        "passenger_count": 2,
+        "passenger_fit_by_seat": {
+          "商务座": "YES",
+          "特等座": "NO",
+          "一等座": "YES",
+          "二等座": "UNKNOWN",
+          "软座": "NO",
+          "硬座": "NO",
+          "高级软卧": "NO",
+          "软卧": "NO",
+          "硬卧": "NO",
+          "无座": "UNKNOWN",
+          "其他": "NO"
+        },
+        "station_codes_present_in_raw": true
+      },
+      "status": "OK",
+      "verification_issues": [],
+      "stops_check": {
+        "train_no": "G2368",
+        "request_url": "https://api.jisuapi.com/train/line?appkey=REDACTED&trainno=G2368&date=2026-12-25",
+        "http_status": 200,
+        "response_headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "response_body_snippet": "\n{\"status\":0,\"msg\":\"ok\",\"result\":{\"trainno\":\"G2368\",\"startstation\":\"汉口\",\"endstation\":\"上海虹桥\",\"type\":\"G\",\"date\":\"\",\"trainno12306\":\"\",\"typename\":\"高铁\",\"list\":[{\"sequenceno\":1,\"station\":\"汉口\",\"day\":1,\"arrivaltime\":\"----\",\"departuretime\":\"07:38\",\"stoptime\":0,\"costtime\":0,\"distance\":0,\"isend\":0,\"pricesw\":\"-\",\"pricetd\":\"-\",\"pricerz\":\"-\",\"priceyz\":\"-\",\"pricegr1\":\"-\",\"pricegr2\":\"-\",\"pricerw1\":\"-\",\"pricerw2\":\"-\",\"priceyw1\":\"-\",\"priceyw2\":\"-\",\"priceyw3\":\"-\",\"priceyd\":\"-\",\"priceed\":\"-\",\"pricewz\":\"-\",\"priceqt\"",
+        "classification": {
+          "category": "OK",
+          "retryable": false,
+          "code": null,
+          "message": "ok"
+        },
+        "stop_count": 12,
+        "stops": [
+          {
+            "sequence": 1,
+            "station": "汉口",
+            "day": 1,
+            "arrival_time": "----",
+            "departure_time": "07:38"
+          },
+          {
+            "sequence": 2,
+            "station": "红安西",
+            "day": 1,
+            "arrival_time": "08:07",
+            "departure_time": "08:09"
+          },
+          {
+            "sequence": 3,
+            "station": "麻城北",
+            "day": 1,
+            "arrival_time": "08:24",
+            "departure_time": "08:31"
+          },
+          {
+            "sequence": 4,
+            "station": "六安",
+            "day": 1,
+            "arrival_time": "09:19",
+            "departure_time": "09:22"
+          },
+          {
+            "sequence": 5,
+            "station": "合肥南",
+            "day": 1,
+            "arrival_time": "09:46",
+            "departure_time": "09:52"
+          },
+          {
+            "sequence": 6,
+            "station": "南京南",
+            "day": 1,
+            "arrival_time": "10:45",
+            "departure_time": "10:47"
+          },
+          {
+            "sequence": 7,
+            "station": "镇江",
+            "day": 1,
+            "arrival_time": "11:15",
+            "departure_time": "11:21"
+          },
+          {
+            "sequence": 8,
+            "station": "常州",
+            "day": 1,
+            "arrival_time": "11:48",
+            "departure_time": "11:51"
+          },
+          {
+            "sequence": 9,
+            "station": "无锡",
+            "day": 1,
+            "arrival_time": "12:05",
+            "departure_time": "12:07"
+          },
+          {
+            "sequence": 10,
+            "station": "苏州",
+            "day": 1,
+            "arrival_time": "12:23",
+            "departure_time": "12:25"
+          },
+          {
+            "sequence": 11,
+            "station": "昆山南",
+            "day": 1,
+            "arrival_time": "12:37",
+            "departure_time": "12:39"
+          },
+          {
+            "sequence": 12,
+            "station": "上海虹桥",
+            "day": 1,
+            "arrival_time": "13:02",
+            "departure_time": "13:02"
+          }
+        ]
+      }
+    },
+    {
+      "route_id": "beijing_shanghai",
+      "endpoint": "/train/ticket",
+      "request_url": "https://api.jisuapi.com/train/ticket?appkey=REDACTED&start=%E5%8C%97%E4%BA%AC&end=%E4%B8%8A%E6%B5%B7&date=2026-12-26",
+      "http_status": 200,
+      "response_headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "response_body_snippet": "\n{\"status\":0,\"msg\":\"ok\",\"result\":{\"start\":\"北京\",\"end\":\"上海\",\"date\":\"2026-12-26\",\"list\":[{\"trainno\":\"G531\",\"trainno12306\":\"240000G53106\",\"type\":\"G\",\"typename\":\"高铁\",\"isend\":1,\"station\":\"北京南\",\"endstation\":\"上海虹桥\",\"sequenceno\":1,\"departuretime\":\"06:08\",\"arrivaltime\":\"12:04\",\"costtime\":\"5小时56分\",\"day\":1,\"departstation\":\"北京南\",\"terminalstation\":\"上海虹桥\",\"departstationcode\":\"VNP\",\"terminalstationcode\":\"AOH\",\"stationcode\":\"VNP\",\"endstationcode\":\"AOH\",\"canbuy\":\"Y\",\"startdate\":\"20261226\",\"numgr\":\"-\",\"numqt\":\"-\",",
+      "classification": {
+        "category": "OK",
+        "retryable": false,
+        "code": null,
+        "message": "ok"
+      },
+      "train_count": 52,
+      "sample": {
+        "raw_field_names": [
+          "arrivaltime",
+          "canbuy",
+          "costtime",
+          "day",
+          "departstation",
+          "departstationcode",
+          "departuretime",
+          "endstation",
+          "endstationcode",
+          "isend",
+          "numed",
+          "numgr",
+          "numqt",
+          "numrw",
+          "numrz",
+          "numsw",
+          "numtd",
+          "numwz",
+          "numyd",
+          "numyw",
+          "numyz",
+          "pricebxyw",
+          "pricedgnz",
+          "pricedw",
+          "pricedw1",
+          "pricedw2",
+          "priceed",
+          "priceedbx",
+          "priceedrw",
+          "priceedw",
+          "priceedw1",
+          "priceedw2",
+          "priceedw3",
+          "priceerrb",
+          "pricegjdw",
+          "pricegr",
+          "pricegr1",
+          "pricegr2",
+          "pricehbrw",
+          "pricehbrz",
+          "pricehbyw",
+          "pricehbyz",
+          "priceqt",
+          "pricerw",
+          "pricerw1",
+          "pricerw2",
+          "pricerz",
+          "pricesw",
+          "pricetd",
+          "pricetdrz",
+          "pricewz",
+          "priceyd",
+          "priceydrw",
+          "priceydw",
+          "priceydw1",
+          "priceydw2",
+          "priceyrrb",
+          "priceyrrb1",
+          "priceyrrb2",
+          "priceyw",
+          "priceyw1",
+          "priceyw2",
+          "priceyw3",
+          "priceyxyd",
+          "priceyz",
+          "sequenceno",
+          "startdate",
+          "station",
+          "stationcode",
+          "terminalstation",
+          "terminalstationcode",
+          "trainno",
+          "trainno12306",
+          "type",
+          "typename"
+        ],
+        "mapped_first_train": {
+          "provider": "jisuapi",
+          "train_no": "G531",
+          "train_type": "G",
+          "departure_station": "北京南",
+          "arrival_station": "上海虹桥",
+          "origin_station": "北京南",
+          "terminal_station": "上海虹桥",
+          "departure_station_code": "VNP",
+          "arrival_station_code": "AOH",
+          "origin_station_code": "VNP",
+          "terminal_station_code": "AOH",
+          "departure_time": "06:08",
+          "arrival_time": "12:04",
+          "duration_minutes": 356,
+          "day": 1,
+          "distance_km": null,
+          "sequence_no": 1,
+          "is_terminal": 1,
+          "start_date": "20261226",
+          "seat_classes": {
+            "商务座": {
+              "price_fen": 174400,
+              "price_variants_fen": {
+                "pricesw": 174400
+              },
+              "availability": {
+                "status": "NO",
+                "available": false,
+                "remaining": 0,
+                "raw": "无"
+              },
+              "availability_variants": {
+                "numsw": {
+                  "status": "NO",
+                  "available": false,
+                  "remaining": 0,
+                  "raw": "无"
+                }
+              }
+            },
+            "特等座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricetd": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numtd": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "一等座": {
+              "price_fen": 83600,
+              "price_variants_fen": {
+                "priceyd": 83600
+              },
+              "availability": {
+                "status": "NO",
+                "available": false,
+                "remaining": 0,
+                "raw": "无"
+              },
+              "availability_variants": {
+                "numyd": {
+                  "status": "NO",
+                  "available": false,
+                  "remaining": 0,
+                  "raw": "无"
+                }
+              }
+            },
+            "二等座": {
+              "price_fen": 49800,
+              "price_variants_fen": {
+                "priceed": 49800
+              },
+              "availability": {
+                "status": "YES_UNKNOWN_COUNT",
+                "available": true,
+                "remaining": null,
+                "raw": "有"
+              },
+              "availability_variants": {
+                "numed": {
+                  "status": "YES_UNKNOWN_COUNT",
+                  "available": true,
+                  "remaining": null,
+                  "raw": "有"
+                }
+              }
+            },
+            "软座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricerz": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numrz": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "硬座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceyz": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numyz": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "高级软卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricegr1": null,
+                "pricegr2": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numgr": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "软卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricerw1": null,
+                "pricerw2": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numrw": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "硬卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceyw1": null,
+                "priceyw2": null,
+                "priceyw3": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numyw": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "动卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricedw": null
+              },
+              "availability": {
+                "status": "UNKNOWN",
+                "available": null,
+                "remaining": null,
+                "raw": null
+              },
+              "availability_variants": null
+            },
+            "高级动卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricedw1": null
+              },
+              "availability": {
+                "status": "UNKNOWN",
+                "available": null,
+                "remaining": null,
+                "raw": null
+              },
+              "availability_variants": null
+            },
+            "无座": {
+              "price_fen": 49800,
+              "price_variants_fen": {
+                "pricewz": 49800
+              },
+              "availability": {
+                "status": "NO",
+                "available": false,
+                "remaining": 0,
+                "raw": "无"
+              },
+              "availability_variants": {
+                "numwz": {
+                  "status": "NO",
+                  "available": false,
+                  "remaining": 0,
+                  "raw": "无"
+                }
+              }
+            },
+            "其他": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceqt": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numqt": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            }
+          },
+          "availability_verified_live": true
+        },
+        "passenger_count": 1,
+        "passenger_fit_by_seat": {
+          "商务座": "NO",
+          "特等座": "NO",
+          "一等座": "NO",
+          "二等座": "YES",
+          "软座": "NO",
+          "硬座": "NO",
+          "高级软卧": "NO",
+          "软卧": "NO",
+          "硬卧": "NO",
+          "无座": "NO",
+          "其他": "NO"
+        },
+        "station_codes_present_in_raw": true
+      },
+      "status": "OK",
+      "verification_issues": [],
+      "stops_check": {
+        "train_no": "G531",
+        "request_url": "https://api.jisuapi.com/train/line?appkey=REDACTED&trainno=G531&date=2026-12-26",
+        "http_status": 200,
+        "response_headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "response_body_snippet": "\n{\"status\":0,\"msg\":\"ok\",\"result\":{\"trainno\":\"G531\",\"startstation\":\"北京南\",\"endstation\":\"上海虹桥\",\"type\":\"G\",\"date\":\"\",\"trainno12306\":\"\",\"typename\":\"高铁\",\"list\":[{\"sequenceno\":1,\"station\":\"北京南\",\"day\":1,\"arrivaltime\":\"----\",\"departuretime\":\"06:08\",\"stoptime\":0,\"costtime\":0,\"distance\":0,\"isend\":0,\"pricesw\":\"-\",\"pricetd\":\"-\",\"pricerz\":\"-\",\"priceyz\":\"-\",\"pricegr1\":\"-\",\"pricegr2\":\"-\",\"pricerw1\":\"-\",\"pricerw2\":\"-\",\"priceyw1\":\"-\",\"priceyw2\":\"-\",\"priceyw3\":\"-\",\"priceyd\":\"-\",\"priceed\":\"-\",\"pricewz\":\"-\",\"priceqt",
+        "classification": {
+          "category": "OK",
+          "retryable": false,
+          "code": null,
+          "message": "ok"
+        },
+        "stop_count": 13,
+        "stops": [
+          {
+            "sequence": 1,
+            "station": "北京南",
+            "day": 1,
+            "arrival_time": "----",
+            "departure_time": "06:08"
+          },
+          {
+            "sequence": 2,
+            "station": "天津南",
+            "day": 1,
+            "arrival_time": "06:39",
+            "departure_time": "06:41"
+          },
+          {
+            "sequence": 3,
+            "station": "德州东",
+            "day": 1,
+            "arrival_time": "07:21",
+            "departure_time": "07:23"
+          },
+          {
+            "sequence": 4,
+            "station": "泰安",
+            "day": 1,
+            "arrival_time": "07:57",
+            "departure_time": "07:59"
+          },
+          {
+            "sequence": 5,
+            "station": "曲阜东",
+            "day": 1,
+            "arrival_time": "08:18",
+            "departure_time": "08:20"
+          },
+          {
+            "sequence": 6,
+            "station": "徐州东",
+            "day": 1,
+            "arrival_time": "08:55",
+            "departure_time": "08:57"
+          },
+          {
+            "sequence": 7,
+            "station": "宿州东",
+            "day": 1,
+            "arrival_time": "09:15",
+            "departure_time": "09:30"
+          },
+          {
+            "sequence": 8,
+            "station": "蚌埠南",
+            "day": 1,
+            "arrival_time": "09:52",
+            "departure_time": "09:54"
+          },
+          {
+            "sequence": 9,
+            "station": "滁州",
+            "day": 1,
+            "arrival_time": "10:21",
+            "departure_time": "10:23"
+          },
+          {
+            "sequence": 10,
+            "station": "南京南",
+            "day": 1,
+            "arrival_time": "10:42",
+            "departure_time": "10:45"
+          },
+          {
+            "sequence": 11,
+            "station": "无锡东",
+            "day": 1,
+            "arrival_time": "11:27",
+            "departure_time": "11:29"
+          },
+          {
+            "sequence": 12,
+            "station": "昆山南",
+            "day": 1,
+            "arrival_time": "11:46",
+            "departure_time": "11:48"
+          },
+          {
+            "sequence": 13,
+            "station": "上海虹桥",
+            "day": 1,
+            "arrival_time": "12:04",
+            "departure_time": "12:04"
+          }
+        ]
+      }
+    },
+    {
+      "route_id": "hangzhou_beijing",
+      "endpoint": "/train/ticket",
+      "request_url": "https://api.jisuapi.com/train/ticket?appkey=REDACTED&start=%E6%9D%AD%E5%B7%9E&end=%E5%8C%97%E4%BA%AC&date=2026-12-25",
+      "http_status": 200,
+      "response_headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "response_body_snippet": "\n{\"status\":0,\"msg\":\"ok\",\"result\":{\"start\":\"杭州\",\"end\":\"北京\",\"date\":\"2026-12-25\",\"list\":[{\"trainno\":\"G814\",\"trainno12306\":\"560000G81400\",\"type\":\"G\",\"typename\":\"高铁\",\"isend\":1,\"station\":\"杭州东\",\"endstation\":\"北京南\",\"sequenceno\":1,\"departuretime\":\"06:50\",\"arrivaltime\":\"13:07\",\"costtime\":\"6小时17分\",\"day\":1,\"departstation\":\"杭州东\",\"terminalstation\":\"北京南\",\"departstationcode\":\"HGH\",\"terminalstationcode\":\"VNP\",\"stationcode\":\"HGH\",\"endstationcode\":\"VNP\",\"canbuy\":\"Y\",\"startdate\":\"20261225\",\"numgr\":\"-\",\"numqt\":\"-\",\"n",
+      "classification": {
+        "category": "OK",
+        "retryable": false,
+        "code": null,
+        "message": "ok"
+      },
+      "train_count": 28,
+      "sample": {
+        "raw_field_names": [
+          "arrivaltime",
+          "canbuy",
+          "costtime",
+          "day",
+          "departstation",
+          "departstationcode",
+          "departuretime",
+          "endstation",
+          "endstationcode",
+          "isend",
+          "numed",
+          "numgr",
+          "numqt",
+          "numrw",
+          "numrz",
+          "numsw",
+          "numtd",
+          "numwz",
+          "numyd",
+          "numyw",
+          "numyz",
+          "pricebxyw",
+          "pricedgnz",
+          "pricedw",
+          "pricedw1",
+          "pricedw2",
+          "priceed",
+          "priceedbx",
+          "priceedrw",
+          "priceedw",
+          "priceedw1",
+          "priceedw2",
+          "priceedw3",
+          "priceerrb",
+          "pricegjdw",
+          "pricegr",
+          "pricegr1",
+          "pricegr2",
+          "pricehbrw",
+          "pricehbrz",
+          "pricehbyw",
+          "pricehbyz",
+          "priceqt",
+          "pricerw",
+          "pricerw1",
+          "pricerw2",
+          "pricerz",
+          "pricesw",
+          "pricetd",
+          "pricetdrz",
+          "pricewz",
+          "priceyd",
+          "priceydrw",
+          "priceydw",
+          "priceydw1",
+          "priceydw2",
+          "priceyrrb",
+          "priceyrrb1",
+          "priceyrrb2",
+          "priceyw",
+          "priceyw1",
+          "priceyw2",
+          "priceyw3",
+          "priceyxyd",
+          "priceyz",
+          "sequenceno",
+          "startdate",
+          "station",
+          "stationcode",
+          "terminalstation",
+          "terminalstationcode",
+          "trainno",
+          "trainno12306",
+          "type",
+          "typename"
+        ],
+        "mapped_first_train": {
+          "provider": "jisuapi",
+          "train_no": "G814",
+          "train_type": "G",
+          "departure_station": "杭州东",
+          "arrival_station": "北京南",
+          "origin_station": "杭州东",
+          "terminal_station": "北京南",
+          "departure_station_code": "HGH",
+          "arrival_station_code": "VNP",
+          "origin_station_code": "HGH",
+          "terminal_station_code": "VNP",
+          "departure_time": "06:50",
+          "arrival_time": "13:07",
+          "duration_minutes": 377,
+          "day": 1,
+          "distance_km": null,
+          "sequence_no": 1,
+          "is_terminal": 1,
+          "start_date": "20261225",
+          "seat_classes": {
+            "商务座": {
+              "price_fen": 202300,
+              "price_variants_fen": {
+                "pricesw": 202300
+              },
+              "availability": {
+                "status": "COUNT",
+                "available": true,
+                "remaining": 12,
+                "raw": "12"
+              },
+              "availability_variants": {
+                "numsw": {
+                  "status": "COUNT",
+                  "available": true,
+                  "remaining": 12,
+                  "raw": "12"
+                }
+              }
+            },
+            "特等座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricetd": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numtd": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "一等座": {
+              "price_fen": 99900,
+              "price_variants_fen": {
+                "priceyd": 99900
+              },
+              "availability": {
+                "status": "YES_UNKNOWN_COUNT",
+                "available": true,
+                "remaining": null,
+                "raw": "有"
+              },
+              "availability_variants": {
+                "numyd": {
+                  "status": "YES_UNKNOWN_COUNT",
+                  "available": true,
+                  "remaining": null,
+                  "raw": "有"
+                }
+              }
+            },
+            "二等座": {
+              "price_fen": 60100,
+              "price_variants_fen": {
+                "priceed": 60100
+              },
+              "availability": {
+                "status": "YES_UNKNOWN_COUNT",
+                "available": true,
+                "remaining": null,
+                "raw": "有"
+              },
+              "availability_variants": {
+                "numed": {
+                  "status": "YES_UNKNOWN_COUNT",
+                  "available": true,
+                  "remaining": null,
+                  "raw": "有"
+                }
+              }
+            },
+            "软座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricerz": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numrz": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "硬座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceyz": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numyz": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "高级软卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricegr1": null,
+                "pricegr2": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numgr": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "软卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricerw1": null,
+                "pricerw2": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numrw": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "硬卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceyw1": null,
+                "priceyw2": null,
+                "priceyw3": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numyw": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "动卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricedw": null
+              },
+              "availability": {
+                "status": "UNKNOWN",
+                "available": null,
+                "remaining": null,
+                "raw": null
+              },
+              "availability_variants": null
+            },
+            "高级动卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricedw1": null
+              },
+              "availability": {
+                "status": "UNKNOWN",
+                "available": null,
+                "remaining": null,
+                "raw": null
+              },
+              "availability_variants": null
+            },
+            "无座": {
+              "price_fen": 60100,
+              "price_variants_fen": {
+                "pricewz": 60100
+              },
+              "availability": {
+                "status": "YES_UNKNOWN_COUNT",
+                "available": true,
+                "remaining": null,
+                "raw": "有"
+              },
+              "availability_variants": {
+                "numwz": {
+                  "status": "YES_UNKNOWN_COUNT",
+                  "available": true,
+                  "remaining": null,
+                  "raw": "有"
+                }
+              }
+            },
+            "其他": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceqt": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numqt": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            }
+          },
+          "availability_verified_live": true
+        },
+        "passenger_count": 3,
+        "passenger_fit_by_seat": {
+          "商务座": "YES",
+          "特等座": "NO",
+          "一等座": "UNKNOWN",
+          "二等座": "UNKNOWN",
+          "软座": "NO",
+          "硬座": "NO",
+          "高级软卧": "NO",
+          "软卧": "NO",
+          "硬卧": "NO",
+          "无座": "UNKNOWN",
+          "其他": "NO"
+        },
+        "station_codes_present_in_raw": true
+      },
+      "status": "OK",
+      "verification_issues": [],
+      "stops_check": {
+        "train_no": "G814",
+        "request_url": "https://api.jisuapi.com/train/line?appkey=REDACTED&trainno=G814&date=2026-12-25",
+        "http_status": 200,
+        "response_headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "response_body_snippet": "\n{\"status\":0,\"msg\":\"ok\",\"result\":{\"trainno\":\"G814\",\"startstation\":\"杭州东\",\"endstation\":\"北京南\",\"type\":\"G\",\"date\":\"\",\"trainno12306\":\"\",\"typename\":\"高铁\",\"list\":[{\"sequenceno\":1,\"station\":\"杭州东\",\"day\":1,\"arrivaltime\":\"----\",\"departuretime\":\"06:50\",\"stoptime\":0,\"costtime\":0,\"distance\":0,\"isend\":0,\"pricesw\":\"-\",\"pricetd\":\"-\",\"pricerz\":\"-\",\"priceyz\":\"-\",\"pricegr1\":\"-\",\"pricegr2\":\"-\",\"pricerw1\":\"-\",\"pricerw2\":\"-\",\"priceyw1\":\"-\",\"priceyw2\":\"-\",\"priceyw3\":\"-\",\"priceyd\":\"-\",\"priceed\":\"-\",\"pricewz\":\"-\",\"priceqt\"",
+        "classification": {
+          "category": "OK",
+          "retryable": false,
+          "code": null,
+          "message": "ok"
+        },
+        "stop_count": 14,
+        "stops": [
+          {
+            "sequence": 1,
+            "station": "杭州东",
+            "day": 1,
+            "arrival_time": "----",
+            "departure_time": "06:50"
+          },
+          {
+            "sequence": 2,
+            "station": "德清",
+            "day": 1,
+            "arrival_time": "07:03",
+            "departure_time": "07:05"
+          },
+          {
+            "sequence": 3,
+            "station": "宜兴",
+            "day": 1,
+            "arrival_time": "07:30",
+            "departure_time": "07:32"
+          },
+          {
+            "sequence": 4,
+            "station": "溧阳",
+            "day": 1,
+            "arrival_time": "07:43",
+            "departure_time": "07:45"
+          },
+          {
+            "sequence": 5,
+            "station": "溧水",
+            "day": 1,
+            "arrival_time": "08:01",
+            "departure_time": "08:03"
+          },
+          {
+            "sequence": 6,
+            "station": "南京南",
+            "day": 1,
+            "arrival_time": "08:19",
+            "departure_time": "08:22"
+          },
+          {
+            "sequence": 7,
+            "station": "滁州",
+            "day": 1,
+            "arrival_time": "08:40",
+            "departure_time": "08:45"
+          },
+          {
+            "sequence": 8,
+            "station": "宿州东",
+            "day": 1,
+            "arrival_time": "09:31",
+            "departure_time": "09:33"
+          },
+          {
+            "sequence": 9,
+            "station": "枣庄",
+            "day": 1,
+            "arrival_time": "10:05",
+            "departure_time": "10:18"
+          },
+          {
+            "sequence": 10,
+            "station": "曲阜东",
+            "day": 1,
+            "arrival_time": "10:42",
+            "departure_time": "10:45"
+          },
+          {
+            "sequence": 11,
+            "station": "济南西",
+            "day": 1,
+            "arrival_time": "11:18",
+            "departure_time": "11:20"
+          },
+          {
+            "sequence": 12,
+            "station": "德州东",
+            "day": 1,
+            "arrival_time": "11:44",
+            "departure_time": "11:46"
+          },
+          {
+            "sequence": 13,
+            "station": "沧州西",
+            "day": 1,
+            "arrival_time": "12:12",
+            "departure_time": "12:14"
+          },
+          {
+            "sequence": 14,
+            "station": "北京南",
+            "day": 1,
+            "arrival_time": "13:07",
+            "departure_time": "13:07"
+          }
+        ]
+      }
+    },
+    {
+      "route_id": "guangzhou_shenzhen",
+      "endpoint": "/train/ticket",
+      "request_url": "https://api.jisuapi.com/train/ticket?appkey=REDACTED&start=%E5%B9%BF%E5%B7%9E&end=%E6%B7%B1%E5%9C%B3&date=2026-12-25",
+      "http_status": 200,
+      "response_headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "response_body_snippet": "\n{\"status\":0,\"msg\":\"ok\",\"result\":{\"start\":\"广州\",\"end\":\"深圳\",\"date\":\"2026-12-25\",\"list\":[{\"trainno\":\"V1231\",\"trainno12306\":\"71000V123400\",\"type\":\"V\",\"typename\":null,\"isend\":1,\"station\":\"广州\",\"endstation\":\"深圳东\",\"sequenceno\":6,\"departuretime\":\"05:31\",\"arrivaltime\":\"08:30\",\"costtime\":\"2小时59分\",\"day\":1,\"departstation\":\"湛江\",\"terminalstation\":\"深圳东\",\"departstationcode\":\"ZJZ\",\"terminalstationcode\":\"BJQ\",\"stationcode\":\"GZQ\",\"endstationcode\":\"BJQ\",\"canbuy\":\"N\",\"startdate\":\"20261224\",\"numgr\":\"-\",\"numqt\":\"-\",\"nu",
+      "classification": {
+        "category": "OK",
+        "retryable": false,
+        "code": null,
+        "message": "ok"
+      },
+      "train_count": 525,
+      "sample": {
+        "raw_field_names": [
+          "arrivaltime",
+          "canbuy",
+          "costtime",
+          "day",
+          "departstation",
+          "departstationcode",
+          "departuretime",
+          "endstation",
+          "endstationcode",
+          "isend",
+          "numed",
+          "numgr",
+          "numqt",
+          "numrw",
+          "numrz",
+          "numsw",
+          "numtd",
+          "numwz",
+          "numyd",
+          "numyw",
+          "numyz",
+          "pricebxyw",
+          "pricedgnz",
+          "pricedw",
+          "pricedw1",
+          "pricedw2",
+          "priceed",
+          "priceedbx",
+          "priceedrw",
+          "priceedw",
+          "priceedw1",
+          "priceedw2",
+          "priceedw3",
+          "priceerrb",
+          "pricegjdw",
+          "pricegr",
+          "pricegr1",
+          "pricegr2",
+          "pricehbrw",
+          "pricehbrz",
+          "pricehbyw",
+          "pricehbyz",
+          "priceqt",
+          "pricerw",
+          "pricerw1",
+          "pricerw2",
+          "pricerz",
+          "pricesw",
+          "pricetd",
+          "pricetdrz",
+          "pricewz",
+          "priceyd",
+          "priceydrw",
+          "priceydw",
+          "priceydw1",
+          "priceydw2",
+          "priceyrrb",
+          "priceyrrb1",
+          "priceyrrb2",
+          "priceyw",
+          "priceyw1",
+          "priceyw2",
+          "priceyw3",
+          "priceyxyd",
+          "priceyz",
+          "sequenceno",
+          "startdate",
+          "station",
+          "stationcode",
+          "terminalstation",
+          "terminalstationcode",
+          "trainno",
+          "trainno12306",
+          "type",
+          "typename"
+        ],
+        "mapped_first_train": {
+          "provider": "jisuapi",
+          "train_no": "V1231",
+          "train_type": "V",
+          "departure_station": "广州",
+          "arrival_station": "深圳东",
+          "origin_station": "湛江",
+          "terminal_station": "深圳东",
+          "departure_station_code": "GZQ",
+          "arrival_station_code": "BJQ",
+          "origin_station_code": "ZJZ",
+          "terminal_station_code": "BJQ",
+          "departure_time": "05:31",
+          "arrival_time": "08:30",
+          "duration_minutes": 179,
+          "day": 1,
+          "distance_km": null,
+          "sequence_no": 6,
+          "is_terminal": 1,
+          "start_date": "20261224",
+          "seat_classes": {
+            "商务座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricesw": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numsw": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "特等座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricetd": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numtd": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "一等座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceyd": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numyd": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "二等座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceed": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numed": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "软座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricerz": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numrz": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "硬座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceyz": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numyz": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "高级软卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricegr1": null,
+                "pricegr2": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numgr": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "软卧": {
+              "price_fen": 8750,
+              "price_variants_fen": {
+                "pricerw1": 8750,
+                "pricerw2": 9250
+              },
+              "availability": {
+                "status": "NO",
+                "available": false,
+                "remaining": 0,
+                "raw": "无"
+              },
+              "availability_variants": {
+                "numrw": {
+                  "status": "NO",
+                  "available": false,
+                  "remaining": 0,
+                  "raw": "无"
+                }
+              }
+            },
+            "硬卧": {
+              "price_fen": 6750,
+              "price_variants_fen": {
+                "priceyw1": 6750,
+                "priceyw2": 7250,
+                "priceyw3": 7550
+              },
+              "availability": {
+                "status": "NO",
+                "available": false,
+                "remaining": 0,
+                "raw": "无"
+              },
+              "availability_variants": {
+                "numyw": {
+                  "status": "NO",
+                  "available": false,
+                  "remaining": 0,
+                  "raw": "无"
+                }
+              }
+            },
+            "动卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricedw": null
+              },
+              "availability": {
+                "status": "UNKNOWN",
+                "available": null,
+                "remaining": null,
+                "raw": null
+              },
+              "availability_variants": null
+            },
+            "高级动卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricedw1": null
+              },
+              "availability": {
+                "status": "UNKNOWN",
+                "available": null,
+                "remaining": null,
+                "raw": null
+              },
+              "availability_variants": null
+            },
+            "无座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricewz": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numwz": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "其他": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceqt": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numqt": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            }
+          },
+          "availability_verified_live": true
+        },
+        "passenger_count": 2,
+        "passenger_fit_by_seat": {
+          "商务座": "NO",
+          "特等座": "NO",
+          "一等座": "NO",
+          "二等座": "NO",
+          "软座": "NO",
+          "硬座": "NO",
+          "高级软卧": "NO",
+          "软卧": "NO",
+          "硬卧": "NO",
+          "无座": "NO",
+          "其他": "NO"
+        },
+        "station_codes_present_in_raw": true
+      },
+      "status": "OK",
+      "verification_issues": [],
+      "stops_check": {
+        "train_no": "V1231",
+        "request_url": "https://api.jisuapi.com/train/line?appkey=REDACTED&trainno=V1231&date=2026-12-25",
+        "http_status": 200,
+        "response_headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "response_body_snippet": "\n{\"status\":0,\"msg\":\"ok\",\"result\":{\"trainno\":\"V1231\",\"startstation\":\"湛江\",\"endstation\":\"深圳东\",\"type\":\"\",\"date\":\"\",\"trainno12306\":\"\",\"typename\":null,\"list\":[{\"sequenceno\":1,\"station\":\"湛江\",\"day\":1,\"arrivaltime\":\"----\",\"departuretime\":\"21:39\",\"stoptime\":0,\"costtime\":0,\"distance\":0,\"isend\":0,\"pricesw\":\"-\",\"pricetd\":\"-\",\"pricerz\":\"-\",\"priceyz\":\"-\",\"pricegr1\":\"-\",\"pricegr2\":\"-\",\"pricerw1\":\"-\",\"pricerw2\":\"-\",\"priceyw1\":\"-\",\"priceyw2\":\"-\",\"priceyw3\":\"-\",\"priceyd\":\"-\",\"priceed\":\"-\",\"pricewz\":\"-\",\"priceqt\":\"",
+        "classification": {
+          "category": "OK",
+          "retryable": false,
+          "code": null,
+          "message": "ok"
+        },
+        "stop_count": 8,
+        "stops": [
+          {
+            "sequence": 1,
+            "station": "湛江",
+            "day": 1,
+            "arrival_time": "----",
+            "departure_time": "21:39"
+          },
+          {
+            "sequence": 2,
+            "station": "遂溪",
+            "day": 1,
+            "arrival_time": "22:00",
+            "departure_time": "22:05"
+          },
+          {
+            "sequence": 3,
+            "station": "廉江",
+            "day": 1,
+            "arrival_time": "22:24",
+            "departure_time": "22:29"
+          },
+          {
+            "sequence": 4,
+            "station": "化州",
+            "day": 1,
+            "arrival_time": "23:09",
+            "departure_time": "23:13"
+          },
+          {
+            "sequence": 5,
+            "station": "茂名西",
+            "day": 1,
+            "arrival_time": "23:34",
+            "departure_time": "23:56"
+          },
+          {
+            "sequence": 6,
+            "station": "广州",
+            "day": 2,
+            "arrival_time": "05:06",
+            "departure_time": "05:31"
+          },
+          {
+            "sequence": 7,
+            "station": "东莞",
+            "day": 2,
+            "arrival_time": "06:47",
+            "departure_time": "07:09"
+          },
+          {
+            "sequence": 8,
+            "station": "深圳东",
+            "day": 2,
+            "arrival_time": "08:30",
+            "departure_time": "08:30"
+          }
+        ]
+      }
+    },
+    {
+      "route_id": "chengdu_chongqing",
+      "endpoint": "/train/ticket",
+      "request_url": "https://api.jisuapi.com/train/ticket?appkey=REDACTED&start=%E6%88%90%E9%83%BD&end=%E9%87%8D%E5%BA%86&date=2026-12-27",
+      "http_status": 200,
+      "response_headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "response_body_snippet": "\n{\"status\":0,\"msg\":\"ok\",\"result\":{\"start\":\"成都\",\"end\":\"重庆\",\"date\":\"2026-12-27\",\"list\":[{\"trainno\":\"D3058\",\"trainno12306\":\"76000D30580D\",\"type\":\"D\",\"typename\":\"动车\",\"isend\":0,\"station\":\"成都东\",\"endstation\":\"重庆北\",\"sequenceno\":1,\"departuretime\":\"06:10\",\"arrivaltime\":\"08:34\",\"costtime\":\"2小时24分\",\"day\":1,\"departstation\":\"成都东\",\"terminalstation\":\"上海\",\"departstationcode\":\"ICW\",\"terminalstationcode\":\"SHH\",\"stationcode\":\"ICW\",\"endstationcode\":\"CUW\",\"canbuy\":\"Y\",\"startdate\":\"20261227\",\"numgr\":\"-\",\"numqt\":\"-\",\"n",
+      "classification": {
+        "category": "OK",
+        "retryable": false,
+        "code": null,
+        "message": "ok"
+      },
+      "train_count": 154,
+      "sample": {
+        "raw_field_names": [
+          "arrivaltime",
+          "canbuy",
+          "costtime",
+          "day",
+          "departstation",
+          "departstationcode",
+          "departuretime",
+          "endstation",
+          "endstationcode",
+          "isend",
+          "numed",
+          "numgr",
+          "numqt",
+          "numrw",
+          "numrz",
+          "numsw",
+          "numtd",
+          "numwz",
+          "numyd",
+          "numyw",
+          "numyz",
+          "pricebxyw",
+          "pricedgnz",
+          "pricedw",
+          "pricedw1",
+          "pricedw2",
+          "priceed",
+          "priceedbx",
+          "priceedrw",
+          "priceedw",
+          "priceedw1",
+          "priceedw2",
+          "priceedw3",
+          "priceerrb",
+          "pricegjdw",
+          "pricegr",
+          "pricegr1",
+          "pricegr2",
+          "pricehbrw",
+          "pricehbrz",
+          "pricehbyw",
+          "pricehbyz",
+          "priceqt",
+          "pricerw",
+          "pricerw1",
+          "pricerw2",
+          "pricerz",
+          "pricesw",
+          "pricetd",
+          "pricetdrz",
+          "pricewz",
+          "priceyd",
+          "priceydrw",
+          "priceydw",
+          "priceydw1",
+          "priceydw2",
+          "priceyrrb",
+          "priceyrrb1",
+          "priceyrrb2",
+          "priceyw",
+          "priceyw1",
+          "priceyw2",
+          "priceyw3",
+          "priceyxyd",
+          "priceyz",
+          "sequenceno",
+          "startdate",
+          "station",
+          "stationcode",
+          "terminalstation",
+          "terminalstationcode",
+          "trainno",
+          "trainno12306",
+          "type",
+          "typename"
+        ],
+        "mapped_first_train": {
+          "provider": "jisuapi",
+          "train_no": "D3058",
+          "train_type": "D",
+          "departure_station": "成都东",
+          "arrival_station": "重庆北",
+          "origin_station": "成都东",
+          "terminal_station": "上海",
+          "departure_station_code": "ICW",
+          "arrival_station_code": "CUW",
+          "origin_station_code": "ICW",
+          "terminal_station_code": "SHH",
+          "departure_time": "06:10",
+          "arrival_time": "08:34",
+          "duration_minutes": 144,
+          "day": 1,
+          "distance_km": null,
+          "sequence_no": 1,
+          "is_terminal": 0,
+          "start_date": "20261227",
+          "seat_classes": {
+            "商务座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricesw": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numsw": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "特等座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricetd": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numtd": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "一等座": {
+              "price_fen": 13500,
+              "price_variants_fen": {
+                "priceyd": 13500
+              },
+              "availability": {
+                "status": "YES_UNKNOWN_COUNT",
+                "available": true,
+                "remaining": null,
+                "raw": "有"
+              },
+              "availability_variants": {
+                "numyd": {
+                  "status": "YES_UNKNOWN_COUNT",
+                  "available": true,
+                  "remaining": null,
+                  "raw": "有"
+                }
+              }
+            },
+            "二等座": {
+              "price_fen": 8500,
+              "price_variants_fen": {
+                "priceed": 8500
+              },
+              "availability": {
+                "status": "YES_UNKNOWN_COUNT",
+                "available": true,
+                "remaining": null,
+                "raw": "有"
+              },
+              "availability_variants": {
+                "numed": {
+                  "status": "YES_UNKNOWN_COUNT",
+                  "available": true,
+                  "remaining": null,
+                  "raw": "有"
+                }
+              }
+            },
+            "软座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricerz": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numrz": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "硬座": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceyz": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numyz": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "高级软卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricegr1": null,
+                "pricegr2": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numgr": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "软卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricerw1": null,
+                "pricerw2": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numrw": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "硬卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceyw1": null,
+                "priceyw2": null,
+                "priceyw3": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numyw": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            },
+            "动卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricedw": null
+              },
+              "availability": {
+                "status": "UNKNOWN",
+                "available": null,
+                "remaining": null,
+                "raw": null
+              },
+              "availability_variants": null
+            },
+            "高级动卧": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "pricedw1": null
+              },
+              "availability": {
+                "status": "UNKNOWN",
+                "available": null,
+                "remaining": null,
+                "raw": null
+              },
+              "availability_variants": null
+            },
+            "无座": {
+              "price_fen": 8500,
+              "price_variants_fen": {
+                "pricewz": 8500
+              },
+              "availability": {
+                "status": "YES_UNKNOWN_COUNT",
+                "available": true,
+                "remaining": null,
+                "raw": "有"
+              },
+              "availability_variants": {
+                "numwz": {
+                  "status": "YES_UNKNOWN_COUNT",
+                  "available": true,
+                  "remaining": null,
+                  "raw": "有"
+                }
+              }
+            },
+            "其他": {
+              "price_fen": null,
+              "price_variants_fen": {
+                "priceqt": null
+              },
+              "availability": {
+                "status": "NOT_OFFERED",
+                "available": false,
+                "remaining": null,
+                "raw": "-"
+              },
+              "availability_variants": {
+                "numqt": {
+                  "status": "NOT_OFFERED",
+                  "available": false,
+                  "remaining": null,
+                  "raw": "-"
+                }
+              }
+            }
+          },
+          "availability_verified_live": true
+        },
+        "passenger_count": 5,
+        "passenger_fit_by_seat": {
+          "商务座": "NO",
+          "特等座": "NO",
+          "一等座": "UNKNOWN",
+          "二等座": "UNKNOWN",
+          "软座": "NO",
+          "硬座": "NO",
+          "高级软卧": "NO",
+          "软卧": "NO",
+          "硬卧": "NO",
+          "无座": "UNKNOWN",
+          "其他": "NO"
+        },
+        "station_codes_present_in_raw": true
+      },
+      "status": "OK",
+      "verification_issues": [],
+      "stops_check": {
+        "train_no": "D3058",
+        "request_url": "https://api.jisuapi.com/train/line?appkey=REDACTED&trainno=D3058&date=2026-12-27",
+        "http_status": 200,
+        "response_headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "response_body_snippet": "\n{\"status\":0,\"msg\":\"ok\",\"result\":{\"trainno\":\"D3058\",\"startstation\":\"成都东\",\"endstation\":\"上海\",\"type\":\"D\",\"date\":\"\",\"trainno12306\":\"\",\"typename\":\"动车\",\"list\":[{\"sequenceno\":1,\"station\":\"成都东\",\"day\":1,\"arrivaltime\":\"----\",\"departuretime\":\"06:10\",\"stoptime\":0,\"costtime\":0,\"distance\":0,\"isend\":0,\"pricesw\":\"-\",\"pricetd\":\"-\",\"pricerz\":\"-\",\"priceyz\":\"-\",\"pricegr1\":\"-\",\"pricegr2\":\"-\",\"pricerw1\":\"-\",\"pricerw2\":\"-\",\"priceyw1\":\"-\",\"priceyw2\":\"-\",\"priceyw3\":\"-\",\"priceyd\":\"-\",\"priceed\":\"-\",\"pricewz\":\"-\",\"priceqt\"",
+        "classification": {
+          "category": "OK",
+          "retryable": false,
+          "code": null,
+          "message": "ok"
+        },
+        "stop_count": 28,
+        "stops": [
+          {
+            "sequence": 1,
+            "station": "成都东",
+            "day": 1,
+            "arrival_time": "----",
+            "departure_time": "06:10"
+          },
+          {
+            "sequence": 2,
+            "station": "遂宁",
+            "day": 1,
+            "arrival_time": "07:08",
+            "departure_time": "07:13"
+          },
+          {
+            "sequence": 3,
+            "station": "潼南",
+            "day": 1,
+            "arrival_time": "07:40",
+            "departure_time": "07:43"
+          },
+          {
+            "sequence": 4,
+            "station": "合川",
+            "day": 1,
+            "arrival_time": "08:06",
+            "departure_time": "08:09"
+          },
+          {
+            "sequence": 5,
+            "station": "重庆北",
+            "day": 1,
+            "arrival_time": "08:34",
+            "departure_time": "08:38"
+          },
+          {
+            "sequence": 6,
+            "station": "涪陵北",
+            "day": 1,
+            "arrival_time": "09:16",
+            "departure_time": "09:18"
+          },
+          {
+            "sequence": 7,
+            "station": "丰都",
+            "day": 1,
+            "arrival_time": "09:37",
+            "departure_time": "09:39"
+          },
+          {
+            "sequence": 8,
+            "station": "石柱县",
+            "day": 1,
+            "arrival_time": "09:59",
+            "departure_time": "10:01"
+          },
+          {
+            "sequence": 9,
+            "station": "恩施",
+            "day": 1,
+            "arrival_time": "11:13",
+            "departure_time": "11:17"
+          },
+          {
+            "sequence": 10,
+            "station": "建始",
+            "day": 1,
+            "arrival_time": "11:40",
+            "departure_time": "11:46"
+          },
+          {
+            "sequence": 11,
+            "station": "宜昌东",
+            "day": 1,
+            "arrival_time": "13:15",
+            "departure_time": "13:20"
+          },
+          {
+            "sequence": 12,
+            "station": "枝江北",
+            "day": 1,
+            "arrival_time": "13:39",
+            "departure_time": "13:48"
+          },
+          {
+            "sequence": 13,
+            "station": "荆州",
+            "day": 1,
+            "arrival_time": "14:06",
+            "departure_time": "14:08"
+          },
+          {
+            "sequence": 14,
+            "station": "潜江",
+            "day": 1,
+            "arrival_time": "14:33",
+            "departure_time": "14:35"
+          },
+          {
+            "sequence": 15,
+            "station": "汉口",
+            "day": 1,
+            "arrival_time": "15:27",
+            "departure_time": "15:34"
+          },
+          {
+            "sequence": 16,
+            "station": "麻城北",
+            "day": 1,
+            "arrival_time": "16:13",
+            "departure_time": "16:15"
+          },
+          {
+            "sequence": 17,
+            "station": "金寨",
+            "day": 1,
+            "arrival_time": "16:47",
+            "departure_time": "17:00"
+          },
+          {
+            "sequence": 18,
+            "station": "六安",
+            "day": 1,
+            "arrival_time": "17:17",
+            "departure_time": "17:19"
+          },
+          {
+            "sequence": 19,
+            "station": "合肥南",
+            "day": 1,
+            "arrival_time": "17:44",
+            "departure_time": "17:50"
+          },
+          {
+            "sequence": 20,
+            "station": "全椒",
+            "day": 1,
+            "arrival_time": "18:25",
+            "departure_time": "18:32"
+          },
+          {
+            "sequence": 21,
+            "station": "南京南",
+            "day": 1,
+            "arrival_time": "18:53",
+            "departure_time": "18:57"
+          },
+          {
+            "sequence": 22,
+            "station": "镇江",
+            "day": 1,
+            "arrival_time": "19:25",
+            "departure_time": "19:29"
+          },
+          {
+            "sequence": 23,
+            "station": "丹阳",
+            "day": 1,
+            "arrival_time": "19:42",
+            "departure_time": "19:48"
+          },
+          {
+            "sequence": 24,
+            "station": "常州",
+            "day": 1,
+            "arrival_time": "20:03",
+            "departure_time": "20:05"
+          },
+          {
+            "sequence": 25,
+            "station": "无锡",
+            "day": 1,
+            "arrival_time": "20:21",
+            "departure_time": "20:23"
+          },
+          {
+            "sequence": 26,
+            "station": "苏州",
+            "day": 1,
+            "arrival_time": "20:39",
+            "departure_time": "20:41"
+          },
+          {
+            "sequence": 27,
+            "station": "昆山南",
+            "day": 1,
+            "arrival_time": "20:53",
+            "departure_time": "20:56"
+          },
+          {
+            "sequence": 28,
+            "station": "上海",
+            "day": 1,
+            "arrival_time": "21:19",
+            "departure_time": "21:19"
+          }
+        ]
+      }
+    }
+  ]
+}

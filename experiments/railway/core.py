@@ -251,7 +251,7 @@ def parse_availability_text(raw: Any) -> dict[str, Any]:
     s = str(raw).strip()
     if s == "":
         return {"status": "UNKNOWN", "available": None, "remaining": None, "raw": raw}
-    if s in {"--", "—"}:
+    if s in {"-", "--", "—"}:
         return {"status": "NOT_OFFERED", "available": False, "remaining": None, "raw": raw}
     if s == "无":
         return {"status": "NO", "available": False, "remaining": 0, "raw": raw}

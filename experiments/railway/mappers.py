@@ -97,11 +97,19 @@ def map_jisu_ticket_record(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def map_jisu_ticket_response(payload: dict[str, Any]) -> list[dict[str, Any]]:
+def extract_jisu_ticket_items(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """兼容官方文档示例的 result[] 与真实接口的 result.list[] 两种形态。"""
     result = payload.get("result")
-    if not isinstance(result, list):
+    items: Any = result
+    if isinstance(result, dict):
+        items = result.get("list")
+    if not isinstance(items, list):
         return []
-    return [map_jisu_ticket_record(item) for item in result if isinstance(item, dict)]
+    return [item for item in items if isinstance(item, dict)]
+
+
+def map_jisu_ticket_response(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    return [map_jisu_ticket_record(item) for item in extract_jisu_ticket_items(payload)]
 
 
 def map_jisu_station2s_record(record: dict[str, Any]) -> dict[str, Any]:

@@ -15,6 +15,7 @@
 - `fixtures/probe_targets.json`：未认证可达性探测目标（不含任何凭据）。
 - `fixtures/evidence_matrix.json`：文档声称 / 实际验证 / 未验证矩阵。
 - `fixtures/live_unauthenticated_probe_2026-12-20.json`：真实未认证探测的脱敏结果样本。
+- `fixtures/live_verified_jisu_2026-12-20.json`：极速数据官方已认证 live 验证脱敏结果（5 条路线，`verified=true`，`appkey=REDACTED`）。
 - `fixtures/samples/`：官方文档示例（`DOCUMENTED_OFFICIAL_SAMPLE`）与按商品页字段表构造的映射夹具（`SYNTHETIC_FROM_DOCUMENTED_FIELDS`，非真实响应）。
 - `tests/test_validation.py`、`tests/test_live.py`：离线自动化测试（unittest 风格，pytest 兼容，不触网）。
 

@@ -84,6 +84,36 @@ class FixtureTests(unittest.TestCase):
             self.assertTrue(result["reachable"])
             self.assertEqual(result["classification"]["category"], "AUTH_MISSING")
 
+    def test_live_verified_jisu_fixture_is_redacted_and_complete(self):
+        fixture = core.load_json("live_verified_jisu_2026-12-20.json")
+        self.assertEqual(fixture["kind"], "VERIFIED_LIVE_REDACTED")
+        self.assertEqual(fixture["provider"], "jisuapi_official")
+        self.assertEqual(fixture["status"], "COMPLETED")
+        self.assertTrue(fixture["verified"])
+        self.assertEqual(fixture["requests_made"], 10)
+        self.assertEqual(len(fixture["results"]), 5)
+        for entry in fixture["results"]:
+            self.assertEqual(entry["status"], "OK")
+            self.assertEqual(entry["http_status"], 200)
+            self.assertEqual(entry["classification"]["category"], "OK")
+            self.assertGreater(entry["train_count"], 0)
+            sample = entry["sample"]
+            self.assertTrue(sample["station_codes_present_in_raw"])
+            self.assertTrue(sample["passenger_fit_by_seat"])
+            self.assertTrue(sample["mapped_first_train"]["availability_verified_live"])
+            stops_check = entry["stops_check"]
+            self.assertEqual(stops_check["classification"]["category"], "OK")
+            self.assertGreater(stops_check["stop_count"], 0)
+            self.assertEqual(len(stops_check["stops"]), stops_check["stop_count"])
+        raw = (core.FIXTURES_DIR / "live_verified_jisu_2026-12-20.json").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("appkey=REDACTED", raw)
+        self.assertIsNone(re.search(r"appkey=(?!REDACTED)[^&\"'\s]+", raw))
+        self.assertIsNone(
+            re.search(r"Authorization:\s*APPCODE\s+(?!<appcode>)[A-Za-z0-9]{4,}", raw)
+        )
+
     def test_credential_scan_never_returns_values(self):
         secret = "fake-secret-value-xyz"
         env = {"RAILWAY_JISU_APPKEY": secret, "DEEPSEEK_API_KEY": "another-secret"}
@@ -153,6 +183,9 @@ class ParsingTests(unittest.TestCase):
             self.assertEqual(yes["status"], "YES_UNKNOWN_COUNT")
             self.assertIsNone(yes["remaining"])
             self.assertTrue(yes["available"])
+        dash = core.parse_availability_text("-")
+        self.assertEqual(dash["status"], "NOT_OFFERED")
+        self.assertFalse(dash["available"])
         self.assertEqual(core.parse_availability_text("")["status"], "UNKNOWN")
         self.assertEqual(core.parse_availability_text(None)["status"], "UNKNOWN")
         self.assertEqual(core.parse_availability_text("?")["status"], "UNKNOWN")
@@ -207,6 +240,65 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(
             core.check_passenger_fit(second["seat_classes"]["一等座"]["availability"], 5), "YES"
         )
+
+    def test_jisu_ticket_live_result_list_shape_with_station_codes_and_dash(self):
+        payload = {
+            "status": 0,
+            "msg": "ok",
+            "result": {
+                "start": "武汉",
+                "end": "上海",
+                "date": "2026-12-25",
+                "list": [
+                    {
+                        "trainno": "G2368",
+                        "trainno12306": "39000G236801",
+                        "type": "G",
+                        "typename": "高铁",
+                        "isend": 1,
+                        "station": "武汉",
+                        "endstation": "上海虹桥",
+                        "sequenceno": 1,
+                        "departuretime": "07:38",
+                        "arrivaltime": "13:02",
+                        "costtime": "5小时24分",
+                        "day": 1,
+                        "departstation": "武汉",
+                        "terminalstation": "上海虹桥",
+                        "departstationcode": "HKN",
+                        "terminalstationcode": "AOH",
+                        "stationcode": "HKN",
+                        "endstationcode": "AOH",
+                        "canbuy": "Y",
+                        "startdate": "20261225",
+                        "numsw": "5",
+                        "pricesw": 1145,
+                        "numyd": "11",
+                        "priceyd": 593,
+                        "numed": "无",
+                        "priceed": 371,
+                        "numtd": "-",
+                        "pricetd": "-",
+                    }
+                ],
+            },
+        }
+        mapped = mappers.map_jisu_ticket_response(payload)
+        self.assertEqual(len(mapped), 1)
+        first = mapped[0]
+        self.assertEqual(first["train_no"], "G2368")
+        self.assertEqual(first["departure_station_code"], "HKN")
+        self.assertEqual(first["arrival_station_code"], "AOH")
+        self.assertEqual(first["duration_minutes"], 324)
+        seats = first["seat_classes"]
+        self.assertEqual(seats["商务座"]["price_fen"], 114500)
+        self.assertEqual(seats["商务座"]["availability"]["remaining"], 5)
+        self.assertEqual(seats["二等座"]["availability"]["status"], "NO")
+        self.assertEqual(seats["特等座"]["availability"]["status"], "NOT_OFFERED")
+        self.assertIsNone(seats["特等座"]["price_fen"])
+        self.assertEqual(core.check_passenger_fit(seats["商务座"]["availability"], 2), "YES")
+        self.assertEqual(core.check_passenger_fit(seats["商务座"]["availability"], 5), "YES")
+        self.assertEqual(core.check_passenger_fit(seats["二等座"]["availability"], 5), "NO")
 
     def test_jisu_station2s_and_line_samples(self):
         station_payload = core.load_json(

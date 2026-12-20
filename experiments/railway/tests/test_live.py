@@ -115,6 +115,103 @@ class LiveJisuTests(unittest.TestCase):
         self.assertFalse(entry["sample"]["station_codes_present_in_raw"])
         self.assertEqual(entry["stops_check"]["stop_count"], 2)
 
+    def test_live_jisu_actual_result_list_shape_verifies_with_stops(self):
+        secret = "fake-jisu-secret-live-shape"
+        ticket_payload = {
+            "status": 0,
+            "msg": "ok",
+            "result": {
+                "start": "武汉",
+                "end": "上海",
+                "date": "2026-12-25",
+                "list": [
+                    {
+                        "trainno": "G2368",
+                        "type": "G",
+                        "typename": "高铁",
+                        "isend": 1,
+                        "station": "武汉",
+                        "endstation": "上海虹桥",
+                        "sequenceno": 1,
+                        "departuretime": "07:38",
+                        "arrivaltime": "13:02",
+                        "costtime": "5小时24分",
+                        "day": 1,
+                        "departstation": "武汉",
+                        "terminalstation": "上海虹桥",
+                        "departstationcode": "HKN",
+                        "terminalstationcode": "AOH",
+                        "stationcode": "HKN",
+                        "endstationcode": "AOH",
+                        "numsw": "5",
+                        "pricesw": 1145,
+                        "numyd": "11",
+                        "priceyd": 593,
+                        "numed": "无",
+                        "priceed": 371,
+                    }
+                ],
+            },
+        }
+        line_payload = {
+            "status": 0,
+            "msg": "ok",
+            "result": {
+                "trainno": "G2368",
+                "type": "G",
+                "list": [
+                    {
+                        "sequenceno": 1,
+                        "station": "武汉",
+                        "day": 1,
+                        "arrivaltime": "-",
+                        "departuretime": "07:38",
+                        "stoptime": 0,
+                    },
+                    {
+                        "sequenceno": 2,
+                        "station": "上海虹桥",
+                        "day": 1,
+                        "arrivaltime": "13:02",
+                        "departuretime": "13:02",
+                        "stoptime": 0,
+                    },
+                ],
+            },
+        }
+        bodies = {
+            "/train/ticket": json.dumps(ticket_payload, ensure_ascii=False),
+            "/train/line": json.dumps(line_payload, ensure_ascii=False),
+        }
+
+        def fake_open(req, timeout=15):
+            for marker, body in bodies.items():
+                if marker in req.full_url:
+                    return FakeResponse(200, body)
+            raise AssertionError(req.full_url)
+
+        result = live.verify_live(
+            "jisuapi_official",
+            routes=core.load_routes()[:1],
+            env={"RAILWAY_JISU_APPKEY": secret},
+            opener=fake_open,
+        )
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["requests_made"], 2)
+        entry = result["results"][0]
+        self.assertEqual(entry["status"], "OK")
+        self.assertEqual(entry["train_count"], 1)
+        self.assertTrue(entry["sample"]["station_codes_present_in_raw"])
+        self.assertEqual(entry["sample"]["passenger_fit_by_seat"]["商务座"], "YES")
+        self.assertEqual(entry["sample"]["passenger_fit_by_seat"]["二等座"], "NO")
+        self.assertTrue(entry["sample"]["mapped_first_train"]["availability_verified_live"])
+        self.assertEqual(entry["stops_check"]["stop_count"], 2)
+        self.assertEqual(
+            [stop["station"] for stop in entry["stops_check"]["stops"]],
+            ["武汉", "上海虹桥"],
+        )
+        self.assertNotIn(secret, json.dumps(result, ensure_ascii=False))
+
     def test_live_jisu_auth_error_does_not_verify(self):
         secret = "fake-jisu-secret-auth"
         body = json.dumps({"status": "101", "msg": "APPKEY为空", "result": ""})

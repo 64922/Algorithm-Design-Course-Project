@@ -53,6 +53,11 @@ def _environment_with_database(tmp_path: Path) -> tuple[dict[str, str], Path]:
     ):
         env.pop(key, None)
     env["RAILMIND_DATABASE_URL"] = f"sqlite:///{database_path.as_posix()}"
+    env["RAILMIND_NLP_MODEL_DIR"] = str(tmp_path / "missing" / "nlp")
+    env["RAILMIND_KNOWLEDGE_INDEX_DIR"] = str(tmp_path / "missing" / "knowledge")
+    env["RAILMIND_SPEECH_MODEL_DIR"] = str(tmp_path / "missing" / "speech")
+    env["DEEPSEEK_API_KEY"] = ""
+    env["RAILWAY_API_KEY"] = ""
     return env, database_path
 
 

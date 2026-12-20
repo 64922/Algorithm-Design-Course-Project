@@ -23,6 +23,7 @@ from .mappers import (
     classify_aliyun_gateway,
     classify_jisu_response,
     error_info,
+    extract_jisu_ticket_items,
     map_chengshu_response,
     map_jisu_line_response,
     map_jisu_ticket_response,
@@ -224,8 +225,7 @@ def verify_live_jisu(
                 entry["classification"] = classification
             else:
                 assert payload is not None
-                raw_items = payload.get("result")
-                raw_list = raw_items if isinstance(raw_items, list) else []
+                raw_list = extract_jisu_ticket_items(payload)
                 try:
                     mapped = map_jisu_ticket_response(payload)
                 except Exception as exc:
@@ -239,7 +239,7 @@ def verify_live_jisu(
                     route_issues.append("ticket returned no mapped trains")
                 else:
                     first_raw = raw_list[0] if raw_list and isinstance(raw_list[0], dict) else {}
-                    sample = mapped[0]
+                    sample = {**mapped[0], "availability_verified_live": True}
                     passenger_count = route["passenger_count"]
                     passenger_checks = {}
                     for seat_name, seat in sample["seat_classes"].items():
@@ -285,9 +285,19 @@ def verify_live_jisu(
                             else:
                                 assert line_payload is not None
                                 try:
-                                    stops_check["stop_count"] = len(
-                                        map_jisu_line_response(line_payload)["stops"]
-                                    )
+                                    line_mapped = map_jisu_line_response(line_payload)
+                                    line_stops = line_mapped["stops"]
+                                    stops_check["stop_count"] = len(line_stops)
+                                    stops_check["stops"] = [
+                                        {
+                                            "sequence": stop["sequence"],
+                                            "station": stop["station"],
+                                            "day": stop["day"],
+                                            "arrival_time": stop["arrival_time"],
+                                            "departure_time": stop["departure_time"],
+                                        }
+                                        for stop in line_stops
+                                    ]
                                 except Exception as exc:
                                     stops_check["classification"] = _malformed_detail(exc)
                         line_category = stops_check["classification"]["category"]

@@ -51,8 +51,14 @@ def _running_dev_servers(tmp_path: Path) -> Iterator[None]:
     env = os.environ.copy()
     env["RAILMIND_DATABASE_URL"] = f"sqlite:///{database_path.as_posix()}"
     env["RAILMIND_FRONTEND_DIST"] = str(tmp_path / "dist")
-    for key in ("RAILMIND_HOST", "RAILMIND_PORT", "DEEPSEEK_API_KEY", "RAILWAY_API_KEY"):
+    env["RAILMIND_NLP_MODEL_DIR"] = str(tmp_path / "missing" / "nlp")
+    env["RAILMIND_KNOWLEDGE_INDEX_DIR"] = str(tmp_path / "missing" / "knowledge")
+    env["RAILMIND_SPEECH_MODEL_DIR"] = str(tmp_path / "missing" / "speech")
+    for key in ("RAILMIND_HOST", "RAILMIND_PORT"):
         env.pop(key, None)
+    # 显式空值覆盖仓库根目录本地 .env，避免测试依赖个人配置。
+    env["DEEPSEEK_API_KEY"] = ""
+    env["RAILWAY_API_KEY"] = ""
 
     npm = shutil.which("npm.cmd") or shutil.which("npm")
     if npm is None:
