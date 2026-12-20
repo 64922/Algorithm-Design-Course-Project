@@ -11,6 +11,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.agent.manager import RunManager
+from app.agent.model import ChatModel, DeepSeekChatModel
 from app.api.errors import error_response, http_exception_handler
 from app.api.frontend import register_frontend
 from app.api.router import api_router
@@ -24,20 +26,31 @@ logger = logging.getLogger("railmind")
 _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
-def create_app(settings: Settings | None = None, database: Database | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    database: Database | None = None,
+    chat_model: ChatModel | None = None,
+) -> FastAPI:
     resolved_settings = settings or Settings()
     resolved_database = database or Database(resolved_settings)
+    run_manager = RunManager(
+        resolved_database,
+        chat_model or DeepSeekChatModel(resolved_settings),
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        run_manager.recover_startup()
         try:
             yield
         finally:
+            await run_manager.shutdown()
             resolved_database.dispose()
 
     app = FastAPI(title="RailMind", version="0.1.0", lifespan=lifespan)
     app.state.settings = resolved_settings
     app.state.database = resolved_database
+    app.state.run_manager = run_manager
 
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next):  # type: ignore[no-untyped-def]

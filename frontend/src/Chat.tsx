@@ -15,7 +15,7 @@ type Props={
 }
 function Progress({turn,step}:{turn:Turn,step:number}){
  const active=step>=0&&step<turn.steps.length
- const failed=turn.failure!==undefined
+ const failed=turn.failure!==undefined||!!turn.error
  const done=active?step:turn.finished??(failed?1:turn.steps.length)
  const [expanded,setExpanded]=useState(false)
  useEffect(()=>{if(!active)setExpanded(false)},[active])
@@ -92,9 +92,9 @@ export function Chat({turns,count,step,composer,open,notice,change,switchTo,vote
    }}>
     <div className="thread">{turns.map((t,i)=>{
       const live=running&&i===turns.length-1
-      const pending=live&&step<t.steps.length
       const pos=t.position??0
       let body=live?t.a.slice(0,count):t.a
+      const pending=live&&step<t.steps.length&&!body
       // 表格整块呈现，避免分隔行或单元格在流式输出中反复改变宽度。
       const table=body.indexOf('\n|')
       if(live&&table>=0&&!body.includes('\n\n',table))body=body.slice(0,table)
@@ -115,10 +115,14 @@ export function Chat({turns,count,step,composer,open,notice,change,switchTo,vote
          <strong><TriangleAlert/> {failures[t.failure][0]}</strong><p>{failures[t.failure][1]}</p>
          <button disabled={running} onClick={()=>change(i,t.q,'retry')}><RotateCcw/>{t.failure===3?'放宽时间重新查询':'重新尝试'}</button>
        </div>:<>
-         {!pending&&<div className="reply">{t.pendingReply&&!body&&<p className="pendingReply">助手回复尚未持久化，将在后续版本接入。</p>}<Reply text={body} open={open}/>{live&&<i/>}</div>}
+         {!pending&&<div className="reply">{t.pendingReply&&!body&&<p className="pendingReply">暂无助手回复，可重新发送问题。</p>}<Reply text={body} open={open}/>{live&&<i/>}</div>}
          {t.stopped&&<div className="halt">已停止生成</div>}
+         {t.error&&<div className="fault" role="alert">
+           <strong><TriangleAlert/> {t.error.title}</strong><p>{t.error.message}</p>
+           <button disabled={running} onClick={()=>change(i,t.q,'retry')}><RotateCcw/>重新尝试</button>
+         </div>}
          {t.citation&&!live&&!t.stopped&&<button className="source" onClick={()=>open(1)}><FileText/>中国铁路 12306 · 2 处引用<ChevronRight/></button>}
-         {!live&&<div className="actions">
+         {!live&&!t.error&&<div className="actions">
            <button title="复制回答" onClick={()=>copy(t.a)}><Copy/></button>
            {[1,-1].map(v=><button key={v} title={v===1?'有帮助':'不满意'} aria-pressed={t.vote===v} onClick={()=>vote(i,t.vote===v?0:v)}>{v===1?<ThumbsUp/>:<ThumbsDown/>}</button>)}
            <button title="重新生成" disabled={running} onClick={()=>change(i,t.q,'regenerate')}><RotateCcw/></button>

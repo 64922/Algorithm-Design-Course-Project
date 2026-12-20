@@ -130,7 +130,7 @@ function parseJson(text: string): unknown {
   }
 }
 
-function responseError(response: Response, data: unknown): ApiError {
+export function responseError(response: Response, data: unknown): ApiError {
   if (typeof data === 'object' && data !== null && 'error' in data) {
     const error = (data as {error?: unknown}).error
     if (typeof error === 'object' && error !== null) {
@@ -157,7 +157,7 @@ function responseError(response: Response, data: unknown): ApiError {
   )
 }
 
-async function request<T>(
+export async function requestApi<T>(
   path: string,
   options: {method?: string; body?: unknown} = {},
   fetchImpl?: FetchLike,
@@ -187,7 +187,7 @@ export async function listConversations(
   fetchImpl?: FetchLike,
 ): Promise<Conversation[]> {
   const query = q ? `?q=${encodeURIComponent(q)}` : ''
-  const data = await request<unknown>(`/conversations${query}`, {}, fetchImpl)
+  const data = await requestApi<unknown>(`/conversations${query}`, {}, fetchImpl)
   const raw = asObject(data)
   if (!Array.isArray(raw.items)) {
     throw new ApiError('服务返回会话列表格式不正确', 0, 'INVALID_RESPONSE', true)
@@ -200,7 +200,7 @@ export async function createConversation(
   fetchImpl?: FetchLike,
 ): Promise<Conversation> {
   const body = title === undefined ? {} : {title}
-  const data = await request<unknown>(
+  const data = await requestApi<unknown>(
     '/conversations',
     {method: 'POST', body},
     fetchImpl,
@@ -212,7 +212,7 @@ export async function getConversation(
   id: string,
   fetchImpl?: FetchLike,
 ): Promise<Conversation> {
-  const data = await request<unknown>(
+  const data = await requestApi<unknown>(
     `/conversations/${encodeURIComponent(id)}`,
     {},
     fetchImpl,
@@ -225,7 +225,7 @@ export async function renameConversation(
   title: string,
   fetchImpl?: FetchLike,
 ): Promise<Conversation> {
-  const data = await request<unknown>(
+  const data = await requestApi<unknown>(
     `/conversations/${encodeURIComponent(id)}`,
     {method: 'PATCH', body: {title}},
     fetchImpl,
@@ -234,14 +234,14 @@ export async function renameConversation(
 }
 
 export async function deleteConversation(id: string, fetchImpl?: FetchLike): Promise<void> {
-  await request<void>(`/conversations/${encodeURIComponent(id)}`, {method: 'DELETE'}, fetchImpl)
+  await requestApi<void>(`/conversations/${encodeURIComponent(id)}`, {method: 'DELETE'}, fetchImpl)
 }
 
 export async function getConversationMessages(
   id: string,
   fetchImpl?: FetchLike,
 ): Promise<ConversationMessage[]> {
-  const data = await request<unknown>(
+  const data = await requestApi<unknown>(
     `/conversations/${encodeURIComponent(id)}/messages`,
     {},
     fetchImpl,
@@ -258,7 +258,7 @@ export async function postConversationMessage(
   input: {clientMessageId: string; content: string; source: 'text' | 'voice'},
   fetchImpl?: FetchLike,
 ): Promise<MessageSubmission> {
-  const data = await request<unknown>(
+  const data = await requestApi<unknown>(
     `/conversations/${encodeURIComponent(id)}/messages`,
     {
       method: 'POST',

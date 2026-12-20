@@ -15,6 +15,7 @@ import {
   renameConversation,
   type Conversation,
   type ConversationMessage,
+  type MessageSubmission,
 } from './conversations'
 
 export type ConversationHistoryOptions={
@@ -32,11 +33,14 @@ export function restoreTurnsFromMessages(messages:ConversationMessage[]):Turn[]{
     }
     if(message.role==='assistant'){
       const previous=turns.at(-1)
+      const status=message.status==='CANCELLED'?{stopped:true}:
+        message.status==='FAILED'?{error:{title:'上次回复未完成',message:'上次生成因超时或服务异常中断，可重试。'}}:{}
       if(previous){
         previous.a=message.content
         previous.pendingReply=false
+        Object.assign(previous,status)
       }else{
-        turns.push({q:'',a:message.content,steps:[]})
+        turns.push({q:'',a:message.content,steps:[],...status})
       }
     }
   }
@@ -56,7 +60,6 @@ export function useConversationHistory(
   const [searchHits,setSearchHits]=useState<Conversation[]|null>(null)
   const serverKeys=useRef(new Map<string,number>())
   const entryServers=useRef(new Map<number,string>())
-  const historyChain=useRef(new Map<number,Promise<void>>())
   const historyToken=useRef(0)
   const searchToken=useRef(0)
   const openToken=useRef(0)
@@ -125,33 +128,36 @@ export function useConversationHistory(
     }
   }
 
-  function enqueueHistory(key:number,task:()=>Promise<void>){
-    const previous=historyChain.current.get(key)??Promise.resolve()
-    const next=previous.then(task,task)
-    historyChain.current.set(key,next)
-    void next.finally(()=>{if(historyChain.current.get(key)===next)historyChain.current.delete(key)})
+  async function ensureServerId(key:number):Promise<string>{
+    let serverId=entryServers.current.get(key)
+    if(!serverId){
+      const created=await createConversation()
+      serverId=created.id
+      applyServerConversation(key,created)
+    }
+    return serverId
   }
 
-  function persistMessage(key:number,content:string){
-    enqueueHistory(key,async()=>{
-      try{
-        let serverId=entryServers.current.get(key)
-        if(!serverId){
-          const created=await createConversation()
-          serverId=created.id
-          applyServerConversation(key,created)
-        }
-        await postConversationMessage(serverId,{
-          clientMessageId:newClientMessageId(),
-          content,
-          source:'text',
-        })
-        const conversation=await getConversation(serverId)
-        applyServerConversation(key,conversation)
-      }catch(error){
-        notify(`消息保存失败：${errorText(error)}`)
-      }
+  async function submitMessage(key:number,content:string):Promise<MessageSubmission>{
+    const serverId=await ensureServerId(key)
+    const submission=await postConversationMessage(serverId,{
+      clientMessageId:newClientMessageId(),
+      content,
+      source:'text',
     })
+    try{
+      const conversation=await getConversation(serverId)
+      applyServerConversation(key,conversation)
+    }catch(error){
+      notify(`会话更新失败：${errorText(error)}`)
+    }
+    return submission
+  }
+
+  async function loadMessages(key:number):Promise<ConversationMessage[]>{
+    const serverId=entryServers.current.get(key)
+    if(!serverId)return []
+    return getConversationMessages(serverId)
   }
 
   async function runSearch(value:string){
@@ -249,7 +255,8 @@ export function useConversationHistory(
     searchHits,
     setSearchHits,
     loadHistory,
-    persistMessage,
+    submitMessage,
+    loadMessages,
     runSearch,
     openServerConversation,
     serverIdFor,

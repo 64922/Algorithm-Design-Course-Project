@@ -27,11 +27,13 @@ import {Voice} from './Voice'
 import {Inspiration} from './Inspiration'
 import {isFormalRuntime} from './services/conversations'
 import {useConversationHistory} from './services/conversationHistory'
+import {createActiveRun,requestCancel,startFormalRun,type ActiveRun,type FormalRunDeps} from './services/formalRun'
 
 const formal=isFormalRuntime()
 const studio=Number(location.pathname.match(/Studio-([234])[.]html$/)?.[1]??0)
 const nav=['智能出行','我的行程','订单中心','铁路知识','算法实验室']
 const icons=[MessagesSquare,MapPinned,Tickets,BookOpen,FlaskConical]
+const FORMAL_COUNT=1_000_000_000
 
 function App(){
  const [mini,M]=useState(false), [page,P]=useState(0)
@@ -110,6 +112,11 @@ function App(){
  useEffect(()=>{if(studio)P(studio);if(entry)launchLibrary(0);if(layout)launchCompare(0,0);if(initialScene)launch(initialScene);if(planScene)launchPlan(sample(planScene-1));if(formal)void loadHistory()},[])
  function revise(index:number,q:string,action:'edit'|'retry'|'regenerate'){
    if(running)return
+   if(formal){
+     if(action==='retry'){sendFormal(q)}
+     else F('正式模式暂不支持编辑或重新生成，请作为新消息发送')
+     return
+   }
    const old=turns[index]
    if(old.failure===5&&action==='retry'){setVoice(true);return}
    const before=action==='edit'?(old.before??empty):index===turns.length-1?snapshot().context:old.before??empty
@@ -119,6 +126,44 @@ function App(){
    if(action==='retry'&&index===turns.length-1)show(result)
    else show(branch(snapshot(),index,undefined,replacement))
    begin()
+ }
+ function formalDeps():FormalRunDeps{
+   return {
+     getCurrent:()=>activeRunRef.current,
+     setCurrent:run=>{activeRunRef.current=run},
+     setTurns:T,
+     setStep,
+     endRun:()=>C(-1),
+     submitMessage,
+     loadMessages,
+     notify:F,
+     activeKey:()=>activeKeyRef.current,
+   }
+ }
+ function abortActiveRun(){
+   const run=activeRunRef.current
+   activeRunRef.current=null
+   if(run)run.controller.abort()
+   C(-1)
+ }
+ function sendFormal(raw:string,reset=false){
+   if(running)return
+   let entryKey=reset?0:(active||0)
+   if(!entryKey){
+     entryKey=++sequence.current
+     setActive(entryKey)
+     Y(old=>[{key:entryKey,title:'新对话',group:'今天',q:raw,updatedAt:new Date().toISOString()},...old])
+   }
+   const freshConversation=reset||entryKey!==active
+   const turnIndex=freshConversation?0:turns.length
+   T(old=>freshConversation?[{q:raw,a:'',steps:[]}]:[...old,{q:raw,a:'',steps:[]}])
+   setScene(0);setVoice(false);readSource(0)
+   P(0);D('');Q('');I('');F('')
+   const run=createActiveRun(entryKey,turnIndex)
+   activeRunRef.current=run
+   setStep(0)
+   C(FORMAL_COUNT)
+   void startFormalRun(run,raw,formalDeps())
  }
  function interrupted(){
    return turns.map(t=>t===last?{...t,stopped:true,a:t.a.slice(0,count),finished:Math.min(step,t.steps.length)}:t)
@@ -134,7 +179,11 @@ function App(){
  },[active])
  const [editing,setEditing]=useState<Entry>()
  const sequence=useRef(0)
- const {hist,setHist:Y,histStatus,searchHits,setSearchHits,loadHistory,persistMessage,runSearch,openServerConversation,serverIdFor,entryForSearch,deleteServerEntry,renameServerEntry}=useConversationHistory(formal,sequence,{
+ const activeRunRef=useRef<ActiveRun|null>(null)
+ const activeKeyRef=useRef(active)
+ useEffect(()=>{activeKeyRef.current=active},[active])
+ useEffect(()=>()=>{activeRunRef.current?.controller.abort()},[])
+ const {hist,setHist:Y,histStatus,searchHits,setSearchHits,loadHistory,submitMessage,loadMessages,runSearch,openServerConversation,serverIdFor,entryForSearch,deleteServerEntry,renameServerEntry}=useConversationHistory(formal,sequence,{
    notify:message=>F(message),
    rememberCurrent:()=>remember(),
    onOpenRestored:(entry,restored)=>{
@@ -176,19 +225,20 @@ function App(){
    Y(old=>old.map(e=>e.key===active?{...e,turns:snapshot,draft:input,...state}:e))
  }
  function fresh(){
-   pendingOrder.current=undefined;remember();setScene(0);readSource(0);setTrip(undefined);setCurrent(undefined);setActive(0);setVoice(false)
+   pendingOrder.current=undefined;remember();abortActiveRun();setScene(0);readSource(0);setTrip(undefined);setCurrent(undefined);setActive(0);setVoice(false)
    T([]);I('');N(2);S(0);M(false);H(0);P(0);C(-1);D('');F('')
  }
  function openEntry(e:Entry){
    pendingOrder.current=undefined;readSource(0);setScene(0)
    if(e.key===active){P(0);if(current||trip)H(1);D('');return}
-   if(formal&&!e.turns){void openServerConversation(e);return}
+   if(formal){abortActiveRun();void openServerConversation(e);return}
    if(!e.turns){send(e.q,true,undefined,undefined,e.key);return}
    remember();setActive(e.key);setTrip(e.trip);setCurrent(e.route);setVoice(false)
    T(e.turns);S(e.id??0);N(e.num??2);H(e.mode??0);P(0);D('');C(-1);I(e.draft??'')
  }
  function send(raw:string,reset=false,pick?:number,people?:number,key?:number){
    const q=raw.trim();if(!q)return
+   if(formal){sendFormal(q,reset);return}
    if(trip&&!reset&&/比较|对比/.test(q)&&!/[一二三四1234]套|组合|预算|改成/.test(q)){
      const {a}=explain(trip,compare.view(trip,active).r)
      T([...turns,{q,a,steps:['核对当前行程','重新比较'],before:snapshot().context}])
@@ -208,13 +258,7 @@ function App(){
      const next=key??++sequence.current
      setActive(next)
      const r=b.context.route
-     if(formal){
-       const entryKey=key??next
-       if(!key)Y(old=>[{key:next,title:'新对话',group:'今天',q,updatedAt:new Date().toISOString()},...old])
-       persistMessage(entryKey,q)
-     }else if(!key)Y(old=>[{key:next,title:r?r.from+'至'+r.to+'周末旅行':q,group:'今天',q},...old])
-   }else if(formal){
-     persistMessage(active,q)
+     if(!key)Y(old=>[{key:next,title:r?r.from+'至'+r.to+'周末旅行':q,group:'今天',q},...old])
    }
    // 只有当前输入框直接提交的确认可以生成订单，历史分支和重新生成只恢复视图。
    const reply=b.turns.at(-1)!
@@ -240,7 +284,7 @@ function App(){
  const last=turns.at(-1),item=options[id],total=num*item.price*2
  useEffect(()=>{if(!toast)return;const t=setTimeout(()=>F(''),2200);return()=>clearTimeout(t)},[toast])
  useEffect(()=>{
-  if(!running||!last)return
+  if(!running||!last||formal)return
   const task=step<last.steps.length
   const t=setTimeout(()=>{
     if(task){setStep(step+1);return}
@@ -255,6 +299,13 @@ function App(){
  const querying=running&&last?.planning&&step<last.steps.length
  function stop(){
    if(!running)return
+   if(formal){
+     const run=activeRunRef.current
+     if(!run)return
+     run.stopping=true
+     if(run.runId)void requestCancel(run,formalDeps())
+     return
+   }
    const context=querying?last.before??empty:snapshot().context
    show({turns:interrupted(),context})
  }
@@ -362,7 +413,7 @@ function App(){
    if(dialog==='删除'||search.trim())void confirmEdit()
  }}>
  {dialog==='重命名'?<input autoFocus aria-label="会话名称" maxLength={60} value={search} onChange={e=>Q(e.target.value)}/>:<p>{formal?`删除「${editing.title}」？删除后无法恢复，会话消息与执行记录将一并清理。`:`删除「${editing.title}」？本次打开期间无法恢复。`}</p>}
- <button className="primary" disabled={!search.trim()}>确认{dialog}</button></form>:<><p>线路手册 · 在「我的行程」查看城市影集。点击新建对话回到首页。</p><p>{formal?'会话历史已保存到本机数据库；对话回复、行程与订单仍为本地演示数据。':'可试用六条精选路线往返、对比方案、修改人数、学生票咨询。数据仅保留在当前页面，尚未连接后端。'}</p></>}
+ <button className="primary" disabled={!search.trim()}>确认{dialog}</button></form>:<><p>线路手册 · 在「我的行程」查看城市影集。点击新建对话回到首页。</p><p>{formal?'会话历史与对话回复已保存到本机数据库；行程与订单仍为本地演示数据。':'可试用六条精选路线往返、对比方案、修改人数、学生票咨询。数据仅保留在当前页面，尚未连接后端。'}</p></>}
  </Dialog.Content></Dialog.Portal></Dialog.Root>
  </div>
 }
