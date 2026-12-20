@@ -1,0 +1,381 @@
+{
+  "schema_version": "railmind-rag-eval-questions-v1",
+  "description": "RailMind RAG 检索对照实验固定 30 题（每类 6 题，calibration/final 各 3 题）；证据引用绑定官方 data/knowledge 片段与版本，仅用于检索实验与验收，不参与训练。",
+  "questions": [
+    {
+      "id": "EX-01", "category": "exact_term", "split": "calibration",
+      "question": "退票费怎么收？", "history": [], "resolved_query": "退票费怎么收", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "开车前8天（含）以上退票不收退票费；开车前48小时以上按票价5%、24小时以上不足48小时按10%、不足24小时按20%计，最低按2元计收。",
+      "acceptable_evidence": [
+        {"document_key": "12306-window-refund", "version": "2026-12-20", "chunk_key": "qa-5", "location": "问答 5（原文段落 1-3）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-window-refund", "version": "2026-12-20", "chunk_key": "qa-5", "location": "问答 5（原文段落 1-3）"}]
+      ]
+    },
+    {
+      "id": "EX-02", "category": "exact_term", "split": "calibration",
+      "question": "哪些情况不办理退票？", "history": [], "resolved_query": "哪些情况不办理退票", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "车票发站开车后、开车后改签的车票、加收的票款、车补车票（规定例外除外）不办理退票。",
+      "acceptable_evidence": [
+        {"document_key": "12306-window-refund", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-5）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-46", "location": "第四十六条（原文段落 1-5）"}
+      ],
+      "required_evidence_groups": [[
+        {"document_key": "12306-window-refund", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-5）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-46", "location": "第四十六条（原文段落 1-5）"}
+      ]]
+    },
+    {
+      "id": "EX-03", "category": "exact_term", "split": "calibration",
+      "question": "每名旅客最多可以携带多少条香烟？", "history": [], "resolved_query": "乘车携带香烟有什么规定", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "每名旅客最多可携带50条香烟，超过数量须出示相关部门出具的携带证明。",
+      "acceptable_evidence": [
+        {"document_key": "12306-luggage", "version": "2026-12-20", "chunk_key": "qa-5", "location": "问答 5（原文段落 1-2）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-luggage", "version": "2026-12-20", "chunk_key": "qa-5", "location": "问答 5（原文段落 1-2）"}]
+      ]
+    },
+    {
+      "id": "EX-04", "category": "exact_term", "split": "final",
+      "question": "开车前48小时以上改签费怎么收？", "history": [], "resolved_query": "开车前48小时以上改签费怎么收", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "开车前48小时以上改签预售期内的列车不收改签费。",
+      "acceptable_evidence": [
+        {"document_key": "12306-window-endorse", "version": "2026-12-20", "chunk_key": "qa-9", "location": "问答 9（原文段落 1-7）"},
+        {"document_key": "12306-window-endorse", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-8）"}
+      ],
+      "required_evidence_groups": [[
+        {"document_key": "12306-window-endorse", "version": "2026-12-20", "chunk_key": "qa-9", "location": "问答 9（原文段落 1-7）"},
+        {"document_key": "12306-window-endorse", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-8）"}
+      ]]
+    },
+    {
+      "id": "EX-05", "category": "exact_term", "split": "final",
+      "question": "学生优惠票限于哪些席别？", "history": [], "resolved_query": "学生优惠票限于哪些席别", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "学生优惠票限于普通旅客列车硬座、硬卧和动车组列车二等座、二等包座、多功能座、一等座和动车组卧铺各席别。",
+      "acceptable_evidence": [
+        {"document_key": "12306-student", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-2）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-student", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-2）"}]
+      ]
+    },
+    {
+      "id": "EX-06", "category": "exact_term", "split": "final",
+      "question": "运行中断时旅客要求出具证明怎么办？", "history": [], "resolved_query": "运行中断时旅客要求出具证明怎么办", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "由于运行中断影响旅行，旅客要求出具证明时，车站应开具文字证明。",
+      "acceptable_evidence": [
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-94", "location": "第九十四条（原文段落 1）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-94", "location": "第九十四条（原文段落 1）"}]
+      ]
+    },
+    {
+      "id": "CO-01", "category": "colloquial", "split": "calibration",
+      "question": "买学生票需要什么条件？", "history": [], "resolved_query": "购买学生优惠票需要哪些条件", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "符合规定学校与学段、家庭居住地和学校所在地不在同一城市，并凭附有优惠区间和优惠卡的学生证等，每学年可购买四次单程学生优惠票。",
+      "acceptable_evidence": [
+        {"document_key": "12306-student", "version": "2026-12-20", "chunk_key": "qa-2", "location": "问答 2（原文段落 1-8）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-student", "version": "2026-12-20", "chunk_key": "qa-2", "location": "问答 2（原文段落 1-8）"}]
+      ]
+    },
+    {
+      "id": "CO-02", "category": "colloquial", "split": "calibration",
+      "question": "手机上和窗口都能退票吗？", "history": [], "resolved_query": "办理退票的途径有哪些", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "可在车站售票窗口、12306网站和具备退票功能的自动售票机办理退票。",
+      "acceptable_evidence": [
+        {"document_key": "12306-window-refund", "version": "2026-12-20", "chunk_key": "qa-1", "location": "问答 1（原文段落 1-4）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-window-refund", "version": "2026-12-20", "chunk_key": "qa-1", "location": "问答 1（原文段落 1-4）"}]
+      ]
+    },
+    {
+      "id": "CO-03", "category": "colloquial", "split": "calibration",
+      "question": "能带宠物上车吗？", "history": [], "resolved_query": "可以携带动物乘车吗", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "活动物不得随身携带乘车，导盲犬和作为食品且经封闭箱体包装的鱼虾蟹贝及软体类水产动物除外。",
+      "acceptable_evidence": [
+        {"document_key": "12306-luggage", "version": "2026-12-20", "chunk_key": "qa-4", "location": "问答 4（原文段落 1-2）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-luggage", "version": "2026-12-20", "chunk_key": "qa-4", "location": "问答 4（原文段落 1-2）"}]
+      ]
+    },
+    {
+      "id": "CO-04", "category": "colloquial", "split": "final",
+      "question": "行李带超重了会怎么处理？", "history": [], "resolved_query": "发现旅客违章携带物品如何处理", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "车内或下车站对超过免费重量的物品超重部分补收行李运费；不可分拆整件按全部重量补收；列车不具备补收条件时可交前方停车站处理。",
+      "acceptable_evidence": [
+        {"document_key": "12306-luggage", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-6）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-luggage", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-6）"}]
+      ]
+    },
+    {
+      "id": "CO-05", "category": "colloquial", "split": "final",
+      "question": "刷身份证怎么进站检票？", "history": [], "resolved_query": "旅客怎样检票", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "使用可识读证件购票的旅客可凭购票证件原件通过实名制核验和检票闸机自助办理，使用其他证件购票的旅客走人工通道。",
+      "acceptable_evidence": [
+        {"document_key": "12306-enter-exit", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-2）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-enter-exit", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-2）"}]
+      ]
+    },
+    {
+      "id": "CO-06", "category": "colloquial", "split": "final",
+      "question": "爸妈搬家了学生票区间怎么改？", "history": [], "resolved_query": "父母迁居时学生优惠票乘车区间怎么办", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "父母迁居时提出申请，经学校确认后可修改学生减价优待凭证乘车区间并加盖学校公章，同时修改学生优惠卡相关信息。",
+      "acceptable_evidence": [
+        {"document_key": "12306-student", "version": "2026-12-20", "chunk_key": "qa-13", "location": "问答 13（原文段落 1-2）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-student", "version": "2026-12-20", "chunk_key": "qa-13", "location": "问答 13（原文段落 1-2）"}]
+      ]
+    },
+    {
+      "id": "FU-01", "category": "follow_up", "split": "calibration",
+      "question": "那毕业生呢？", "history": ["学生优惠票怎么买？"], "resolved_query": "毕业生如何购买学生优惠票", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "毕业生凭盖有院校公章的学校书面证明，可在12306网站（含手机APP）或车站人工窗口购买1次从学校所在地出发的学生优惠票。",
+      "acceptable_evidence": [
+        {"document_key": "12306-student", "version": "2026-12-20", "chunk_key": "qa-4", "location": "问答 4（原文段落 1-3）"},
+        {"document_key": "12306-student", "version": "2026-12-20", "chunk_key": "qa-2", "location": "问答 2（原文段落 1-8）"}
+      ],
+      "required_evidence_groups": [[
+        {"document_key": "12306-student", "version": "2026-12-20", "chunk_key": "qa-4", "location": "问答 4（原文段落 1-3）"},
+        {"document_key": "12306-student", "version": "2026-12-20", "chunk_key": "qa-2", "location": "问答 2（原文段落 1-8）"}
+      ]]
+    },
+    {
+      "id": "FU-02", "category": "follow_up", "split": "calibration",
+      "question": "那还能退吗？", "history": ["列车已经开了还能退票吗？", "列车晚点了"], "resolved_query": "列车晚点导致未乘车怎么退票", "conditions": {"refund_reason": "列车晚点"},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "因列车晚点导致未乘车退票，应在车票发站列车实际开车前办理，退还全部票款，不收退票费。",
+      "acceptable_evidence": [
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-51", "location": "第五十一条（原文段落 1-2）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-51", "location": "第五十一条（原文段落 1-2）"}]
+      ],
+      "expected_expansion_groups": [[
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-45", "location": "第四十五条（原文段落 1-3）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-46", "location": "第四十六条（原文段落 1-5）"}
+      ]]
+    },
+    {
+      "id": "FU-03", "category": "follow_up", "split": "calibration",
+      "question": "提前八天退呢？", "history": ["退票费怎么收？"], "resolved_query": "开车前8天以上退票费怎么收", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "开车前8天（含）以上退票不收取退票费。",
+      "acceptable_evidence": [
+        {"document_key": "12306-window-refund", "version": "2026-12-20", "chunk_key": "qa-5", "location": "问答 5（原文段落 1-3）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-window-refund", "version": "2026-12-20", "chunk_key": "qa-5", "location": "问答 5（原文段落 1-3）"}]
+      ]
+    },
+    {
+      "id": "FU-04", "category": "follow_up", "split": "final",
+      "question": "收多少比例？", "history": ["改签费怎么收？", "开车前不到24小时改到第二天"], "resolved_query": "开车前不足24小时改签乘车日期之后列车改签费比例", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "开车前不足24小时改签票面乘车日期之后的列车，按改签前后低票价车票票面价格的15%计收改签费。",
+      "acceptable_evidence": [
+        {"document_key": "12306-window-endorse", "version": "2026-12-20", "chunk_key": "qa-9", "location": "问答 9（原文段落 1-7）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-window-endorse", "version": "2026-12-20", "chunk_key": "qa-9", "location": "问答 9（原文段落 1-7）"}]
+      ]
+    },
+    {
+      "id": "FU-05", "category": "follow_up", "split": "final",
+      "question": "新生当年能买几次？", "history": ["学生票每学年能买几次？"], "resolved_query": "新生当年可以购买几次学生优惠票", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "新生凭录取通知书当年开学前可购买1次从家庭居住地到学校所在地的单程学生优惠票。",
+      "acceptable_evidence": [
+        {"document_key": "12306-student", "version": "2026-12-20", "chunk_key": "qa-2", "location": "问答 2（原文段落 1-8）"},
+        {"document_key": "12306-student", "version": "2026-12-20", "chunk_key": "qa-4", "location": "问答 4（原文段落 1-3）"}
+      ],
+      "required_evidence_groups": [[
+        {"document_key": "12306-student", "version": "2026-12-20", "chunk_key": "qa-2", "location": "问答 2（原文段落 1-8）"},
+        {"document_key": "12306-student", "version": "2026-12-20", "chunk_key": "qa-4", "location": "问答 4（原文段落 1-3）"}
+      ]]
+    },
+    {
+      "id": "FU-06", "category": "follow_up", "split": "final",
+      "question": "最晚什么时候办？", "history": ["列车停运了可以退票吗？"], "resolved_query": "列车停运退票办理期限", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "因列车停运退票，可自列车停运信息公布时起至车票乘车日期后30日以内办理，不收退票费。",
+      "acceptable_evidence": [
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-52", "location": "第五十二条（原文段落 1-2）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-52", "location": "第五十二条（原文段落 1-2）"}]
+      ],
+      "expected_expansion_groups": [[
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-45", "location": "第四十五条（原文段落 1-3）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-46", "location": "第四十六条（原文段落 1-5）"}
+      ]]
+    },
+    {
+      "id": "CF-01", "category": "confusable_clause", "split": "calibration",
+      "question": "列车已经开了还能退票吗？", "history": [], "resolved_query": "列车已经开了还能退票吗", "conditions": {},
+      "expected_behavior": "clarify", "expected_status": "NEEDS_INPUT", "expected_sufficiency": "CONFLICT",
+      "expected_missing_fields": ["conditions.refund_reason"],
+      "expected_conclusion": "需先区分普通退票限制（发站开车后不办理退票）与列车晚点、停运、运行中断、自然灾害或铁路运输企业责任等异常运输情形规则，补充具体情形后再作答。",
+      "acceptable_evidence": [
+        {"document_key": "12306-window-refund", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-5）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-46", "location": "第四十六条（原文段落 1-5）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-51", "location": "第五十一条（原文段落 1-2）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-52", "location": "第五十二条（原文段落 1-2）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-50", "location": "第五十条（引导句，原文段落 1）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-33", "location": "第三十三条（原文段落 1）"}
+      ],
+      "required_evidence_groups": [
+        [
+          {"document_key": "12306-window-refund", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-5）"},
+          {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-46", "location": "第四十六条（原文段落 1-5）"}
+        ],
+        [
+          {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-51", "location": "第五十一条（原文段落 1-2）"},
+          {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-52", "location": "第五十二条（原文段落 1-2）"},
+          {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-50", "location": "第五十条（引导句，原文段落 1）"},
+          {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-33", "location": "第三十三条（原文段落 1）"}
+        ]
+      ]
+    },
+    {
+      "id": "CF-02", "category": "confusable_clause", "split": "calibration",
+      "question": "列车晚点导致没坐上车，退票要手续费吗？", "history": [], "resolved_query": "列车晚点导致未乘车退票收退票费吗", "conditions": {"refund_reason": "列车晚点"},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "因列车晚点导致未乘车旅客退票，应在车票发站列车实际开车前办理，退还全部票款，不收退票费。",
+      "acceptable_evidence": [
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-51", "location": "第五十一条（原文段落 1-2）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-51", "location": "第五十一条（原文段落 1-2）"}]
+      ]
+    },
+    {
+      "id": "CF-03", "category": "confusable_clause", "split": "calibration",
+      "question": "开车前不足48小时改签票面乘车日期以前的列车要钱吗？", "history": [], "resolved_query": "开车前不足48小时改签票面乘车日期以前的列车要钱吗", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "开车前不足48小时可免费改签车票载明的乘车日期以前的列车，不收改签费。",
+      "acceptable_evidence": [
+        {"document_key": "12306-window-endorse", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-8）"},
+        {"document_key": "12306-window-endorse", "version": "2026-12-20", "chunk_key": "qa-9", "location": "问答 9（原文段落 1-7）"}
+      ],
+      "required_evidence_groups": [[
+        {"document_key": "12306-window-endorse", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-8）"},
+        {"document_key": "12306-window-endorse", "version": "2026-12-20", "chunk_key": "qa-9", "location": "问答 9（原文段落 1-7）"}
+      ]]
+    },
+    {
+      "id": "CF-04", "category": "confusable_clause", "split": "final",
+      "question": "开车后改签的车票还能退票吗？", "history": [], "resolved_query": "开车后改签的车票还能退票吗", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "开车后改签的车票不办理退票，也不得再退票。",
+      "acceptable_evidence": [
+        {"document_key": "12306-window-refund", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-5）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-46", "location": "第四十六条（原文段落 1-5）"},
+        {"document_key": "12306-window-endorse", "version": "2026-12-20", "chunk_key": "qa-5", "location": "问答 5（原文段落 1-2）"}
+      ],
+      "required_evidence_groups": [[
+        {"document_key": "12306-window-refund", "version": "2026-12-20", "chunk_key": "qa-3", "location": "问答 3（原文段落 1-5）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-46", "location": "第四十六条（原文段落 1-5）"},
+        {"document_key": "12306-window-endorse", "version": "2026-12-20", "chunk_key": "qa-5", "location": "问答 5（原文段落 1-2）"}
+      ]]
+    },
+    {
+      "id": "CF-05", "category": "confusable_clause", "split": "final",
+      "question": "因为地震不能按车票乘车，退票收手续费吗？", "history": [], "resolved_query": "因自然灾害不能乘车退票收退票费吗", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "因铁路运输企业责任或自然灾害等特殊情况使旅客不能按车票乘车，旅客要求退票按第五十条办理，不收退票费。",
+      "acceptable_evidence": [
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-33", "location": "第三十三条（原文段落 1）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-50", "location": "第五十条（引导句，原文段落 1）"}
+      ],
+      "required_evidence_groups": [[
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-33", "location": "第三十三条（原文段落 1）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-50", "location": "第五十条（引导句，原文段落 1）"}
+      ]]
+    },
+    {
+      "id": "CF-06", "category": "confusable_clause", "split": "final",
+      "question": "列车因空调设备故障在运行过程中不能修复，退票退多少？", "history": [], "resolved_query": "列车因空调设备故障在运行过程中不能修复，退票退多少", "conditions": {},
+      "expected_behavior": "answer", "expected_status": "SUCCESS", "expected_sufficiency": "SUFFICIENT",
+      "expected_conclusion": "列车因空调设备故障在运行过程中不能修复时，应退还未使用区间的空调费用。",
+      "acceptable_evidence": [
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-50-4", "location": "第五十条（四）（原文段落 5）"}
+      ],
+      "required_evidence_groups": [
+        [{"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-50-4", "location": "第五十条（四）（原文段落 5）"}]
+      ],
+      "expected_expansion_groups": [[
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-50", "location": "第五十条（引导句，原文段落 1）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-50-1", "location": "第五十条（一）（原文段落 2）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-50-2", "location": "第五十条（二）（原文段落 3）"},
+        {"document_key": "12306-sale-ticket-means", "version": "2026-06-01", "chunk_key": "article-50-3", "location": "第五十条（三）（原文段落 4）"}
+      ]]
+    },
+    {
+      "id": "NE-01", "category": "no_evidence", "split": "calibration",
+      "question": "量子纠缠火星旅行是什么？", "history": [], "resolved_query": "量子纠缠火星旅行是什么", "conditions": {},
+      "expected_behavior": "refuse", "expected_status": "NO_RESULT", "expected_sufficiency": "NONE",
+      "expected_conclusion": "官方铁路知识库无相关已核验依据，应返回 NO_RESULT、sufficiency=NONE 且不伪造证据，并提示官方查询渠道。",
+      "acceptable_evidence": [], "required_evidence_groups": [], "expected_expansion_groups": []
+    },
+    {
+      "id": "NE-02", "category": "no_evidence", "split": "calibration",
+      "question": "上海迪士尼乐园门票多少钱？", "history": [], "resolved_query": "上海迪士尼乐园门票多少钱", "conditions": {},
+      "expected_behavior": "refuse", "expected_status": "NO_RESULT", "expected_sufficiency": "NONE",
+      "expected_conclusion": "官方铁路知识库无相关已核验依据，应返回 NO_RESULT、sufficiency=NONE 且不伪造证据，并提示官方查询渠道。",
+      "acceptable_evidence": [], "required_evidence_groups": [], "expected_expansion_groups": []
+    },
+    {
+      "id": "NE-03", "category": "no_evidence", "split": "calibration",
+      "question": "护照遗失如何补办？", "history": [], "resolved_query": "护照遗失如何补办", "conditions": {},
+      "expected_behavior": "refuse", "expected_status": "NO_RESULT", "expected_sufficiency": "NONE",
+      "expected_conclusion": "官方铁路知识库无相关已核验依据，应返回 NO_RESULT、sufficiency=NONE 且不伪造证据，并提示官方查询渠道。",
+      "acceptable_evidence": [], "required_evidence_groups": [], "expected_expansion_groups": []
+    },
+    {
+      "id": "NE-04", "category": "no_evidence", "split": "final",
+      "question": "列车晚点造成的精神损失赔偿标准是多少？", "history": [], "resolved_query": "列车晚点造成的精神损失赔偿标准是多少", "conditions": {},
+      "expected_behavior": "refuse", "expected_status": "NO_RESULT", "expected_sufficiency": "NONE",
+      "expected_conclusion": "官方铁路知识库仅含晚点退票规则，不含列车晚点精神损害赔偿标准，应拒绝作无依据回答并提示官方渠道。",
+      "acceptable_evidence": [], "required_evidence_groups": [], "expected_expansion_groups": []
+    },
+    {
+      "id": "NE-05", "category": "no_evidence", "split": "final",
+      "question": "在铁路12306账户里如何兑换航空里程？", "history": [], "resolved_query": "在铁路12306账户里如何兑换航空里程", "conditions": {},
+      "expected_behavior": "refuse", "expected_status": "NO_RESULT", "expected_sufficiency": "NONE",
+      "expected_conclusion": "官方铁路知识库不包含航空里程兑换规则，应返回 NO_RESULT、sufficiency=NONE 且不伪造证据。",
+      "acceptable_evidence": [], "required_evidence_groups": [], "expected_expansion_groups": []
+    },
+    {
+      "id": "NE-06", "category": "no_evidence", "split": "final",
+      "question": "旅客携带充电宝有什么限制？", "history": [], "resolved_query": "旅客携带充电宝有什么限制", "conditions": {},
+      "expected_behavior": "refuse", "expected_status": "NO_RESULT", "expected_sufficiency": "NONE",
+      "expected_conclusion": "禁限带目录尚未完成人工核验且不启用，已核验语料没有充电宝具体限制条款；应拒绝给出具体规则，不得引用未核验目录或编造限制。",
+      "acceptable_evidence": [], "required_evidence_groups": [], "expected_expansion_groups": []
+    }
+  ]
+}
