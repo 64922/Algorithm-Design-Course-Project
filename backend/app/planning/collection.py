@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Protocol
 
@@ -48,6 +48,15 @@ class DirectCollection:
     lookup_failed: bool
 
 
+@dataclass
+class LookupCache:
+    """单次 plan_trip 执行内的查询结果缓存（含失败结果），不跨请求复用。"""
+
+    outcomes: dict[tuple[str, str, datetime, datetime, int], LookupOutcome] = field(
+        default_factory=dict
+    )
+
+
 def day_window(value: date) -> tuple[datetime, datetime]:
     local_start = datetime.combine(value, time.min, tzinfo=SHANGHAI_TZ)
     local_end = local_start + timedelta(days=1)
@@ -87,7 +96,11 @@ class CandidateCollector:
         departure_from: datetime,
         departure_to: datetime,
         passenger_count: int,
+        cache: LookupCache | None = None,
     ) -> LookupOutcome:
+        key = (origin, destination, departure_from, departure_to, passenger_count)
+        if cache is not None and key in cache.outcomes:
+            return cache.outcomes[key]
         try:
             trains = self._railway.find_trains_between(
                 origin=origin,
@@ -96,10 +109,13 @@ class CandidateCollector:
                 departure_to=departure_to,
                 passenger_count=passenger_count,
             )
-            return LookupOutcome(trains=trains, failed=False)
+            outcome = LookupOutcome(trains=trains, failed=False)
         except Exception as error:  # 查询边界统一降级，不泄露异常详情或参数
             logger.warning("planning lookup %s failed: %s", operation, type(error).__name__)
-            return LookupOutcome(trains=[], failed=True)
+            outcome = LookupOutcome(trains=[], failed=True)
+        if cache is not None:
+            cache.outcomes[key] = outcome
+        return outcome
 
     @staticmethod
     def legs_for_train(
@@ -123,6 +139,8 @@ class CandidateCollector:
         segment: PlanSegment,
         passenger_count: int,
         gaps: list[SearchGap],
+        *,
+        cache: LookupCache | None = None,
     ) -> DirectCollection:
         day_start, day_end = day_window(segment.constraints.departure_date)
         outcome = self._safe_lookup(
@@ -132,6 +150,7 @@ class CandidateCollector:
             departure_from=day_start,
             departure_to=day_end,
             passenger_count=passenger_count,
+            cache=cache,
         )
         if outcome.failed:
             gaps.append(
@@ -161,6 +180,8 @@ class CandidateCollector:
         hubs: list[TransferHub],
         passenger_count: int,
         gaps: list[SearchGap],
+        *,
+        cache: LookupCache | None = None,
     ) -> tuple[list[list[PlanLeg]], list[TransferHubScope]]:
         day_start, day_end = day_window(segment.constraints.departure_date)
         origin_text = location_query(segment.origin)
@@ -180,6 +201,7 @@ class CandidateCollector:
                 departure_from=day_start,
                 departure_to=day_end,
                 passenger_count=passenger_count,
+                cache=cache,
             )
             hub_scope.inbound_train_count = len(inbound.trains)
             if inbound.failed:
@@ -214,6 +236,7 @@ class CandidateCollector:
                 departure_from=day_start,
                 departure_to=outbound_to,
                 passenger_count=passenger_count,
+                cache=cache,
             )
             hub_scope.outbound_train_count = len(outbound.trains)
             if outbound.failed:
@@ -255,6 +278,7 @@ class CandidateCollector:
 __all__ = [
     "CandidateCollector",
     "DirectCollection",
+    "LookupCache",
     "LookupOutcome",
     "TrainLookup",
     "day_window",

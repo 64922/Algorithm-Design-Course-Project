@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from app.nlp.labels import BusinessIntent
+from app.nlp.labels import TRANSACTION_INTENTS, BusinessIntent
 from app.nlp.normalizers import find_location_spans, find_train_number
 from app.nlp.schemas import RuleConfidence
 
@@ -72,6 +72,37 @@ _CURRENT_OPTION_RE = re.compile(
 _CURRENT_TRIP_RE = re.compile(r"(?:当前|这个|该|刚才的?|此)(?:计划|行程)")
 
 
+def confirmation_invalidated_for_text(text: str) -> bool:
+    return bool(_CONFIRM_WORD_RE.search(text) and _OVERRIDE_RE.search(text))
+
+
+def normalize_confirmation_intents(
+    intents: list[BusinessIntent], *, invalidated: bool
+) -> list[BusinessIntent]:
+    if not invalidated or BusinessIntent.CONFIRM not in intents:
+        return list(intents)
+    normalized: list[BusinessIntent] = [
+        item for item in intents if item is not BusinessIntent.CONFIRM
+    ]
+    if not normalized:
+        normalized.append(BusinessIntent.MODIFY_TRIP)
+    return normalized
+
+
+def requires_user_confirmation(intents: list[BusinessIntent]) -> bool:
+    return any(item in TRANSACTION_INTENTS for item in intents)
+
+
+def apply_confirmation_rules(
+    text: str,
+    intents: list[BusinessIntent],
+    *,
+    fallback_invalidated: bool = False,
+) -> tuple[list[BusinessIntent], bool]:
+    invalidated = fallback_invalidated or confirmation_invalidated_for_text(text)
+    return normalize_confirmation_intents(intents, invalidated=invalidated), invalidated
+
+
 def detect_intents(text: str) -> tuple[list[BusinessIntent], RuleConfidence, bool]:
     if _OUT_OF_SCOPE_RE.search(text):
         return [BusinessIntent.OUT_OF_SCOPE], "HIGH", False
@@ -80,10 +111,8 @@ def detect_intents(text: str) -> tuple[list[BusinessIntent], RuleConfidence, boo
     if _RESUME_RE.search(text) and not re.search(r"买|退|改签|订|查票", text):
         return [BusinessIntent.RESUME_TASK], "HIGH", False
     intents: list[BusinessIntent] = []
-    confirmation_invalidated = False
     confirmed_word = bool(_CONFIRM_WORD_RE.search(text))
-    if confirmed_word and _OVERRIDE_RE.search(text):
-        confirmation_invalidated = True
+    confirmation_invalidated = confirmation_invalidated_for_text(text)
     if _RENAME_RE.search(text):
         intents.append(BusinessIntent.RENAME_TRIP)
     if _COPY_RE.search(text):
@@ -168,14 +197,15 @@ def detect_intents(text: str) -> tuple[list[BusinessIntent], RuleConfidence, boo
         and _PURE_CONFIRM_RE.match(text.strip())
     ):
         intents = [BusinessIntent.CONFIRM]
-    if confirmation_invalidated and BusinessIntent.CONFIRM in intents:
-        intents = [item for item in intents if item is not BusinessIntent.CONFIRM]
-        if not intents:
-            intents.append(BusinessIntent.MODIFY_TRIP)
+    intents = normalize_confirmation_intents(intents, invalidated=confirmation_invalidated)
     return intents, "HIGH", confirmation_invalidated
 
 __all__ = [
+    "apply_confirmation_rules",
+    "confirmation_invalidated_for_text",
     "detect_intents",
+    "normalize_confirmation_intents",
+    "requires_user_confirmation",
     "_AMBIGUOUS_TARGET_RE",
     "_CURRENT_OPTION_RE",
     "_CURRENT_TRIP_RE",

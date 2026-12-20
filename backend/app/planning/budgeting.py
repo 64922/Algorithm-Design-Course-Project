@@ -12,21 +12,6 @@ from app.trips.enums import BudgetMode, BudgetScope
 from app.trips.schemas import BudgetSpec
 
 
-def _issue(
-    code: IssueCode,
-    message: str,
-    *,
-    segment_position: int | None = None,
-    leg_position: int | None = None,
-) -> ConstraintIssue:
-    return make_issue(
-        code,
-        message,
-        segment_position=segment_position,
-        leg_position=leg_position,
-    )
-
-
 def _assess_single(
     budget: BudgetSpec,
     target: str,
@@ -75,7 +60,7 @@ def _assess_single(
         message=message,
     )
     issue = (
-        _issue(
+        make_issue(
             IssueCode.HARD_BUDGET_EXCEEDED,
             message,
             segment_position=segment_position,

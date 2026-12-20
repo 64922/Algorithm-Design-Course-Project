@@ -15,6 +15,7 @@ from pydantic import (
 from app.core.time import SHANGHAI_TZ
 from app.railway.enums import AvailabilityStatus, DataSource, LocationKind, SeatType, TrainType
 from app.trips.enums import BudgetMode, TripStatus, TripType
+from app.trips.location_matching import station_matches_location
 from app.trips.primitives import (
     MAX_DISPLAY_NAME_LENGTH,
     MAX_TITLE_LENGTH,
@@ -162,12 +163,6 @@ def _locations_equal(left: SegmentLocation, right: SegmentLocation) -> bool:
     return True
 
 
-def _station_matches_location(station: StationSnapshot, location: SegmentLocation) -> bool:
-    if location.kind is LocationKind.CITY:
-        return station.city == location.city
-    return station.station_code == location.station_code
-
-
 class PlanSegment(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -203,9 +198,9 @@ class PlanSegment(BaseModel):
             return self
         first = self.legs[0]
         last = self.legs[-1]
-        if not _station_matches_location(first.service_snapshot.origin_station, self.origin):
+        if not station_matches_location(first.service_snapshot.origin_station, self.origin):
             raise ValueError("首个乘车区间出发站与行程段出发站点不匹配")
-        if not _station_matches_location(
+        if not station_matches_location(
             last.service_snapshot.destination_station, self.destination
         ):
             raise ValueError("末个乘车区间到达站与行程段目的站点不匹配")

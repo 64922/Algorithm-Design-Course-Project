@@ -23,6 +23,7 @@ from app.nlp.assist import (
     validate_proposal,
 )
 from app.nlp.assist_merge import merge_validated_assist
+from app.nlp.intent_rules import apply_confirmation_rules, requires_user_confirmation
 from app.nlp.labels import (
     FROZEN_SUPERVISOR_INTENT_LABELS,
     BusinessIntent,
@@ -131,6 +132,9 @@ class SemanticService:
                 )
             )
 
+        intents, confirmation_invalidated = apply_confirmation_rules(
+            text, intents, fallback_invalidated=rules.confirmation_invalidated
+        )
         applied = not conflicts
         if not applied:
             updates = []
@@ -157,8 +161,8 @@ class SemanticService:
             applied=applied,
             requires_backend_validation=True,
             authorized=False,
-            requires_user_confirmation=rules.requires_user_confirmation,
-            confirmation_invalidated=rules.confirmation_invalidated,
+            requires_user_confirmation=requires_user_confirmation(intents),
+            confirmation_invalidated=confirmation_invalidated,
             degraded=bool(degraded_reasons),
             degraded_reasons=list(dict.fromkeys(degraded_reasons)),
             assistant=assistant,
@@ -268,12 +272,18 @@ class SemanticService:
     ) -> bool:
         if local_model.status == "OVERLONG":
             return True
-        if local_model.status != "OK":
-            return False
         if _COMPLEX_REFERENCE_RE.search(text):
             return True
         if rules.conflicts:
             return True
+        if local_model.status in {"MISSING", "FAILED"}:
+            if BusinessIntent.OUT_OF_SCOPE in rules.intents:
+                return True
+            return rules.rule_confidence == "LOW" and bool(
+                rules.updates or rules.requested_attributes or rules.clarification_fields
+            )
+        if local_model.status != "OK":
+            return False
         if rules.rule_confidence == "LOW":
             return True
         if not supervisor.labels:

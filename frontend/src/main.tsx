@@ -28,7 +28,7 @@ import {VoiceRecorder} from './VoiceRecorder'
 import {Inspiration} from './Inspiration'
 import {isFormalRuntime, type MessageSource} from './services/conversations'
 import {useConversationHistory} from './services/conversationHistory'
-import {appendTranscript, degradedNotice, sourceAfterEdit, sourceAfterTranscription} from './services/voice'
+import {appendTranscript, degradedNotice, sourceAfterEdit, sourceAfterSend, sourceAfterTranscription} from './services/voice'
 import {createActiveRun,requestCancel,startFormalRun,type ActiveRun,type FormalRunDeps} from './services/formalRun'
 
 const formal=isFormalRuntime()
@@ -151,7 +151,7 @@ function App(){
  function sendFormal(raw:string,reset=false){
    if(running)return
    const messageSource:MessageSource=reset?'text':sourceRef.current
-   updateSource('text');setVoiceNotice('')
+   updateSource(sourceAfterSend());setVoiceNotice('')
    let entryKey=reset?0:(active||0)
    if(!entryKey){
      entryKey=++sequence.current

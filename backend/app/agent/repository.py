@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.agent.model import ChatMessage
 from app.conversation.models import AgentRun, Conversation, ConversationState, Message
+from app.conversation.state import update_conversation_state
 from app.core.time import to_utc, utc_now
 from app.database.session import Database
 
@@ -154,6 +155,21 @@ def update_last_sequence(database: Database, run_id: uuid.UUID, sequence: int) -
         return True
 
 
+def _save_semantic_focus(
+    session: Session,
+    conversation_id: uuid.UUID,
+    semantic_snapshot: dict[str, object],
+) -> None:
+    row = session.scalar(
+        select(ConversationState).where(ConversationState.conversation_id == conversation_id)
+    )
+    if row is None:
+        return
+    focus = dict(row.focus or {})
+    focus["last_semantic_parse"] = semantic_snapshot
+    update_conversation_state(session, conversation_id, focus=focus)
+
+
 def persist_assistant_message(
     database: Database,
     run_id: uuid.UUID,
@@ -161,6 +177,7 @@ def persist_assistant_message(
     content: str,
     status: str,
     citations: Sequence[object] = (),
+    semantic_snapshot: dict[str, object] | None = None,
 ) -> uuid.UUID | None:
     if not content.strip():
         return None
@@ -180,6 +197,8 @@ def persist_assistant_message(
             existing.content = content
             existing.status = status
             existing.citations = list(citations)
+            if semantic_snapshot is not None:
+                _save_semantic_focus(session, run.conversation_id, semantic_snapshot)
             return existing.id
         message = Message(
             id=assistant_message_id(run_id),
@@ -197,6 +216,8 @@ def persist_assistant_message(
         if conversation is not None:
             conversation.updated_at = now
         session.flush()
+        if semantic_snapshot is not None:
+            _save_semantic_focus(session, run.conversation_id, semantic_snapshot)
         return message.id
 
 

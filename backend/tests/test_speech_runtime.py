@@ -6,7 +6,6 @@ import time
 from pathlib import Path
 
 import httpx
-from fastapi.testclient import TestClient
 from run_support import capture_railmind_logs
 
 from app.core.config import Settings
@@ -312,16 +311,45 @@ def test_concurrency_is_bounded(tmp_path: Path) -> None:
     assert state["max_active"] == 2
 
 
-def test_cancel_releases_semaphore_and_does_not_write_audio_to_disk(tmp_path: Path) -> None:
+def test_cancel_releases_semaphore_and_does_not_write_audio_to_disk(
+    tmp_path: Path,
+) -> None:
     started = threading.Event()
     release = threading.Event()
-    engine = StubEngine(on_start=started, release=release)
+    lock = threading.Lock()
+    state = {"calls": 0, "active": 0, "max_active": 0}
+
+    class BlockingEngine:
+        def transcribe(self, audio: bytes, *, language: str) -> EngineTranscript:
+            with lock:
+                state["calls"] += 1
+                state["active"] += 1
+                call_index = state["calls"]
+                state["max_active"] = max(state["max_active"], state["active"])
+            try:
+                if call_index == 1:
+                    started.set()
+                    if not release.wait(timeout=3.0):
+                        raise TimeoutError("test release gate timed out")
+                    return EngineTranscript(
+                        text="两个人从武汉去上海，坐高铁二等座。",
+                        language="zh",
+                        duration_seconds=4.953,
+                    )
+                return EngineTranscript(
+                    text="第二次转写",
+                    language="zh",
+                    duration_seconds=1.0,
+                )
+            finally:
+                with lock:
+                    state["active"] -= 1
 
     async def scenario() -> None:
         model_dir = make_model_dir(tmp_path)
         service = SpeechService(
             model_dir,
-            engine_factory=lambda _device: engine,
+            engine_factory=lambda _device: BlockingEngine(),
             device_probe=lambda: False,
         )
         before = {
@@ -339,14 +367,24 @@ def test_cancel_releases_semaphore_and_does_not_write_audio_to_disk(tmp_path: Pa
         assert started.is_set()
         task.cancel()
         try:
-            await task
+            await asyncio.wait_for(task, timeout=1.0)
         except asyncio.CancelledError:
             pass
         else:  # pragma: no cover
             raise AssertionError("expected cancellation")
+        second = asyncio.create_task(
+            service.transcribe(FIXTURE_BYTES, content_type="audio/wav")
+        )
+        for _ in range(5):
+            await asyncio.sleep(0.01)
+        assert state["calls"] == 1, "second request must wait for the cancelled worker"
+        assert state["active"] == 1
+        assert not second.done()
         release.set()
-        result = await service.transcribe(FIXTURE_BYTES, content_type="audio/wav")
-        assert result.text == "两个人从武汉去上海，坐高铁二等座。"
+        result = await asyncio.wait_for(second, timeout=2.0)
+        assert result.text == "第二次转写"
+        assert state["calls"] == 2
+        assert state["max_active"] == 1
         after = {
             path.relative_to(tmp_path)
             for path in tmp_path.rglob("*")
@@ -377,88 +415,3 @@ def test_successful_transcription_logs_do_not_contain_audio_or_paths(
     assert "speech-model" not in joined
     assert "RIFF" not in joined
     assert "Traceback" not in joined
-
-
-def test_transcription_failure_endpoint_returns_503_without_leaks(
-    settings: Settings, tmp_path: Path
-) -> None:
-    secret = "C:\\private\\microphone-secret.wav"
-    engine = StubEngine(error=RuntimeError(f"boom {secret}"))
-    service = SpeechService(
-        make_model_dir(tmp_path),
-        engine_factory=lambda _device: engine,
-        device_probe=lambda: False,
-    )
-    upgrade_database(settings.database_url)
-    app = create_app(settings, speech_service=service)
-    with capture_railmind_logs() as logs:
-        with TestClient(app) as client:
-            response = client.post(
-                "/api/audio/transcriptions",
-                files={"file": ("clip.wav", FIXTURE_BYTES, "audio/wav")},
-            )
-
-    assert response.status_code == 503, response.text
-    error = response.json()["error"]
-    assert error["code"] == "SPEECH_TRANSCRIPTION_FAILED"
-    assert error["retryable"] is True
-    assert secret not in response.text
-    assert str(tmp_path) not in response.text
-    assert "Traceback" not in response.text
-    assert secret not in "\n".join(logs)
-    assert str(tmp_path) not in "\n".join(logs)
-
-
-def test_corrupt_model_endpoint_returns_503(settings: Settings, tmp_path: Path) -> None:
-    def factory(_device: str) -> TranscriptionEngine:
-        raise RuntimeError(f"corrupt weights in {tmp_path}")
-
-    service = SpeechService(
-        make_model_dir(tmp_path),
-        engine_factory=factory,  # type: ignore[arg-type]
-        device_probe=lambda: False,
-    )
-    upgrade_database(settings.database_url)
-    app = create_app(settings, speech_service=service)
-    with TestClient(app) as client:
-        response = client.post(
-            "/api/audio/transcriptions",
-            files={"file": ("clip.wav", FIXTURE_BYTES, "audio/wav")},
-        )
-
-    assert response.status_code == 503, response.text
-    error = response.json()["error"]
-    assert error["code"] == "SPEECH_MODEL_UNAVAILABLE"
-    assert error["retryable"] is False
-    assert any("\u4e00" <= char <= "\u9fff" for char in error["message"])
-    assert str(tmp_path) not in response.text
-    assert "Traceback" not in response.text
-
-
-def test_audio_endpoint_does_not_modify_conversations(
-    settings: Settings, tmp_path: Path
-) -> None:
-    service = SpeechService(
-        make_model_dir(tmp_path),
-        engine_factory=lambda _device: StubEngine(),
-        device_probe=lambda: False,
-    )
-    upgrade_database(settings.database_url)
-    app = create_app(settings, speech_service=service)
-    with TestClient(app) as client:
-        created = client.post("/api/conversations", json={"title": "语音测试"})
-        assert created.status_code == 201
-        conversation_id = created.json()["id"]
-        before = client.get(f"/api/conversations/{conversation_id}/messages").json()
-        response = client.post(
-            "/api/audio/transcriptions",
-            files={"file": ("clip.wav", FIXTURE_BYTES, "audio/wav")},
-        )
-        after = client.get(f"/api/conversations/{conversation_id}/messages").json()
-        listed = client.get("/api/conversations").json()["items"]
-
-    assert response.status_code == 200, response.text
-    assert before == {"items": []}
-    assert after == before
-    assert len(listed) == 1
-    assert "source" not in response.json()

@@ -36,12 +36,13 @@
 - `backend/app/trips/{enums,errors,models,primitives,schemas,service,seed}.py`：
   - 严格 Pydantic 领域模型（`extra="forbid"`）：`SegmentLocation`（城市或指定车站）、`BudgetSpec`（4 种作用域 + `HARD`/`PREFERRED`，单段可指定 `segment_position`）、`SegmentConstraints`、`ServiceSnapshot`/`PlanLeg`、`PlanSegment`、`TripDraft`、`TripPlan`。
   - 校验：1～5 名不重复乘车人；1～4 个位置从 1 连续有序的行程段；每段最多 2 个区间且位置从 1 连续有序；往返计划必须两段且起讫点相反；相邻段城市衔接、前段到达 ≤ 后段出发、`min_stay_minutes` 主动停留最短要求；段内同站换乘按站码匹配且到达 ≤ 出发；首区间出发日期与段日期一致；带时区时间强制 UTC 规范化并保留跨午夜次日到达。
-  - 持久化用例：`create_trip`、`save_trip(expected_revision=...)`、`get_trip`；保存时旧段/区间/关联被替换，`revision` 递增，过期版本抛出 `TripRevisionConflict` 并带当前版本；读取时重新校验 JSON 与结构化字段。
+  - 持久化用例：`create_trip`、`save_trip(expected_revision=...)`、`get_trip`；保存使用数据库条件更新原子校验版本（`UPDATE trips ... WHERE id = :id AND revision = :expected_revision`，检查 `rowcount`，区分不存在与版本冲突并在同事务替换段/区间/乘车人关联后重新读取）；旧段/区间/关联被替换，`revision` 递增，过期版本抛出带当前版本的 `TripRevisionConflict` 且不部分写入；读取时重新校验 JSON 与结构化字段。
 - `backend/app/planning/`：
   - `transfer.py`：默认换乘窗口 30～180 分钟（含两端）；`StationTransferPolicy` 支持注入已核实站规，取与默认窗口交集（更严格优先），未核实站规忽略；不合法/无交集站规配置报错。`check_transfer_pair` 先按 `station_code` 同站匹配（同城异站判 `TRANSFER_STATION_MISMATCH`），再按完整带时区日期时间校验顺序与等待分钟。
   - `LocalTransferRelation`：基于本地模拟车次计划起讫边确定性推导中转站，按站码排序最多 3 个候选；如北京→上海为 `HKN、WHN`，长沙→深圳为 `GZQ、IZQ`，西安→重庆为 `ICW`，支持自定义边/站点覆盖测试。
-  - `budgeting.py` / `constraints.py`：按每人每区间以整数分累加；输出每人费用与单段/合计费用；四种预算作用域：`TRIP_TOTAL`、`TRIP_PER_PERSON`、`SEGMENT_TOTAL`、`SEGMENT_PER_PERSON`（段作用域指定 `segment_position` 时只查该段，否则逐段检查）；硬预算严格超限才排除、恰好等于上限保留、无硬预算跳过；偏好预算永不由其排除但在 `budget_assessments` 中说明是否超出；未知价格不用于排除但标记待核实，未知余票标记待核实而非无票/可行；`remaining >= 人数` 才可行，余票 0 或不足为冲突。
-  - `conversion.py` / `collection.py` / `composition.py` / `service.py`：只消费标准化 `Train`/`SeatOffer`，不泄漏 ORM；`RailwayQueryService.find_trains_between` 为内部辅助方法（非新增工具协议）。先查直达，直达无可行组合或 `compare_transfers=True` 时才对允许换乘的段扩展；plan 级或段级 `direct_only` 绝不扩展。逐段 DFS 组合并对完整叶节点再次校验；输出 `feasible`、`conflicts`（可读中文原因与代码）、`unverified`、`coverage_gaps`、`search_scope`（仅直达/直达+中转、每段直达车次数与选项数、扩展原因、检查的中转站及计数、来源 `LOCAL_SIMULATED`、查询时间、`optimality_claim=NOT_GLOBAL_OPTIMUM`、覆盖说明）与免责声明。查询异常记脱敏日志（仅操作名与错误类型）并作为 `DATA_UNAVAILABLE` 待核实缺口输出，不判为无票。
+  - `budgeting.py` / `constraints.py`：按每人每区间以整数分累加；输出每人费用与单段/合计费用；四种预算作用域：`TRIP_TOTAL`、`TRIP_PER_PERSON`、`SEGMENT_TOTAL`、`SEGMENT_PER_PERSON`（段作用域指定 `segment_position` 时只查该段，否则逐段检查）；硬预算严格超限才排除、恰好等于上限保留、无硬预算跳过；偏好预算永不由其排除但在 `budget_assessments` 中说明是否超出；未知价格不用于排除但标记待核实。余票按 `service_snapshot.availability` 契约判定：`AVAILABLE` 且 `remaining >= 人数` 才可行；`INSUFFICIENT`/`NOT_OFFERED` 判 `INSUFFICIENT_AVAILABILITY` 冲突；`UNKNOWN` 即使 `remaining` 有值也判 `AVAILABILITY_UNKNOWN` 待核实；状态与 `remaining` 矛盾时保守处理（`AVAILABLE` 但余票缺失待核实、余票不足判冲突）。
+  - `conversion.py` / `collection.py` / `composition.py` / `service.py`：只消费标准化 `Train`/`SeatOffer`，不泄漏 ORM；`RailwayQueryService.find_trains_between` 为内部辅助方法（非新增工具协议），具体查询实现拆分到 `railway/planning_queries.query_trains_between`。先查直达，直达无可行组合或 `compare_transfers=True` 时才对允许换乘的段扩展；plan 级或段级 `direct_only` 绝不扩展。单次 `plan_trip` 执行内通过 `LookupCache` 复用相同查询参数的结果（含失败结果，避免重复查库；不跨请求缓存）。组合采用按行程段顺序深度 DFS：在部分前缀提前排除可确定的跨段跨日顺序/最短停留违例（不误剪未知余票/价格）；对仍有剩余段的硬预算分支按“已知最低费用后缀和”做剪枝，`已选费用 + 剩余最低费用` 严格超过硬上限才剪、等于上限保留，无硬预算/未知价格/偏好预算不得用于排除；完整叶节点仍逐一 `evaluate_option` 复核（保留单段/叶节点冲突解释输出）。输出 `feasible`、`conflicts`（可读中文原因与代码）、`unverified`、`coverage_gaps`、`search_scope`（仅直达/直达+中转、每段直达车次数与选项数、扩展原因、检查的中转站及计数、来源 `LOCAL_SIMULATED`、查询时间、`optimality_claim=NOT_GLOBAL_OPTIMUM`、覆盖说明）与免责声明。查询异常记脱敏日志（仅操作名与错误类型）并作为 `DATA_UNAVAILABLE` 待核实缺口输出，不判为无票；`plan_trip` 已抽取直达查询/段扩展/缺口辅助方法降低嵌套。
+  - `trips/location_matching.py`：单一共享 `station_matches_location`，由 `trips/schemas.py` 与 `planning/constraints.py` 共同调用（移除双份 `_station_matches_location`）；`planning/budgeting.py` 直接使用 `planning.issues.make_issue`，移除重复 `_issue` 包装。
   - `demo.py`：离线固定样例 CLI。
 
 ## 2. 固定样例与真实输出
@@ -71,16 +72,23 @@
 
 自动化测试 `backend/tests/test_planning_demo.py` 在阻断 socket 连接下复现同一链路，并校验 CLI 输出不含凭据、环境文件、内部路径或异常栈关键词。
 
+### 2.1 代码审查修复（W04 / #15）
+
+- **保存计划并发原子性**：`save_trip` 改用数据库条件更新原子校验版本，并在同一事务中替换段/区间/乘车人关联后重读；不存在与版本冲突分别抛 `TripNotFound`/`TripRevisionConflict(current_revision)`，过期版本不产生部分写入。新增 `backend/tests/test_trips_save_atomic.py`：陈旧版本保存后子表与原计划保持一致、无部分替换；SQLite 临时库双线程同 `expected_revision` 并发保存恰有一个成功、另一个得到当前版本 2 的冲突，最终计划与胜出草稿一致且关联行数正确。
+- **余票状态契约**：`planning/constraints.py` 不再仅看 `remaining`/`price_fen`；`availability` 非 `AVAILABLE` 或与余票矛盾时保守判定，价格未知仍待核实。新增 `backend/tests/test_planning_availability_contract.py` 覆盖显式 `INSUFFICIENT`/`NOT_OFFERED`（即使余票数值充足也冲突）、`UNKNOWN` 且 `remaining` 有值仍待核实、`AVAILABLE` 但余票缺失/不足、余票与价格同时未知。
+- **查询复用与组合剪枝**：`planning/collection.py::LookupCache` 在单次 `plan_trip` 内复用相同参数查询结果（含失败结果），跨请求不复用；`planning/composition.py` 按段 DFS，在部分前缀排除确定的跨段时间顺序/最短停留违例，并按硬预算作用域用已知最低费用后缀和剪枝（`>` 才剪、未知价格/偏好预算不排除、叶节点完整 `evaluate_option` 复核）。新增 `backend/tests/test_planning_composition_pruning.py` 覆盖：跨段顺序/最短停留前缀剪枝且未知余票不误剪、总预算后缀剪枝与恰好等于上限保留、未知价格不用于剪枝、偏好预算不排除、段作用域预算剪枝、单次执行内直接/失败/中转查询缓存与跨请求不复用。既有单段/预算/余票/演示固定样例结果保持。
+- **去重与拆分**：共享 `station_matches_location` 与 `make_issue` 去重；`railway/service.py::find_trains_between` 实现拆分到 `railway/planning_queries.py`（仍为内部辅助，不新增工具协议）。既有测试按主题拆分为多个 ≤500 行文件（`test_planning_constraints.py` / `_budget.py` / `_transfer.py`、`test_planning_service.py` / `_integration.py` + `planning_service_support.py`、`test_trips_domain.py` / `test_trips_service.py` + `trips_test_support.py`），所有既有用例保留未删减。
+
 ## 3. 自动化测试覆盖
 
 新增测试文件：
 
 - `backend/tests/test_trips_passengers.py`：五名乘车人幂等初始化、重命名后重复初始化/应用重启不覆盖、无真实证件列、CLI、`GET/PATCH /api/passengers` 排序/校验/404/422/错误体/脱敏、未迁移数据库 lifespan 不崩溃、迁移后自动初始化。
 - `backend/tests/test_trips_schema.py`：迁移 0005 表/列/唯一/外键/CHECK/索引、`Base.metadata`、升级-降级-再升级、重复迁移保留数据、计划删除级联段/区间/乘车人关联并保留乘车人、乘车人被引用时 `RESTRICT`、启动检查覆盖新表。
-- `backend/tests/test_trips_domain.py`：人数 0/6、4 段上限/5 段、重复乘客、非法段/区间顺序、3 区间、单程/往返/多城市、跨午夜、站点/同站换乘/日期/时间窗/主动停留/最短停留、预算模式与段位置、创建/读取/保存、revision 冲突、持久化 JSON 损坏校验、未知乘车人。
+- `backend/tests/test_trips_domain.py` + `test_trips_service.py`（共享 `trips_test_support.py`）：人数 0/6、4 段上限/5 段、重复乘客、非法段/区间顺序、3 区间、单程/往返/多城市、跨午夜、站点/同站换乘/日期/时间窗/主动停留/最短停留、预算模式与段位置、创建/读取/保存、revision 冲突、持久化 JSON 损坏校验、未知乘车人；`test_trips_save_atomic.py` 覆盖陈旧版本原子性与并发保存冲突。
 - `backend/tests/test_planning_transfer.py`：29/30/180/181 分钟含端点、更严站规 44/45/120/121、未核实站规忽略、无交集站规报错、同站码匹配与同城异站拒绝、跨午夜全日期时间、本地中转关系确定性与最多 3 个候选。
-- `backend/tests/test_planning_constraints.py`：可行项费用/耗时/来源/查询时间/稳定 ID、余票不足/0 张、未知价格/余票待核实不冒充可行、四种预算作用域、硬上限相等保留与严格超限排除、每人/合计金额、偏好预算只提示不排除、车型/席别/站点/日期/时间窗冲突、换乘等待/站规/同城异站/顺序、等待计入耗时、段间主动停留不计入耗时、缺失区间冲突。
-- `backend/tests/test_planning_service.py`：直达满足不扩展、要求比较时扩展且最多 3 个中转站、直达失败触发展开、仅直达/段级仅直达绝不扩展、仅直达覆盖不到缺口、预算与余票冲突及待核实、查询失败与中转站查询失败脱敏且不判无票、站规与中转关系注入、本地模拟数据库集成（预算/余票/未知/换乘同站/跨午夜/仅直达）。
+- `backend/tests/test_planning_constraints.py` + `test_planning_constraints_budget.py` + `test_planning_constraints_transfer.py`：可行项费用/耗时/来源/查询时间/稳定 ID、余票不足/0 张/非 `AVAILABLE` 状态、未知价格/余票待核实不冒充可行、四种预算作用域、硬上限相等保留与严格超限排除、每人/合计金额、偏好预算只提示不排除、车型/席别/站点/日期/时间窗冲突、换乘等待/站规/同城异站/顺序、等待计入耗时、段间主动停留不计入耗时、缺失区间冲突；`test_planning_availability_contract.py` 单独覆盖 availability 状态契约。
+- `backend/tests/test_planning_service.py` + `test_planning_service_integration.py`（共享 `planning_service_support.py`）：直达满足不扩展、要求比较时扩展且最多 3 个中转站、直达失败触发展开、仅直达/段级仅直达绝不扩展、仅直达覆盖不到缺口、预算与余票冲突及待核实、查询失败与中转站查询失败脱敏且不判无票、站规与中转关系注入、本地模拟数据库集成（预算/余票/未知/换乘同站/跨午夜/仅直达）；`test_planning_composition_pruning.py` 覆盖 DFS 前缀剪枝、预算后缀剪枝边界与查询缓存复用。
 - `backend/tests/test_planning_demo.py`：固定时钟离线演示与 CLI 可复现输出、断网断言、无凭据/路径泄露、固定样例失败原因和已查范围断言。
 - 更新既有测试：`test_database.py` 模型表集合加入五张契约表；`test_railway_schema.py`、`test_knowledge_database.py` 迁移 head 更新为 `0005_trips_passengers`；`test_scripts.py` 增加乘客初始化与重复 setup 保留修改昵称断言（未弱化既有断言）。
 
@@ -89,11 +97,11 @@
 执行环境：railmind 独立环境 Python 3.11.18，工作目录 `backend`。
 
 1. `python -m ruff check app tests` → `All checks passed!`
-2. `python -m mypy app` → `Success: no issues found in 72 source files`
-3. `python -m pytest -q` → `233 passed in 243.20s (0:04:03)`（含新增用例与既有 W01～W03 全量后端用例，默认离线、临时 SQLite、固定时钟）
+2. `python -m mypy app` → `Success: no issues found in 104 source files`
+3. `python -m pytest -q` → 审查修复后全量复验：`337 passed in 276.99s (0:04:36)`（含既有 W01～W03/语音/语义用例与新增用例，默认离线、临时 SQLite、固定时钟）
 4. `python -m app.planning.demo` → 退出码 0，固定时钟与种子、七个固定样例结果见第 2 节。
 
-前端无改动，未运行前端构建与视觉回归；默认检查不消耗任何外部 API 额度。
+本次审查修复未改前端页面/视觉基准（仅全局修复一并调整 `frontend/src/main.tsx` 接入已存在的 `sourceAfterSend()` 纯函数并在前端检查中通过）；默认检查不消耗任何外部 API 额度。
 
 ## 5. 未测项、边界与待用户知悉事项
 

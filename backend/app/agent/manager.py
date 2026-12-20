@@ -1,80 +1,33 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 import uuid
-from collections.abc import AsyncIterator
 from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent import repository
-from app.agent.errors import ErrorInfo, ModelFailure, error_for
+from app.agent.errors import ErrorInfo, error_for
 from app.agent.events import RunEvent, make_event
-from app.agent.model import (
-    SYSTEM_INSTRUCTION,
-    ChatMessage,
-    ChatModel,
-    ModelChunk,
-    TokenUsage,
+from app.agent.model import SYSTEM_INSTRUCTION, ChatMessage, ChatModel, TokenUsage
+from app.agent.semantic_stage import (
+    SemanticStageOutcome,
+    execute_semantic_stage,
+    semantic_focus_snapshot,
 )
 from app.agent.state import ResyncNotice, RunGone, RunState, Subscription
+from app.agent.streaming import (
+    StreamOutcome,
+    consume_answer_stream,
+    task_payload,
+    token_usage_payload,
+)
 from app.database.session import Database
-from app.nlp.context import build_semantic_context
+from app.nlp.schemas import ParseResult
 from app.nlp.service import SemanticService
 
 logger = logging.getLogger("railmind")
-
-TASK_ID = "answer_generation"
-TASK_TOOL = "deepseek_chat"
-TASK_DISPLAY_TEXT = "生成回复"
-
-
-def _task_payload() -> dict[str, Any]:
-    return {
-        "task_id": TASK_ID,
-        "tool": TASK_TOOL,
-        "display_text": TASK_DISPLAY_TEXT,
-    }
-
-
-def _token_usage_payload(
-    usage: TokenUsage | None,
-    model_name: str | None,
-) -> dict[str, object] | None:
-    resolved_model = usage.model if usage is not None and usage.model else model_name
-    if usage is None and resolved_model is None:
-        return None
-    return {
-        "model": resolved_model,
-        "prompt_tokens": usage.prompt_tokens if usage is not None else None,
-        "completion_tokens": usage.completion_tokens if usage is not None else None,
-        "total_tokens": usage.total_tokens if usage is not None else None,
-    }
-
-
-async def _next_chunk(stream: AsyncIterator[ModelChunk]) -> ModelChunk:
-    return await anext(stream)
-
-
-async def _close_stream(stream: AsyncIterator[ModelChunk]) -> None:
-    close = getattr(stream, "aclose", None)
-    if not callable(close):
-        return
-    try:
-        result = close()
-        if inspect.isawaitable(result):
-            task = asyncio.ensure_future(result)
-            try:
-                await asyncio.wait({task}, timeout=1.0)
-            finally:
-                if not task.done():
-                    task.cancel()
-                elif not task.cancelled():
-                    _ = task.exception()
-    except Exception:
-        return
 
 
 class RunManager:
@@ -97,7 +50,12 @@ class RunManager:
         self.max_states = max_states
         self.cancel_grace_seconds = cancel_grace_seconds
         self._states: dict[uuid.UUID, RunState] = {}
+        self._semantic_results: dict[uuid.UUID, ParseResult] = {}
         self._shutting_down = False
+
+    def semantic_result(self, run_id: uuid.UUID) -> ParseResult | None:
+        """返回本执行内存中的最近语义解析结果（供状态追踪/实验室/测试消费）。"""
+        return self._semantic_results.get(run_id)
 
     def set_model(self, model: ChatModel) -> None:
         self._model = model
@@ -110,52 +68,9 @@ class RunManager:
         run_id: uuid.UUID,
         context: repository.RunContext,
         state: RunState,
-    ) -> tuple[str, bool]:
-        """在回答生成前执行第二层语义解析；异常降级，取消不阻塞。"""
-
-        if self._semantic_service is None:
-            return "", False
-        content = context.messages[-1].content if context.messages else ""
-        parse_task = asyncio.create_task(
-            self._semantic_service.parse(
-                content,
-                session_time=context.created_at,
-                revision=context.state_revision,
-            )
-        )
-        cancel_task = asyncio.create_task(state.cancel_event.wait())
-        try:
-            done, _pending = await asyncio.wait(
-                {parse_task, cancel_task},
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            if cancel_task in done and cancel_task.result():
-                parse_task.cancel()
-                await asyncio.gather(parse_task, return_exceptions=True)
-                return "", True
-            cancel_task.cancel()
-            await asyncio.gather(cancel_task, return_exceptions=True)
-            try:
-                result = await parse_task
-            except asyncio.CancelledError:
-                return "", state.cancel_event.is_set()
-            except Exception as error:
-                logger.warning(
-                    "语义解析异常 run_id=%s error=%s", run_id, type(error).__name__
-                )
-                return build_semantic_context(None, reason="SEMANTIC_PARSE_FAILED"), False
-            try:
-                return build_semantic_context(result), False
-            except Exception as error:
-                logger.warning(
-                    "语义上下文构建异常 run_id=%s error=%s", run_id, type(error).__name__
-                )
-                return build_semantic_context(None, reason="SEMANTIC_CONTEXT_FAILED"), False
-        except asyncio.CancelledError:
-            parse_task.cancel()
-            cancel_task.cancel()
-            await asyncio.gather(parse_task, cancel_task, return_exceptions=True)
-            raise
+    ) -> SemanticStageOutcome:
+        """兼容包装：语义解析调用已拆分至 semantic_stage 模块。"""
+        return await execute_semantic_stage(self._semantic_service, run_id, context, state)
 
     def recover_startup(self) -> int:
         try:
@@ -331,10 +246,16 @@ class RunManager:
         return event
 
     async def _finish_cancelled(
-        self, run_id: uuid.UUID, content: str, token_usage: dict[str, object] | None
+        self,
+        run_id: uuid.UUID,
+        content: str,
+        token_usage: dict[str, object] | None,
+        semantic_result: ParseResult | None = None,
     ) -> None:
-        self._emit(run_id, "task.cancelled", _task_payload())
-        assistant_id = await self._persist_and_complete(run_id, content, status="CANCELLED")
+        self._emit(run_id, "task.cancelled", task_payload())
+        assistant_id = await self._persist_and_complete(
+            run_id, content, status="CANCELLED", semantic_result=semantic_result
+        )
         payload: dict[str, Any] = {"status": "CANCELLED"}
         if assistant_id is not None:
             payload["assistant_message_id"] = assistant_id
@@ -349,6 +270,7 @@ class RunManager:
         accumulated: list[str] = []
         model_name: str | None = None
         usage: TokenUsage | None = None
+        semantic_result: ParseResult | None = None
         try:
             context = repository.load_context(self.database, run_id)
             if context is None:
@@ -366,17 +288,19 @@ class RunManager:
                     "message_id": str(context.message_id),
                 },
             )
-            self._emit(run_id, "task.started", _task_payload())
+            self._emit(run_id, "task.started", task_payload())
             cancelled = False
             failure: ErrorInfo | None = None
 
             if state.cancel_event.is_set():
                 cancelled = True
             else:
-                semantic_suffix, semantic_cancelled = await self._parse_semantics(
-                    run_id, context, state
-                )
-                if semantic_cancelled or state.cancel_event.is_set():
+                stage = await self._parse_semantics(run_id, context, state)
+                semantic_suffix = stage.suffix
+                semantic_result = stage.result
+                if semantic_result is not None:
+                    self._semantic_results[run_id] = semantic_result
+                if stage.cancelled or state.cancel_event.is_set():
                     cancelled = True
                 else:
                     messages = [
@@ -385,86 +309,47 @@ class RunManager:
                         ),
                         *context.messages,
                     ]
-                    stream: AsyncIterator[ModelChunk] | None = None
+                    outcome = StreamOutcome()
                     try:
-                        stream = self._model.stream(messages)
-                        while True:
-                            next_task = asyncio.create_task(_next_chunk(stream))
-                            cancel_task = asyncio.create_task(state.cancel_event.wait())
-                            done, _pending = await asyncio.wait(
-                                {next_task, cancel_task},
-                                return_when=asyncio.FIRST_COMPLETED,
-                            )
-                            if cancel_task in done and cancel_task.result():
-                                next_task.cancel()
-                                await asyncio.gather(next_task, return_exceptions=True)
-                                cancelled = True
-                                break
-                            cancel_task.cancel()
-                            await asyncio.gather(cancel_task, return_exceptions=True)
-                            try:
-                                chunk = next_task.result()
-                            except StopAsyncIteration:
-                                break
-                            except ModelFailure as error:
-                                failure = error.info
-                                break
-                            except Exception as error:
-                                logger.warning(
-                                    "模型流异常 run_id=%s error=%s",
-                                    run_id,
-                                    type(error).__name__,
-                                )
-                                failure = error_for("DEEPSEEK_UNAVAILABLE")
-                                break
-                            if chunk.model:
-                                model_name = chunk.model
-                            if chunk.usage is not None:
-                                usage = chunk.usage
-                                if model_name is None and chunk.usage.model:
-                                    model_name = chunk.usage.model
-                            if chunk.text:
-                                if state.cancel_event.is_set():
-                                    cancelled = True
-                                    break
-                                accumulated.append(chunk.text)
-                                self._emit(
-                                    run_id,
-                                    "message.delta",
-                                    {
-                                        "message_id": str(assistant_message_id),
-                                        "text": chunk.text,
-                                    },
-                                )
-                    except ModelFailure as error:
-                        failure = error.info
-                    except RunGone:
-                        raise
-                    except Exception as error:
-                        logger.warning(
-                            "模型调用异常 run_id=%s error=%s",
-                            run_id,
-                            type(error).__name__,
+                        await consume_answer_stream(
+                            self._model,
+                            messages,
+                            run_id=run_id,
+                            cancel_event=state.cancel_event,
+                            emit_delta=lambda text: self._emit(
+                                run_id,
+                                "message.delta",
+                                {
+                                    "message_id": str(assistant_message_id),
+                                    "text": text,
+                                },
+                            ),
+                            outcome=outcome,
                         )
-                        failure = error_for("DEEPSEEK_UNAVAILABLE")
                     finally:
-                        if stream is not None:
-                            await _close_stream(stream)
+                        accumulated = outcome.accumulated
+                        model_name = outcome.model_name
+                        usage = outcome.usage
+                    if outcome.cancelled:
+                        cancelled = True
+                    failure = outcome.failure
 
             if state.cancel_event.is_set() and failure is None:
                 cancelled = True
             content = "".join(accumulated)
-            token_usage = _token_usage_payload(usage, model_name)
+            token_usage = token_usage_payload(usage, model_name)
 
             if cancelled:
-                await self._finish_cancelled(run_id, content, token_usage)
+                await self._finish_cancelled(
+                    run_id, content, token_usage, semantic_result=semantic_result
+                )
             elif failure is not None:
                 logger.warning(
                     "模型执行失败 run_id=%s code=%s",
                     run_id,
                     failure.code,
                 )
-                failed_payload = {**_task_payload(), "error": failure.to_payload()}
+                failed_payload = {**task_payload(), "error": failure.to_payload()}
                 self._emit(run_id, "task.failed", failed_payload)
                 assistant_final_id = await self._persist_and_complete(
                     run_id,
@@ -486,11 +371,12 @@ class RunManager:
                     token_usage=token_usage,
                 )
             else:
-                self._emit(run_id, "task.completed", _task_payload())
+                self._emit(run_id, "task.completed", task_payload())
                 assistant_final_id = await self._persist_and_complete(
                     run_id,
                     content,
                     status="COMPLETED",
+                    semantic_result=semantic_result,
                 )
                 payload = {"status": "COMPLETED"}
                 if assistant_final_id is not None:
@@ -513,7 +399,8 @@ class RunManager:
                     await self._finish_cancelled(
                         run_id,
                         "".join(accumulated),
-                        _token_usage_payload(usage, model_name),
+                        token_usage_payload(usage, model_name),
+                        semantic_result=semantic_result,
                     )
                 except Exception as error:
                     if not isinstance(error, RunGone):
@@ -547,12 +434,27 @@ class RunManager:
                     del self._states[stale_id]
 
     async def _persist_and_complete(
-        self, run_id: uuid.UUID, content: str, *, status: str
+        self,
+        run_id: uuid.UUID,
+        content: str,
+        *,
+        status: str,
+        semantic_result: ParseResult | None = None,
     ) -> str | None:
         if not content.strip():
             return None
+        snapshot: dict[str, object] | None = None
+        if semantic_result is not None and status in {"COMPLETED", "CANCELLED"}:
+            snapshot = semantic_focus_snapshot(
+                run_id, repository.assistant_message_id(run_id), semantic_result
+            )
         persisted_id = repository.persist_assistant_message(
-            self.database, run_id, content=content, status=status, citations=[]
+            self.database,
+            run_id,
+            content=content,
+            status=status,
+            citations=[],
+            semantic_snapshot=snapshot,
         )
         if persisted_id is None:
             raise RunGone()

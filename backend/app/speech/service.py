@@ -79,8 +79,23 @@ class SpeechService:
             content_type=content_type,
             max_bytes=self._max_audio_bytes,
         )
-        async with self._semaphore:
-            return await asyncio.to_thread(self._transcribe_sync, audio, validated)
+        await self._semaphore.acquire()
+        try:
+            worker = asyncio.ensure_future(
+                asyncio.to_thread(self._transcribe_sync, audio, validated)
+            )
+        except BaseException:
+            self._semaphore.release()
+            raise
+
+        def _release_when_done(future: asyncio.Future[TranscriptionResult]) -> None:
+            if not future.cancelled():
+                _ = future.exception()
+            self._semaphore.release()
+
+        # 槽位必须等底层线程真正结束才释放；调用方取消时仍立即返回。
+        worker.add_done_callback(_release_when_done)
+        return await asyncio.shield(worker)
 
     def _transcribe_sync(self, audio: bytes, validated: ValidatedAudio) -> TranscriptionResult:
         self._ensure_model_files()

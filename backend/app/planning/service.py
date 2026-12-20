@@ -12,6 +12,7 @@ from app.core.time import to_utc, utc_now
 from app.planning.collection import (
     CandidateCollector,
     DirectCollection,
+    LookupCache,
     TrainLookup,
 )
 from app.planning.composition import compose_option_evaluations
@@ -115,6 +116,115 @@ class PlanningService:
             )
         return _ExpansionDecision(False, ExpansionReason.DIRECT_SATISFIES_HARD_CONSTRAINTS)
 
+    def _collect_direct_stage(
+        self,
+        ordered_segments: list[PlanSegment],
+        passenger_count: int,
+        gaps: list[SearchGap],
+        cache: LookupCache,
+    ) -> tuple[dict[int, DirectCollection], dict[int, list[list[PlanLeg]]]]:
+        direct_results: dict[int, DirectCollection] = {}
+        direct_options_by_position: dict[int, list[list[PlanLeg]]] = {}
+        for segment in ordered_segments:
+            collection = self._collector.collect_direct(
+                segment, passenger_count, gaps, cache=cache
+            )
+            direct_results[segment.position] = collection
+            direct_options_by_position[segment.position] = collection.options
+        return direct_results, direct_options_by_position
+
+    def _expand_segment_options(
+        self,
+        segment: PlanSegment,
+        decision: _ExpansionDecision,
+        collection: DirectCollection,
+        *,
+        plan_direct_only: bool,
+        passenger_count: int,
+        gaps: list[SearchGap],
+        cache: LookupCache,
+    ) -> tuple[list[list[PlanLeg]], list[TransferHubScope], list[str], bool]:
+        position = segment.position
+        final_options = list(collection.options)
+        hub_scopes: list[TransferHubScope] = []
+        missing_coverage: list[str] = []
+        hubs_checked = False
+        if decision.expanded:
+            hubs = self._collector.hubs_for(segment)
+            if not hubs:
+                missing_coverage.append("本地关系无可用中转站，未检查中转站")
+                if not collection.options:
+                    gaps.append(
+                        SearchGap(
+                            code=IssueCode.NO_TRANSFER_RELATION,
+                            severity=GapSeverity.CONFLICT,
+                            message=(
+                                f"行程段 {position} 本地中转关系无可用中转站，"
+                                "直达也未找到可用车次"
+                            ),
+                            segment_position=position,
+                        )
+                    )
+            else:
+                transfer_options, hub_scopes = self._collector.collect_transfer(
+                    segment, hubs, passenger_count, gaps, cache=cache
+                )
+                hubs_checked = bool(hub_scopes)
+                final_options = collection.options + transfer_options
+        else:
+            if plan_direct_only:
+                missing_coverage.append("用户要求仅直达，未扩展中转站")
+            elif segment.constraints.direct_only:
+                missing_coverage.append("该行程段要求仅直达，未扩展中转站")
+            elif decision.reason is ExpansionReason.DIRECT_SATISFIES_HARD_CONSTRAINTS:
+                missing_coverage.append("直达组合已满足硬性条件，未扩展中转站")
+        if collection.lookup_failed:
+            missing_coverage.append("直达查询失败，结果待核实")
+        return final_options, hub_scopes, missing_coverage, hubs_checked
+
+    @staticmethod
+    def _append_no_match_gap(
+        gaps: list[SearchGap],
+        *,
+        position: int,
+        decision: _ExpansionDecision,
+        direct_only: bool,
+        hub_scopes: list[TransferHubScope],
+    ) -> None:
+        if direct_only:
+            gaps.append(
+                SearchGap(
+                    code=IssueCode.DIRECT_ONLY_UNAVAILABLE,
+                    severity=GapSeverity.CONFLICT,
+                    message=(
+                        f"行程段 {position} 仅查直达：未找到满足车型或席别限制的"
+                        "直达车次（未扩展中转站）"
+                    ),
+                    segment_position=position,
+                )
+            )
+        elif not decision.expanded:
+            gaps.append(
+                SearchGap(
+                    code=IssueCode.NO_MATCHING_SERVICE,
+                    severity=GapSeverity.CONFLICT,
+                    message=f"行程段 {position} 已查直达范围未找到可用车次或席别",
+                    segment_position=position,
+                )
+            )
+        elif not any(hub.lookup_failed for hub in hub_scopes):
+            gaps.append(
+                SearchGap(
+                    code=IssueCode.NO_MATCHING_SERVICE,
+                    severity=GapSeverity.CONFLICT,
+                    message=(
+                        f"行程段 {position} 已查直达与本地中转站（最多 3 个）"
+                        "未找到可用车次组合"
+                    ),
+                    segment_position=position,
+                )
+            )
+
     def plan_trip(
         self,
         plan: TripPlan,
@@ -127,12 +237,10 @@ class PlanningService:
         ordered_segments = sorted(plan.segments, key=lambda item: item.position)
         plan_direct_only = plan.constraints.direct_only or direct_only
         gaps: list[SearchGap] = []
-        direct_results: dict[int, DirectCollection] = {}
-        direct_options_by_position: dict[int, list[list[PlanLeg]]] = {}
-        for segment in ordered_segments:
-            collection = self._collector.collect_direct(segment, passenger_count, gaps)
-            direct_results[segment.position] = collection
-            direct_options_by_position[segment.position] = collection.options
+        cache = LookupCache()
+        direct_results, direct_options_by_position = self._collect_direct_stage(
+            ordered_segments, passenger_count, gaps, cache
+        )
 
         direct_evaluations = compose_option_evaluations(
             plan, direct_options_by_position, policy=self._policy
@@ -164,80 +272,32 @@ class PlanningService:
             effective_segment_direct_only = (
                 plan_direct_only or segment.constraints.direct_only
             )
-            hub_scopes: list[TransferHubScope] = []
-            missing_coverage: list[str] = []
+            (
+                final_options,
+                hub_scopes,
+                missing_coverage,
+                hubs_checked,
+            ) = self._expand_segment_options(
+                segment,
+                decision,
+                collection,
+                plan_direct_only=plan_direct_only,
+                passenger_count=passenger_count,
+                gaps=gaps,
+                cache=cache,
+            )
+            any_hubs_checked = any_hubs_checked or hubs_checked
+            final_options_by_position[position] = final_options
             if decision.expanded:
-                hubs = self._collector.hubs_for(segment)
-                if not hubs:
-                    missing_coverage.append("本地关系无可用中转站，未检查中转站")
-                    if not collection.options:
-                        gaps.append(
-                            SearchGap(
-                                code=IssueCode.NO_TRANSFER_RELATION,
-                                severity=GapSeverity.CONFLICT,
-                                message=(
-                                    f"行程段 {position} 本地中转关系无可用中转站，"
-                                    "直达也未找到可用车次"
-                                ),
-                                segment_position=position,
-                            )
-                        )
-                else:
-                    transfer_options, hub_scopes = self._collector.collect_transfer(
-                        segment, hubs, passenger_count, gaps
-                    )
-                    any_hubs_checked = any_hubs_checked or bool(hub_scopes)
-                    final_options_by_position[position] = (
-                        collection.options + transfer_options
-                    )
                 expanded_positions.append(position)
-            else:
-                if plan_direct_only:
-                    missing_coverage.append("用户要求仅直达，未扩展中转站")
-                elif segment.constraints.direct_only:
-                    missing_coverage.append("该行程段要求仅直达，未扩展中转站")
-                elif decision.reason is ExpansionReason.DIRECT_SATISFIES_HARD_CONSTRAINTS:
-                    missing_coverage.append("直达组合已满足硬性条件，未扩展中转站")
-            if collection.lookup_failed:
-                missing_coverage.append("直达查询失败，结果待核实")
-
-            final_count = len(final_options_by_position[position])
-            if not collection.lookup_failed and final_count == 0:
-                if effective_segment_direct_only:
-                    gaps.append(
-                        SearchGap(
-                            code=IssueCode.DIRECT_ONLY_UNAVAILABLE,
-                            severity=GapSeverity.CONFLICT,
-                            message=(
-                                f"行程段 {position} 仅查直达：未找到满足车型或席别限制的"
-                                "直达车次（未扩展中转站）"
-                            ),
-                            segment_position=position,
-                        )
-                    )
-                elif not decision.expanded:
-                    gaps.append(
-                        SearchGap(
-                            code=IssueCode.NO_MATCHING_SERVICE,
-                            severity=GapSeverity.CONFLICT,
-                            message=(
-                                f"行程段 {position} 已查直达范围未找到可用车次或席别"
-                            ),
-                            segment_position=position,
-                        )
-                    )
-                elif not any(hub.lookup_failed for hub in hub_scopes):
-                    gaps.append(
-                        SearchGap(
-                            code=IssueCode.NO_MATCHING_SERVICE,
-                            severity=GapSeverity.CONFLICT,
-                            message=(
-                                f"行程段 {position} 已查直达与本地中转站（最多 3 个）"
-                                "未找到可用车次组合"
-                            ),
-                            segment_position=position,
-                        )
-                    )
+            if not collection.lookup_failed and not final_options:
+                self._append_no_match_gap(
+                    gaps,
+                    position=position,
+                    decision=decision,
+                    direct_only=effective_segment_direct_only,
+                    hub_scopes=hub_scopes,
+                )
             segment_scopes.append(
                 SegmentSearchScope(
                     segment_position=position,

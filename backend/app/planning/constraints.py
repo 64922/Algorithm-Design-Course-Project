@@ -16,23 +16,11 @@ from app.planning.schemas import (
     SegmentCost,
 )
 from app.planning.transfer import StationTransferPolicy, check_transfer_pair
-from app.railway.enums import LocationKind
-from app.trips.schemas import (
-    SegmentLocation,
-    StationSnapshot,
-    TripPlan,
-)
+from app.railway.enums import AvailabilityStatus
+from app.trips.location_matching import station_matches_location
+from app.trips.schemas import TripPlan
 
 _PLANNING_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "railmind:planning:option:v1")
-
-
-_issue = make_issue
-
-
-def _station_matches_location(station: StationSnapshot, location: SegmentLocation) -> bool:
-    if location.kind is LocationKind.CITY:
-        return station.city == location.city
-    return station.station_code == location.station_code
 
 
 def option_id_for(segments: list[OptionSegment]) -> uuid.UUID:
@@ -140,7 +128,7 @@ def evaluate_option(
         position = option_segment.segment_position
         if position not in plan_by_position:
             structural_issues.append(
-                _issue(
+                make_issue(
                     IssueCode.LEG_COUNT_INVALID,
                     f"提供了计划中不存在的行程段 {position}",
                     segment_position=position,
@@ -148,7 +136,7 @@ def evaluate_option(
             )
         elif position in provided_by_position:
             structural_issues.append(
-                _issue(
+                make_issue(
                     IssueCode.LEG_COUNT_INVALID,
                     f"行程段 {position} 的乘车区间重复提供",
                     segment_position=position,
@@ -159,7 +147,7 @@ def evaluate_option(
     for position in sorted(plan_by_position):
         if position not in provided_by_position:
             structural_issues.append(
-                _issue(
+                make_issue(
                     IssueCode.LEG_COUNT_INVALID,
                     f"行程段 {position} 缺少乘车区间",
                     segment_position=position,
@@ -210,9 +198,9 @@ def evaluate_option(
         constraints = plan_segment.constraints
         first = legs[0].service_snapshot
         last = legs[-1].service_snapshot
-        if not _station_matches_location(first.origin_station, plan_segment.origin):
+        if not station_matches_location(first.origin_station, plan_segment.origin):
             conflicts.append(
-                _issue(
+                make_issue(
                     IssueCode.LOCATION_MISMATCH,
                     (
                         f"行程段 {position} 出发站 {first.origin_station.name}"
@@ -222,9 +210,9 @@ def evaluate_option(
                     leg_position=1,
                 )
             )
-        if not _station_matches_location(last.destination_station, plan_segment.destination):
+        if not station_matches_location(last.destination_station, plan_segment.destination):
             conflicts.append(
-                _issue(
+                make_issue(
                     IssueCode.LOCATION_MISMATCH,
                     (
                         f"行程段 {position} 到达站 {last.destination_station.name}"
@@ -237,7 +225,7 @@ def evaluate_option(
         local_departure_date = first.departure_at.astimezone(SHANGHAI_TZ).date()
         if local_departure_date != constraints.departure_date:
             conflicts.append(
-                _issue(
+                make_issue(
                     IssueCode.DEPARTURE_DATE_MISMATCH,
                     (
                         f"行程段 {position} 首区间出发日期 {local_departure_date.isoformat()} "
@@ -252,7 +240,7 @@ def evaluate_option(
             and first.departure_at < constraints.departure_after
         ):
             conflicts.append(
-                _issue(
+                make_issue(
                     IssueCode.TIME_WINDOW_VIOLATION,
                     f"行程段 {position} 首区间出发时间早于最早出发时间限制",
                     segment_position=position,
@@ -264,7 +252,7 @@ def evaluate_option(
             and last.arrival_at > constraints.arrival_before
         ):
             conflicts.append(
-                _issue(
+                make_issue(
                     IssueCode.TIME_WINDOW_VIOLATION,
                     f"行程段 {position} 末区间到达时间晚于最晚到达时间限制",
                     segment_position=position,
@@ -277,7 +265,7 @@ def evaluate_option(
             snapshot = leg.service_snapshot
             if allowed_train_types and snapshot.train_type not in allowed_train_types:
                 conflicts.append(
-                    _issue(
+                    make_issue(
                         IssueCode.TRAIN_TYPE_NOT_ALLOWED,
                         (
                             f"行程段 {position} 区间 {leg.position} 车次 "
@@ -289,7 +277,7 @@ def evaluate_option(
                 )
             if allowed_seat_types and leg.seat_type not in allowed_seat_types:
                 conflicts.append(
-                    _issue(
+                    make_issue(
                         IssueCode.SEAT_TYPE_NOT_ALLOWED,
                         (
                             f"行程段 {position} 区间 {leg.position} 车次 "
@@ -299,26 +287,59 @@ def evaluate_option(
                         leg_position=leg.position,
                     )
                 )
-            if snapshot.remaining is None:
-                pending.append(
-                    _issue(
-                        IssueCode.AVAILABILITY_UNKNOWN,
+            if snapshot.availability is AvailabilityStatus.AVAILABLE:
+                if snapshot.remaining is None:
+                    pending.append(
+                        make_issue(
+                            IssueCode.AVAILABILITY_UNKNOWN,
+                            (
+                                f"行程段 {position} 区间 {leg.position} 车次 "
+                                f"{snapshot.train_number} 余票未知，待核实（不视为无票或可行）"
+                            ),
+                            segment_position=position,
+                            leg_position=leg.position,
+                        )
+                    )
+                elif snapshot.remaining < passenger_count:
+                    conflicts.append(
+                        make_issue(
+                            IssueCode.INSUFFICIENT_AVAILABILITY,
+                            (
+                                f"行程段 {position} 区间 {leg.position} 车次 "
+                                f"{snapshot.train_number} 余票不足：需要 {passenger_count} 人，"
+                                f"余票 {snapshot.remaining} 张"
+                            ),
+                            segment_position=position,
+                            leg_position=leg.position,
+                        )
+                    )
+            elif snapshot.availability in {
+                AvailabilityStatus.INSUFFICIENT,
+                AvailabilityStatus.NOT_OFFERED,
+            }:
+                label = (
+                    "不提供该席别"
+                    if snapshot.availability is AvailabilityStatus.NOT_OFFERED
+                    else "不足"
+                )
+                conflicts.append(
+                    make_issue(
+                        IssueCode.INSUFFICIENT_AVAILABILITY,
                         (
                             f"行程段 {position} 区间 {leg.position} 车次 "
-                            f"{snapshot.train_number} 余票未知，待核实（不视为无票或可行）"
+                            f"{snapshot.train_number} 余票状态{label}：需要 {passenger_count} 人"
                         ),
                         segment_position=position,
                         leg_position=leg.position,
                     )
                 )
-            elif snapshot.remaining < passenger_count:
-                conflicts.append(
-                    _issue(
-                        IssueCode.INSUFFICIENT_AVAILABILITY,
+            else:
+                pending.append(
+                    make_issue(
+                        IssueCode.AVAILABILITY_UNKNOWN,
                         (
                             f"行程段 {position} 区间 {leg.position} 车次 "
-                            f"{snapshot.train_number} 余票不足：需要 {passenger_count} 人，"
-                            f"余票 {snapshot.remaining} 张"
+                            f"{snapshot.train_number} 余票状态未知，待核实（不视为无票或可行）"
                         ),
                         segment_position=position,
                         leg_position=leg.position,
@@ -326,7 +347,7 @@ def evaluate_option(
                 )
             if leg.price_fen is None:
                 pending.append(
-                    _issue(
+                    make_issue(
                         IssueCode.PRICE_UNKNOWN,
                         (
                             f"行程段 {position} 区间 {leg.position} 车次 "
@@ -340,7 +361,7 @@ def evaluate_option(
             transfer_check = check_transfer_pair(legs[0], legs[1], resolved_policy)
             if not transfer_check.ok:
                 conflicts.append(
-                    _issue(
+                    make_issue(
                         transfer_check.code or IssueCode.INVALID_TIME_ORDER,
                         transfer_check.message or "换乘校验失败",
                         segment_position=position,
@@ -357,7 +378,7 @@ def evaluate_option(
         next_departure = following_option.legs[0].service_snapshot.departure_at
         if next_departure < previous_arrival:
             conflicts.append(
-                _issue(
+                make_issue(
                     IssueCode.SEGMENT_TIME_ORDER_INVALID,
                     (
                         f"行程段 {previous.position} 与 {following.position} 跨日时间顺序非法："
@@ -371,7 +392,7 @@ def evaluate_option(
             minutes=stay_minutes
         ):
             conflicts.append(
-                _issue(
+                make_issue(
                     IssueCode.MIN_STAY_NOT_SATISFIED,
                     (
                         f"行程段 {previous.position} 后需至少主动停留 {stay_minutes} 分钟，"

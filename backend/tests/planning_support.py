@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from datetime import UTC, date, datetime
 
 from app.core.time import SHANGHAI_TZ, to_utc
+from app.planning.schemas import OptionSegment
 from app.railway.enums import (
     SEAT_TYPE_NAMES,
     AvailabilityStatus,
@@ -306,3 +307,19 @@ def budget(
         mode=mode,
         segment_position=segment_position,
     )
+
+
+def single_option(leg, segment=None):
+    plan = make_plan(
+        [
+            segment
+            or make_segment(
+                1,
+                city_location("武汉"),
+                city_location("上海"),
+                date(2026, 12, 25),
+            )
+        ],
+        passengers=make_passengers(1),
+    )
+    return plan, [OptionSegment(segment_position=1, legs=[leg])]

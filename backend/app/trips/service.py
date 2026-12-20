@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import Any, cast
 
 from pydantic import ValidationError
-from sqlalchemy import delete, select
+from sqlalchemy import CursorResult, delete, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.time import to_utc
@@ -212,32 +213,51 @@ def save_trip(
     expected_revision: int,
     now: datetime | None = None,
 ) -> TripPlan:
-    trip = session.get(Trip, trip_id)
-    if trip is None:
-        raise TripNotFound("行程计划不存在或已被删除")
-    if trip.revision != expected_revision:
-        raise TripRevisionConflict(expected_revision, trip.revision)
     passengers = _resolve_passengers(session, draft.passenger_ids)
     timestamp = _timestamp(now)
     hard_budget = draft.hard_budget
+    result = session.execute(
+        update(Trip)
+        .where(Trip.id == trip_id, Trip.revision == expected_revision)
+        .values(
+            title=draft.title,
+            trip_type=draft.trip_type.value,
+            status=draft.status.value,
+            budget_amount_fen=hard_budget.amount_fen if hard_budget is not None else None,
+            budget_scope=hard_budget.scope.value if hard_budget is not None else None,
+            constraints=draft.constraints.model_dump(mode="json"),
+            preferences=_preferences_json(draft.preferred_budget),
+            revision=Trip.revision + 1,
+            updated_at=timestamp,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if cast(CursorResult[Any], result).rowcount != 1:
+        current = session.scalar(select(Trip.revision).where(Trip.id == trip_id))
+        if current is None:
+            raise TripNotFound("行程计划不存在或已被删除")
+        raise TripRevisionConflict(expected_revision, int(current))
 
     session.execute(delete(TripSegment).where(TripSegment.trip_id == trip_id))
     session.execute(delete(TripPassenger).where(TripPassenger.trip_id == trip_id))
-    session.expire(trip, ["segments", "passenger_links"])
-
-    trip.title = draft.title
-    trip.trip_type = draft.trip_type.value
-    trip.status = draft.status.value
-    trip.budget_amount_fen = hard_budget.amount_fen if hard_budget is not None else None
-    trip.budget_scope = hard_budget.scope.value if hard_budget is not None else None
-    trip.constraints = draft.constraints.model_dump(mode="json")
-    trip.preferences = _preferences_json(draft.preferred_budget)
-    trip.revision = expected_revision + 1
-    trip.updated_at = timestamp
-    trip.segments = _build_segment_rows(draft.segments)
-    trip.passenger_links = [TripPassenger(passenger_id=row.id) for row in passengers]
+    for segment_row in _build_segment_rows(draft.segments):
+        segment_row.trip_id = trip_id
+        session.add(segment_row)
+    for passenger in passengers:
+        session.add(TripPassenger(trip_id=trip_id, passenger_id=passenger.id))
     session.flush()
-    return _plan_from_trip(trip, passengers)
+    saved = session.scalar(
+        select(Trip)
+        .options(
+            selectinload(Trip.segments).selectinload(TripSegment.legs),
+            selectinload(Trip.passenger_links).selectinload(TripPassenger.passenger),
+        )
+        .where(Trip.id == trip_id)
+        .execution_options(populate_existing=True)
+    )
+    if saved is None:
+        raise TripNotFound("行程计划不存在或已被删除")
+    return _plan_from_trip(saved, passengers)
 
 
 __all__ = [

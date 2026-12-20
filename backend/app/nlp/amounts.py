@@ -113,7 +113,6 @@ def extract_budget(
             explicit = True
         before = text[max(0, start - 12):start]
         after = text[end: min(len(text), end + 6)]
-        has_before_cue = any(cue in before for cue in _BUDGET_BEFORE_CUES)
         has_after_cue = any(cue in after for cue in ("左右", "以内", "以下", "之内", "封顶"))
         strong_bare = any(cue in before for cue in _STRONG_BARE_CUES) or has_after_cue
         if not explicit and not (strong_bare and amount >= 1):
@@ -124,7 +123,6 @@ def extract_budget(
                 start, match, -1, explicit,
             ))
             continue
-        del has_before_cue
         candidates.append((start, match, fen, explicit))
     if not candidates:
         return None

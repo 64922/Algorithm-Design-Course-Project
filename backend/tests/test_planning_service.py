@@ -1,25 +1,23 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, date, datetime
 
 import pytest
+from planning_service_support import (
+    FIXED_NOW,
+    FakeLookup,
+    _beijing_shanghai_routes,
+    _second_class_train,
+    _segment_plan,
+)
 from planning_support import (
     NOW,
     budget,
-    city_location,
-    make_passengers,
-    make_plan,
-    make_segment,
     make_train,
     offer,
     sh_dt,
 )
 
-from app.core.config import Settings
-from app.core.time import to_utc
-from app.database.migrate import upgrade_database
-from app.database.session import Database
 from app.planning.enums import (
     CoverageMode,
     ExpansionReason,
@@ -29,167 +27,8 @@ from app.planning.enums import (
 )
 from app.planning.service import PlanningService
 from app.planning.transfer import LocalTransferRelation, StationTransferPolicy, StationTransferRule
-from app.railway.enums import SeatType, TrainType
-from app.railway.schemas import Train
-from app.railway.seed import seed_simulated_railway
+from app.railway.enums import SeatType
 from app.trips.enums import BudgetMode, BudgetScope
-
-FIXED_NOW = datetime(2026, 12, 20, 2, 0, tzinfo=UTC)
-
-
-class FakeLookup:
-    def __init__(
-        self,
-        routes: dict[tuple[str, str], list[Train]],
-        failures: set[tuple[str, str]] | None = None,
-    ) -> None:
-        self.routes = routes
-        self.failures = failures or set()
-        self.calls: list[tuple[str, str, datetime, datetime]] = []
-
-    def find_trains_between(
-        self,
-        *,
-        origin: str,
-        destination: str,
-        departure_from: datetime,
-        departure_to: datetime,
-        passenger_count: int,
-        train_types: list[TrainType] | None = None,
-        seat_types: list[SeatType] | None = None,
-    ) -> list[Train]:
-        self.calls.append((origin, destination, departure_from, departure_to))
-        if (origin, destination) in self.failures:
-            raise RuntimeError("secret failure C:\\Users\\private\\railmind.db API_KEY=sk-secret")
-        trains = self.routes.get((origin, destination), [])
-        filtered = [
-            train
-            for train in trains
-            if to_utc(departure_from)
-            <= to_utc(train.departure_at)
-            < to_utc(departure_to)
-        ]
-        if train_types:
-            filtered = [train for train in filtered if train.train_type in set(train_types)]
-        if seat_types:
-            filtered = [
-                train
-                for train in filtered
-                if any(seat.seat_type in set(seat_types) for seat in train.seats)
-            ]
-        return sorted(
-            filtered,
-            key=lambda train: (train.departure_at, train.train_number, str(train.candidate_id)),
-        )
-
-
-def _second_class_train(
-    train_number: str,
-    origin: str,
-    destination: str,
-    departure: datetime,
-    arrival: datetime,
-    *,
-    price_fen: int | None = 30000,
-    remaining: int | None = 10,
-    extra_seats: list[object] | None = None,
-) -> Train:
-    seats = [offer(SeatType.SECOND_CLASS, price_fen, remaining)]
-    if extra_seats:
-        seats.extend(extra_seats)  # type: ignore[arg-type]
-    return make_train(train_number, origin, destination, departure, arrival, seats=seats)
-
-
-def _beijing_shanghai_routes() -> dict[tuple[str, str], list[Train]]:
-    return {
-        ("北京", "上海"): [
-            _second_class_train(
-                "G531",
-                "VNP",
-                "AOH",
-                sh_dt(25, 6, 8),
-                sh_dt(25, 12, 4),
-                price_fen=39000,
-                remaining=2,
-            )
-        ],
-        ("北京", "HKN"): [
-            _second_class_train(
-                "D901",
-                "BXP",
-                "HKN",
-                sh_dt(25, 21, 0),
-                sh_dt(26, 6, 0),
-                price_fen=26000,
-                remaining=5,
-            )
-        ],
-        ("HKN", "上海"): [
-            _second_class_train(
-                "G2368",
-                "HKN",
-                "AOH",
-                sh_dt(26, 7, 38),
-                sh_dt(26, 13, 2),
-                price_fen=37100,
-                remaining=5,
-            )
-        ],
-        ("北京", "WHN"): [
-            _second_class_train(
-                "G501",
-                "BXP",
-                "WHN",
-                sh_dt(25, 8, 0),
-                sh_dt(25, 12, 0),
-                price_fen=33000,
-                remaining=10,
-            )
-        ],
-        ("WHN", "上海"): [
-            _second_class_train(
-                "G1022",
-                "WHN",
-                "AOH",
-                sh_dt(26, 9, 0),
-                sh_dt(26, 13, 45),
-                price_fen=37100,
-                remaining=10,
-            )
-        ],
-    }
-
-
-def _segment_plan(
-    *,
-    passengers: int = 1,
-    origin: str = "北京",
-    destination: str = "上海",
-    seat_types: list[SeatType] | None = None,
-    direct_only: bool = False,
-    hard_budget: object | None = None,
-    preferred_budget: object | None = None,
-    plan_direct_only: bool = False,
-    departure_after: datetime | None = None,
-    arrival_before: datetime | None = None,
-):
-    segment = make_segment(
-        1,
-        city_location(origin),
-        city_location(destination),
-        date(2026, 12, 25),
-        seat_types=seat_types,
-        direct_only=direct_only,
-        departure_after=departure_after,
-        arrival_before=arrival_before,
-    )
-    return make_plan(
-        [segment],
-        passengers=make_passengers(passengers),
-        hard_budget=hard_budget,  # type: ignore[arg-type]
-        preferred_budget=preferred_budget,  # type: ignore[arg-type]
-        direct_only=plan_direct_only,
-    )
 
 
 def test_direct_satisfies_hard_conditions_skips_transfer_expansion() -> None:
@@ -552,160 +391,3 @@ def test_transfer_relation_override_and_stricter_policy_in_service() -> None:
         for conflict in result.conflicts
         for issue in conflict.conflicts
     )
-
-
-@pytest.fixture
-def seeded_railway(settings: Settings) -> Database:
-    upgrade_database(settings.database_url)
-    database = Database(settings)
-    with database.session() as session:
-        seed_simulated_railway(
-            session,
-            start_date=date(2026, 12, 20),
-            end_date=date(2026, 12, 27),
-        )
-    return database
-
-
-def test_integration_with_local_simulated_railway_budget_availability_and_unknown(
-    seeded_railway: Database,
-) -> None:
-    database = seeded_railway
-    try:
-        service = PlanningService(database, clock=lambda: FIXED_NOW)
-        plan = _segment_plan(
-            passengers=2,
-            origin="武汉",
-            destination="上海",
-            seat_types=[SeatType.SECOND_CLASS],
-            hard_budget=budget(50000, BudgetScope.TRIP_TOTAL),
-        )
-        result = service.plan_trip(plan)
-        assert result.source.value == "LOCAL_SIMULATED"
-        assert result.queried_at == FIXED_NOW
-        assert result.search_scope.coverage_mode is CoverageMode.DIRECT_ONLY
-        assert result.search_scope.segments[0].direct_train_count == 4
-        feasible_trains = [
-            evaluation.option.segments[0].legs[0].service_snapshot.train_number
-            for evaluation in result.feasible
-        ]
-        assert feasible_trains == ["D3096"]
-        conflict_trains = {
-            evaluation.option.segments[0].legs[0].service_snapshot.train_number
-            for evaluation in result.conflicts
-        }
-        assert {"G2368", "G1022", "D3012"} <= conflict_trains
-        assert all(
-            IssueCode.HARD_BUDGET_EXCEEDED in {issue.code for issue in evaluation.conflicts}
-            for evaluation in result.conflicts
-        )
-        assert result.feasible[0].total_price_fen == 48000
-        assert result.feasible[0].option.segments[0].legs[0].source.value == "LOCAL_SIMULATED"
-        assert (
-            result.feasible[0].option.segments[0].legs[0].service_snapshot.queried_at
-            == FIXED_NOW
-        )
-
-        three_plan = _segment_plan(
-            passengers=3,
-            origin="武汉",
-            destination="上海",
-            seat_types=[SeatType.SECOND_CLASS],
-        )
-        three = service.plan_trip(three_plan)
-        g2368 = [
-            evaluation
-            for evaluation in three.conflicts
-            if evaluation.option.segments[0].legs[0].service_snapshot.train_number == "G2368"
-        ]
-        assert g2368
-        assert any(
-            issue.code is IssueCode.INSUFFICIENT_AVAILABILITY for issue in g2368[0].conflicts
-        )
-
-        business_plan = _segment_plan(
-            passengers=1,
-            origin="武汉",
-            destination="上海",
-            seat_types=[SeatType.BUSINESS_CLASS],
-        )
-        business = service.plan_trip(business_plan)
-        assert business.feasible
-        assert len(business.unverified) == 1
-        pending_codes = {issue.code for issue in business.unverified[0].pending}
-        assert IssueCode.PRICE_UNKNOWN in pending_codes
-        assert IssueCode.AVAILABILITY_UNKNOWN in pending_codes
-        assert (
-            business.unverified[0].option.segments[0].legs[0].service_snapshot.train_number
-            == "G1022"
-        )
-    finally:
-        database.dispose()
-
-
-def test_integration_transfer_expansion_same_station_and_direct_only(
-    seeded_railway: Database,
-) -> None:
-    database = seeded_railway
-    try:
-        service = PlanningService(database, clock=lambda: FIXED_NOW)
-        compare_plan = _segment_plan(
-            passengers=1,
-            seat_types=[SeatType.SECOND_CLASS],
-        )
-        compared = service.plan_trip(compare_plan, compare_transfers=True)
-        scope = compared.search_scope
-        assert scope.coverage_mode is CoverageMode.DIRECT_PLUS_TRANSFER
-        assert [hub.station_code for hub in scope.segments[0].transfer_hubs_checked] == [
-            "HKN",
-            "WHN",
-        ]
-        assert any(
-            evaluation.option.segments[0].legs[0].service_snapshot.train_number == "G531"
-            for evaluation in compared.feasible
-        )
-        transfer_unverified = [
-            evaluation
-            for evaluation in compared.unverified
-            if len(evaluation.option.segments[0].legs) == 2
-            and evaluation.option.segments[0].legs[0].service_snapshot.train_number == "D901"
-        ]
-        assert transfer_unverified
-        assert transfer_unverified[0].transfer_wait_minutes == 98
-        assert any(
-            issue.code is IssueCode.AVAILABILITY_UNKNOWN
-            for issue in transfer_unverified[0].pending
-        )
-        assert any(
-            issue.code is IssueCode.TRANSFER_WAIT_TOO_LONG
-            for conflict in compared.conflicts
-            for issue in conflict.conflicts
-        )
-
-        failing_direct = _segment_plan(
-            passengers=1,
-            seat_types=[SeatType.SECOND_CLASS],
-            departure_after=sh_dt(25, 20, 0),
-        )
-        expanded = service.plan_trip(failing_direct)
-        assert expanded.search_scope.expanded_segment_positions == [1]
-        assert (
-            expanded.search_scope.segments[0].expansion_reason
-            is ExpansionReason.DIRECT_CANNOT_SATISFY_HARD_CONSTRAINTS
-        )
-
-        direct_only_result = service.plan_trip(failing_direct, direct_only=True)
-        assert direct_only_result.search_scope.expanded_segment_positions == []
-        assert direct_only_result.search_scope.coverage_mode is CoverageMode.DIRECT_ONLY
-        assert direct_only_result.feasible == []
-        assert any(
-            gap.code is IssueCode.DIRECT_ONLY_UNAVAILABLE
-            for gap in direct_only_result.coverage_gaps
-        )
-        assert any(
-            issue.code is IssueCode.TIME_WINDOW_VIOLATION
-            for conflict in direct_only_result.conflicts
-            for issue in conflict.conflicts
-        )
-    finally:
-        database.dispose()

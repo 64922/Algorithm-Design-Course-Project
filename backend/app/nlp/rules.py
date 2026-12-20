@@ -14,8 +14,9 @@ from app.nlp.intent_rules import (
     _PASSENGER_RE,
     _TRIP_TITLE_RE,
     detect_intents,
+    requires_user_confirmation,
 )
-from app.nlp.labels import TRANSACTION_INTENTS, BusinessIntent
+from app.nlp.labels import BusinessIntent
 from app.nlp.normalizers import (
     DateMatch,
     chinese_to_number,
@@ -44,7 +45,11 @@ from app.nlp.schemas import (
 )
 
 _REQUEST_ATTR_PATTERNS: tuple[tuple[str, str], ...] = (
-    ("FEE", r"手续费|扣多少|要扣多少|要多少钱|试算|退票费|改签费"),
+    (
+        "FEE",
+        r"手续费|扣多少|要扣多少|要多少钱|试算|退票费|改签费|"
+        r"(?:退票|改签|退了|改了)[^，。；;]{0,6}多少钱",
+    ),
     ("PRICE", r"票价|价格|多少钱|费用"),
     ("AVAILABILITY", r"余票|有没有票|有票吗|还有票"),
     ("DURATION", r"多久|多长时间|时长|几个小时|耗时"),
@@ -461,7 +466,7 @@ def parse_rules(
         clarification_fields=clarification,
         conflicts=conflicts,
         confirmation_invalidated=confirmation_invalidated,
-        requires_user_confirmation=any(item in TRANSACTION_INTENTS for item in intents),
+        requires_user_confirmation=requires_user_confirmation(intents),
     )
 
 __all__ = [

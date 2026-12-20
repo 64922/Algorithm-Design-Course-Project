@@ -3,16 +3,44 @@
 from __future__ import annotations
 
 from app.nlp.assist import ValidatedAssist
+from app.nlp.intent_rules import apply_confirmation_rules
 from app.nlp.labels import BusinessIntent
-from app.nlp.rule_helpers import RuleParse, compute_missing_fields
+from app.nlp.rule_helpers import RuleParse, compute_missing_fields, target_kind
 from app.nlp.schemas import (
     AssistantInfo,
     Conflict,
     LocationValue,
+    ObjectKind,
     StateUpdate,
     TimeWindowValue,
     UpdateTarget,
 )
+
+_TARGET_KIND_BY_FIELD: dict[str, ObjectKind] = {
+    "target_passenger": "PASSENGER",
+    "target_segment": "SEGMENT",
+    "fee_action": "ORDER",
+    "order_reference": "ORDER",
+    "policy_topic": "GLOBAL",
+    "trip_title": "PLAN",
+    "outbound_option": "PLAN",
+    "return_option": "PLAN",
+    "options_reference": "PLAN",
+    "trip_reference": "PLAN",
+}
+
+
+def _bound_target(field_name: str, op: str, kind: ObjectKind, passenger: str | None,
+                  segment: str | None, existing: UpdateTarget) -> UpdateTarget:
+    specific = _TARGET_KIND_BY_FIELD.get(field_name)
+    if specific is None:
+        specific = "PLAN" if op == "REFERENCE" else kind
+    return UpdateTarget(
+        kind=specific,
+        reference=existing.reference,
+        passenger=passenger,
+        segment=segment,
+    )
 
 
 def merge_validated_assist(
@@ -37,18 +65,10 @@ def merge_validated_assist(
     merged_intents = list(intents)
     if rules.rule_confidence == "LOW" and validated.intents:
         merged_intents = list(dict.fromkeys(validated.intents))
-    target_kind = assist_target_kind(merged_intents)
-    passenger = next(
-        (str(item.value) for item in updates if item.field == "target_passenger"),
-        None,
+    merged_intents, _invalidated = apply_confirmation_rules(
+        text, merged_intents, fallback_invalidated=rules.confirmation_invalidated
     )
-    segment = next(
-        (str(item.value) for item in updates if item.field == "target_segment"),
-        None,
-    )
-    base_target = UpdateTarget(
-        kind=target_kind, passenger=passenger, segment=segment
-    )
+    base_target = UpdateTarget(kind=target_kind(merged_intents))
     merged_updates = list(updates)
     bound_updates: dict[str, TimeWindowValue] = {}
     bound_spans: dict[str, tuple[int, int]] = {}
@@ -121,6 +141,31 @@ def merge_validated_assist(
                 proposed_by="ASSIST",
             ))
 
+    final_kind = target_kind(merged_intents)
+    final_passenger = next(
+        (str(item.value) for item in merged_updates if item.field == "target_passenger"),
+        None,
+    )
+    final_segment = next(
+        (str(item.value) for item in merged_updates if item.field == "target_segment"),
+        None,
+    )
+    merged_updates = [
+        update.model_copy(
+            update={
+                "target": _bound_target(
+                    update.field,
+                    update.op,
+                    final_kind,
+                    final_passenger,
+                    final_segment,
+                    update.target,
+                )
+            }
+        )
+        for update in merged_updates
+    ]
+
     conflicts.extend(recheck_conflicts(merged_updates))
     deduped_conflicts: list[Conflict] = []
     seen_conflicts: set[tuple[str, tuple[str, ...]]] = set()
@@ -147,40 +192,6 @@ def merge_validated_assist(
         missing_out,
         clarification_out,
     )
-
-
-def assist_target_kind(intents: list[BusinessIntent]) -> str:
-    if any(
-        item
-        in (
-            BusinessIntent.QUERY_ORDER,
-            BusinessIntent.CHANGE_TICKET,
-            BusinessIntent.REFUND_TICKET,
-            BusinessIntent.ESTIMATE_FEE,
-        )
-        for item in intents
-    ):
-        return "ORDER"
-    if any(
-        item
-        in (
-            BusinessIntent.SEARCH_TRAIN,
-            BusinessIntent.QUERY_TRAIN_DETAIL,
-            BusinessIntent.PLAN_TRIP,
-            BusinessIntent.MODIFY_TRIP,
-            BusinessIntent.COMPARE_OPTIONS,
-            BusinessIntent.RECOMMEND_OPTION,
-            BusinessIntent.SAVE_TRIP,
-            BusinessIntent.LOAD_TRIP,
-            BusinessIntent.RENAME_TRIP,
-            BusinessIntent.COPY_TRIP,
-            BusinessIntent.DELETE_TRIP,
-            BusinessIntent.BOOK_TICKET,
-        )
-        for item in intents
-    ):
-        return "PLAN"
-    return "GLOBAL"
 
 
 def recheck_conflicts(updates: list[StateUpdate]) -> list[Conflict]:
@@ -220,4 +231,4 @@ def recheck_conflicts(updates: list[StateUpdate]) -> list[Conflict]:
         ))
     return conflicts
 
-__all__ = ["assist_target_kind", "merge_validated_assist", "recheck_conflicts"]
+__all__ = ["merge_validated_assist", "recheck_conflicts"]
