@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -39,9 +39,8 @@ from app.rag.tool_schemas import (  # noqa: F401  # 复用 #19 知识工具契�
     SearchRailwayKnowledgeOutput,
 )
 from app.rag.tools import KnowledgeToolService
-from app.railway.enums import ToolStatus
-from app.railway.schemas import ToolError
 from app.railway.service import RailwayQueryService
+from app.tool_contract import ToolError, ToolStatus
 from app.trips import service as trips_service
 from app.trips.errors import TripNotFound, TripValidationError
 from app.trips.schemas import TripPlan
@@ -77,7 +76,7 @@ class AgentContext:
     allowed_candidate_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
     allowed_option_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
     allowed_passenger_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
-    trip_revisions: Mapping[uuid.UUID, int] = field(default_factory=dict)
+    trip_revisions: dict[uuid.UUID, int] = field(default_factory=dict)
 
 
 ToolHandler = Callable[[Any, AgentContext], BaseModel]
@@ -103,71 +102,133 @@ class ToolAvailability:
     mode: ToolMode
 
 
-ALL_TOOL_NAMES: tuple[str, ...] = (
-    "resolve_station",
-    "search_trains",
-    "get_train_details",
-    "check_availability",
-    "plan_trip",
-    "modify_trip",
-    "compare_trips",
-    "recommend_trips",
-    "list_trips",
-    "get_trip",
-    "save_trip",
-    "rename_trip",
-    "copy_trip",
-    "delete_trip",
-    "list_orders",
-    "get_order_details",
-    "estimate_fee",
-    "prepare_booking",
-    "prepare_refund",
-    "prepare_change",
-    "search_railway_knowledge",
-    "get_knowledge_source",
+@dataclass(frozen=True)
+class _ToolCatalogEntry:
+    name: str
+    display_text: str
+    mode: ToolMode
+    input_model: type[BaseModel]
+    output_model: type[BaseModel]
+
+
+def _entry(
+    name: str,
+    display_text: str,
+    input_model: type[BaseModel],
+    output_model: type[BaseModel],
+    *,
+    mode: ToolMode = ToolMode.READ,
+) -> _ToolCatalogEntry:
+    return _ToolCatalogEntry(name, display_text, mode, input_model, output_model)
+
+
+_TOOL_CATALOG: tuple[_ToolCatalogEntry, ...] = (
+    _entry("resolve_station", "解析车站", ResolveStationInput, ResolveStationOutput),
+    _entry("search_trains", "查询车次", SearchTrainsInput, SearchTrainsOutput),
+    _entry("get_train_details", "查询车次详情", GetTrainDetailsInput, GetTrainDetailsOutput),
+    _entry("check_availability", "刷新余票", CheckAvailabilityInput, CheckAvailabilityOutput),
+    _entry("plan_trip", "规划行程", PlanTripInput, PlanTripOutput),
+    _entry(
+        "modify_trip",
+        "修改行程草案",
+        tool_schemas.ModifyTripInput,
+        tool_schemas.ModifyTripOutput,
+    ),
+    _entry(
+        "compare_trips",
+        "比较方案",
+        tool_schemas.CompareTripsInput,
+        tool_schemas.CompareTripsOutput,
+    ),
+    _entry(
+        "recommend_trips",
+        "推荐方案",
+        tool_schemas.RecommendTripsInput,
+        tool_schemas.RecommendTripsOutput,
+    ),
+    _entry(
+        "list_trips",
+        "查询已保存计划",
+        tool_schemas.ListTripsInput,
+        tool_schemas.ListTripsOutput,
+    ),
+    _entry("get_trip", "读取行程计划", tool_schemas.GetTripInput, tool_schemas.GetTripOutput),
+    _entry(
+        "save_trip",
+        "保存计划",
+        tool_schemas.SaveTripInput,
+        tool_schemas.SaveTripOutput,
+        mode=ToolMode.WRITE,
+    ),
+    _entry(
+        "rename_trip",
+        "重命名计划",
+        tool_schemas.RenameTripInput,
+        tool_schemas.RenameTripOutput,
+        mode=ToolMode.WRITE,
+    ),
+    _entry(
+        "copy_trip",
+        "复制计划",
+        tool_schemas.CopyTripInput,
+        tool_schemas.CopyTripOutput,
+        mode=ToolMode.WRITE,
+    ),
+    _entry(
+        "delete_trip",
+        "删除计划",
+        tool_schemas.DeleteTripInput,
+        tool_schemas.DeleteTripOutput,
+        mode=ToolMode.WRITE,
+    ),
+    _entry(
+        "list_orders",
+        "查询订单列表",
+        tool_schemas.ListOrdersInput,
+        tool_schemas.ListOrdersOutput,
+    ),
+    _entry(
+        "get_order_details",
+        "查询订单详情",
+        tool_schemas.GetOrderDetailsInput,
+        tool_schemas.GetOrderDetailsOutput,
+    ),
+    _entry(
+        "estimate_fee", "试算费用", tool_schemas.EstimateFeeInput, tool_schemas.EstimateFeeOutput
+    ),
+    _entry(
+        "prepare_booking",
+        "准备购票报价",
+        tool_schemas.PrepareBookingInput,
+        tool_schemas.PrepareBookingOutput,
+    ),
+    _entry(
+        "prepare_refund",
+        "准备退票报价",
+        tool_schemas.PrepareRefundInput,
+        tool_schemas.PrepareRefundOutput,
+    ),
+    _entry(
+        "prepare_change",
+        "准备改签报价",
+        tool_schemas.PrepareChangeInput,
+        tool_schemas.PrepareChangeOutput,
+    ),
+    _entry(
+        "search_railway_knowledge",
+        "检索铁路知识",
+        SearchRailwayKnowledgeInput,
+        SearchRailwayKnowledgeOutput,
+    ),
+    _entry(
+        "get_knowledge_source",
+        "读取知识来源",
+        GetKnowledgeSourceInput,
+        GetKnowledgeSourceOutput,
+    ),
 )
-
-_DISPLAY_TEXT: dict[str, str] = {
-    "resolve_station": "解析车站",
-    "search_trains": "查询车次",
-    "get_train_details": "查询车次详情",
-    "check_availability": "刷新余票",
-    "plan_trip": "规划行程",
-    "modify_trip": "修改行程草案",
-    "compare_trips": "比较方案",
-    "recommend_trips": "推荐方案",
-    "list_trips": "查询已保存计划",
-    "get_trip": "读取行程计划",
-    "save_trip": "保存计划",
-    "rename_trip": "重命名计划",
-    "copy_trip": "复制计划",
-    "delete_trip": "删除计划",
-    "list_orders": "查询订单列表",
-    "get_order_details": "查询订单详情",
-    "estimate_fee": "试算费用",
-    "prepare_booking": "准备购票报价",
-    "prepare_refund": "准备退票报价",
-    "prepare_change": "准备改签报价",
-    "search_railway_knowledge": "检索铁路知识",
-    "get_knowledge_source": "读取知识来源",
-}
-
-_TOOL_MODES: dict[str, ToolMode] = {
-    name: (
-        ToolMode.WRITE
-        if name
-        in {
-            "save_trip",
-            "rename_trip",
-            "copy_trip",
-            "delete_trip",
-        }
-        else ToolMode.READ
-    )
-    for name in ALL_TOOL_NAMES
-}
-
+_TOOL_BY_NAME: dict[str, _ToolCatalogEntry] = {item.name: item for item in _TOOL_CATALOG}
+ALL_TOOL_NAMES: tuple[str, ...] = tuple(item.name for item in _TOOL_CATALOG)
 _UNAVAILABLE_REASON = "该工具能力尚未交付或当前不可用（TOOL_NOT_AVAILABLE）"
 
 
@@ -269,130 +330,30 @@ class ToolRegistry:
                 degraded=False,
             )
 
-        delivered: dict[str, tuple[ToolMode, type[BaseModel], type[BaseModel], ToolHandler]] = {
-            "resolve_station": (
-                ToolMode.READ,
-                ResolveStationInput,
-                ResolveStationOutput,
-                _railway_handler(railway.resolve_station),
-            ),
-            "search_trains": (
-                ToolMode.READ,
-                SearchTrainsInput,
-                SearchTrainsOutput,
-                _railway_handler(railway.search_trains),
-            ),
-            "get_train_details": (
-                ToolMode.READ,
-                GetTrainDetailsInput,
-                GetTrainDetailsOutput,
-                _railway_handler(railway.get_train_details),
-            ),
-            "check_availability": (
-                ToolMode.READ,
-                CheckAvailabilityInput,
-                CheckAvailabilityOutput,
-                _railway_handler(railway.check_availability),
-            ),
-            "plan_trip": (
-                ToolMode.READ,
-                PlanTripInput,
-                PlanTripOutput,
-                plan_trip_handler,
-            ),
-            "get_trip": (
-                ToolMode.READ,
-                tool_schemas.GetTripInput,
-                tool_schemas.GetTripOutput,
-                get_trip_handler,
-            ),
-            "search_railway_knowledge": (
-                ToolMode.READ,
-                SearchRailwayKnowledgeInput,
-                SearchRailwayKnowledgeOutput,
-                _railway_handler(knowledge.search_railway_knowledge),
-            ),
-            "get_knowledge_source": (
-                ToolMode.READ,
-                GetKnowledgeSourceInput,
-                GetKnowledgeSourceOutput,
-                _railway_handler(knowledge.get_knowledge_source),
-            ),
+        handlers: dict[str, ToolHandler] = {
+            "resolve_station": _railway_handler(railway.resolve_station),
+            "search_trains": _railway_handler(railway.search_trains),
+            "get_train_details": _railway_handler(railway.get_train_details),
+            "check_availability": _railway_handler(railway.check_availability),
+            "plan_trip": plan_trip_handler,
+            "get_trip": get_trip_handler,
+            "search_railway_knowledge": _railway_handler(knowledge.search_railway_knowledge),
+            "get_knowledge_source": _railway_handler(knowledge.get_knowledge_source),
         }
-        schema_by_name: dict[str, tuple[type[BaseModel], type[BaseModel]]] = {
-            "resolve_station": (ResolveStationInput, ResolveStationOutput),
-            "search_trains": (SearchTrainsInput, SearchTrainsOutput),
-            "get_train_details": (GetTrainDetailsInput, GetTrainDetailsOutput),
-            "check_availability": (CheckAvailabilityInput, CheckAvailabilityOutput),
-            "plan_trip": (PlanTripInput, PlanTripOutput),
-            "modify_trip": (tool_schemas.ModifyTripInput, tool_schemas.ModifyTripOutput),
-            "compare_trips": (tool_schemas.CompareTripsInput, tool_schemas.CompareTripsOutput),
-            "recommend_trips": (
-                tool_schemas.RecommendTripsInput,
-                tool_schemas.RecommendTripsOutput,
-            ),
-            "list_trips": (tool_schemas.ListTripsInput, tool_schemas.ListTripsOutput),
-            "get_trip": (tool_schemas.GetTripInput, tool_schemas.GetTripOutput),
-            "save_trip": (tool_schemas.SaveTripInput, tool_schemas.SaveTripOutput),
-            "rename_trip": (tool_schemas.RenameTripInput, tool_schemas.RenameTripOutput),
-            "copy_trip": (tool_schemas.CopyTripInput, tool_schemas.CopyTripOutput),
-            "delete_trip": (tool_schemas.DeleteTripInput, tool_schemas.DeleteTripOutput),
-            "list_orders": (tool_schemas.ListOrdersInput, tool_schemas.ListOrdersOutput),
-            "get_order_details": (
-                tool_schemas.GetOrderDetailsInput,
-                tool_schemas.GetOrderDetailsOutput,
-            ),
-            "estimate_fee": (tool_schemas.EstimateFeeInput, tool_schemas.EstimateFeeOutput),
-            "prepare_booking": (
-                tool_schemas.PrepareBookingInput,
-                tool_schemas.PrepareBookingOutput,
-            ),
-            "prepare_refund": (
-                tool_schemas.PrepareRefundInput,
-                tool_schemas.PrepareRefundOutput,
-            ),
-            "prepare_change": (
-                tool_schemas.PrepareChangeInput,
-                tool_schemas.PrepareChangeOutput,
-            ),
-            "search_railway_knowledge": (
-                SearchRailwayKnowledgeInput,
-                SearchRailwayKnowledgeOutput,
-            ),
-            "get_knowledge_source": (
-                GetKnowledgeSourceInput,
-                GetKnowledgeSourceOutput,
-            ),
-        }
-        for name in ALL_TOOL_NAMES:
-            input_model, output_model = schema_by_name[name]
-            if name in delivered:
-                mode, delivered_input, delivered_output, handler = delivered[name]
-                registry.register(
-                    ToolSpec(
-                        name=name,
-                        display_text=_DISPLAY_TEXT[name],
-                        mode=mode,
-                        input_model=delivered_input,
-                        output_model=delivered_output,
-                        available=True,
-                        unavailable_reason=None,
-                        handler=handler,
-                    )
+        for item in _TOOL_CATALOG:
+            handler = handlers.get(item.name)
+            registry.register(
+                ToolSpec(
+                    name=item.name,
+                    display_text=item.display_text,
+                    mode=item.mode,
+                    input_model=item.input_model,
+                    output_model=item.output_model,
+                    available=handler is not None,
+                    unavailable_reason=None if handler is not None else _UNAVAILABLE_REASON,
+                    handler=handler,
                 )
-            else:
-                registry.register(
-                    ToolSpec(
-                        name=name,
-                        display_text=_DISPLAY_TEXT[name],
-                        mode=_TOOL_MODES[name],
-                        input_model=input_model,
-                        output_model=output_model,
-                        available=False,
-                        unavailable_reason=_UNAVAILABLE_REASON,
-                        handler=None,
-                    )
-                )
+            )
         return registry
 
     def register(self, spec: ToolSpec) -> None:

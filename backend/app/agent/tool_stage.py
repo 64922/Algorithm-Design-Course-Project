@@ -7,6 +7,9 @@ import logging
 import uuid
 from dataclasses import dataclass
 
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.agent.primitives import parse_uuid
 from app.agent.repository import RunContext
 from app.agent.state import RunGone
 from app.agent.state_stage import ConversationBinding, load_conversation_binding
@@ -27,15 +30,8 @@ class ToolStageOutcome:
     cancelled: bool = False
 
 
-def _parse_uuid(value: object) -> uuid.UUID | None:
-    if isinstance(value, uuid.UUID):
-        return value
-    if isinstance(value, str):
-        try:
-            return uuid.UUID(value)
-        except ValueError:
-            return None
-    return None
+def _rejected(code: str, message: str | None = None) -> ToolStageOutcome:
+    return ToolStageOutcome(context_text=build_rejected_plan_context(TaskGraphError(code, message)))
 
 
 def build_agent_context(
@@ -60,16 +56,25 @@ def build_agent_context(
         "option": "option",
         "passenger": "passenger",
     }
+    trip_revisions: dict[uuid.UUID, int] = {}
+    conflicting_revisions: set[uuid.UUID] = set()
     for ref in binding.result_refs:
-        raw_kind = ref.get("kind")
-        if not isinstance(raw_kind, str):
-            continue
-        kind = kind_map.get(raw_kind.strip().lower())
+        kind = kind_map.get(ref.kind.strip().lower())
         if kind is None:
             continue
-        parsed = _parse_uuid(ref.get("id"))
-        if parsed is not None:
-            allowed[kind].add(parsed)
+        parsed = parse_uuid(ref.id)
+        if parsed is None:
+            continue
+        allowed[kind].add(parsed)
+        if kind == "trip" and ref.revision is not None:
+            existing = trip_revisions.get(parsed)
+            if parsed in conflicting_revisions or (
+                existing is not None and existing != ref.revision
+            ):
+                conflicting_revisions.add(parsed)
+                trip_revisions.pop(parsed, None)
+            else:
+                trip_revisions[parsed] = ref.revision
     return AgentContext(
         run_id=run_id,
         conversation_id=conversation_id,
@@ -82,7 +87,7 @@ def build_agent_context(
         allowed_candidate_ids=frozenset(allowed["candidate"]),
         allowed_option_ids=frozenset(allowed["option"]),
         allowed_passenger_ids=frozenset(allowed["passenger"]),
-        trip_revisions={},
+        trip_revisions=trip_revisions,
     )
 
 
@@ -111,15 +116,24 @@ async def execute_tool_stage(
         planned = resolved_planner.plan(parse_result, binding, registry, agent_context)
     except RunGone:
         raise
-    except Exception as error:
+    except TaskGraphError as error:
         logger.warning(
-            "工具规划异常 run_id=%s error=%s", run_id, type(error).__name__
+            "工具规划校验拒绝 run_id=%s code=%s task_id=%s",
+            run_id,
+            error.code,
+            error.task_id,
         )
-        return ToolStageOutcome(
-            context_text=build_rejected_plan_context(
-                TaskGraphError("TOOL_PLAN_REJECTED")
-            )
+        return ToolStageOutcome(context_text=build_rejected_plan_context(error))
+    except SQLAlchemyError as error:
+        logger.warning(
+            "工具状态依赖不可用 run_id=%s error=%s", run_id, type(error).__name__
         )
+        return _rejected("TOOL_DEPENDENCY_UNAVAILABLE")
+    except Exception as error:
+        logger.error(
+            "工具规划阶段失败 run_id=%s error=%s", run_id, type(error).__name__
+        )
+        return _rejected("TOOL_EXECUTION_FAILED")
     if not planned.graph.tasks:
         return ToolStageOutcome()
     try:
@@ -140,15 +154,16 @@ async def execute_tool_stage(
             error.task_id,
         )
         return ToolStageOutcome(context_text=build_rejected_plan_context(error))
-    except Exception as error:
+    except SQLAlchemyError as error:
         logger.warning(
-            "工具执行阶段异常 run_id=%s error=%s", run_id, type(error).__name__
+            "工具执行依赖不可用 run_id=%s error=%s", run_id, type(error).__name__
         )
-        return ToolStageOutcome(
-            context_text=build_rejected_plan_context(
-                TaskGraphError("TOOL_PLAN_REJECTED")
-            )
+        return _rejected("TOOL_DEPENDENCY_UNAVAILABLE")
+    except Exception as error:
+        logger.error(
+            "工具执行阶段失败 run_id=%s error=%s", run_id, type(error).__name__
         )
+        return _rejected("TOOL_EXECUTION_FAILED")
     if outcome.cancelled or cancel_event.is_set():
         return ToolStageOutcome(cancelled=True)
     if not outcome.outcomes:

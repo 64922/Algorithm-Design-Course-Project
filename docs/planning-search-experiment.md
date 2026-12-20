@@ -18,7 +18,7 @@
 | 模块 | 职责 |
 | --- | --- |
 | `backend/app/planning/checks.py` | 从 `evaluate_option` 抽取单段硬约束检查与相邻段顺序/最短停留检查；`evaluate_option` 与 P1/P2 前缀剪枝共用同一套校验函数、问题代码与待核实分类。确定冲突与待核实项分开返回，未知价格/未知余票不进入确定冲突。 |
-| `backend/app/planning/search.py` | 内部 `SearchMode`（P0/P1/P2）、`search_options`、`SearchMetrics`、`SearchOutcome`、`default_rank_key`、`rank_feasible`、`select_best`、`option_signature`。 |
+| `backend/app/planning/search.py` | 内部 `SearchMode`（P0/P1/P2）、`search_options`、`SearchMetrics`、`SearchOutcome`、`default_rank_key`、`rank_feasible`、`select_best`、`option_signature`；P1/P2 共用候选硬冲突辅助 `_candidate_has_hard_conflict`（不改行为与统计）。 |
 | `backend/app/planning/constraints.py` | 保持 `evaluate_option`、`option_id_for` 与预算评估行为；改为调用共享 `checks.py`，不改变既有输出语义。 |
 | `backend/app/planning/composition.py` | 生产组合入口 `compose_option_evaluations` 统一调用 `search_options(..., mode=SearchMode.P2)`；`PlanningService` 与 `PlanningRequest` 不新增模式/算法参数，不向用户暴露 P0/P1/P2 选择器。 |
 
@@ -31,7 +31,7 @@
   2. 选择时先检查与上一段的跨日时间顺序与最短停留（所有层，包括最后一段），违反则在进入该子节点前剪枝。
   3. 对仍有后续段的内部前缀，调用共享单段检查排除确定硬冲突（位置/日期/时间窗/车型/席别/余票/段内换乘站与窗口等）；未知或待核实项不排除。
   4. 按硬预算作用域用剩余可选段最低费用后缀和检查，严格超过上限才剪枝。
-  5. 完整叶节点再次调用 `evaluate_option` 核验全部硬约束与预算；因此单段或最后一段的冲突/待核实仍保留在评价输出中，不破坏 W04 既有冲突解释。
+  5. 完整叶节点再次调用 `evaluate_option` 核验全部硬约束与预算；因此单段或最后一段的冲突/待核实仍保留在评价输出中，不破坏 W04 既有冲突解释。W05 审查复核后保留这一口径：最后一段的前缀硬约束剪枝会改变生产 `PlanningService` 既有的逐叶冲突输出（W04 测试/demo），因此只在内部前缀剪枝、最后一段仍在叶节点复核；固定 W04 输出不变。
   6. `visited_nodes = 根节点 + 实际进入的候选前缀/叶节点`；被剪枝的候选计入 `examined_candidates` 与 `pruned_branches`，不计入 `visited_nodes`。节点减少比例分母为同一候选树 P0 的 `visited_nodes`。
 - 候选树为空的计划仍记录根节点 1、无叶节点，不报错。
 
@@ -168,3 +168,5 @@
 - `python -m ruff check app tests`：`All checks passed!`；`python -m mypy app`：`Success: no issues found in 106 source files`；`python -m ruff check --config backend/pyproject.toml experiments/planning`：`All checks passed!`。
 
 本次未改前端源码，未运行前端构建与视觉回归。
+
+W05 代码审查修复后（2026-12-21）复验：P1/P2 候选筛选抽取共享辅助 `_candidate_has_hard_conflict`，保留最后一段叶节点复核口径，行为与节点统计不变；`python -m pytest -q tests/test_planning_search_modes.py tests/test_planning_search_constraints.py tests/test_planning_composition_pruning.py tests/test_planning_constraints.py tests/test_planning_constraints_budget.py tests/test_planning_constraints_transfer.py tests/test_planning_transfer.py tests/test_planning_availability_contract.py tests/test_planning_service.py tests/test_planning_service_integration.py tests/test_planning_demo.py` → `58 passed in 7.88s`；`python -m pytest experiments/planning/tests -q` → `2 passed in 2.24s`；`python -m ruff check --config backend/pyproject.toml experiments/planning` → `All checks passed!`；`python experiments/planning/cli.py --no-timing --output <临时文件>` 退出码 0。完整审查修复记录见 `docs/w05-review-fixes.md`。

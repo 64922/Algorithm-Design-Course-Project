@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import graphlib
 import re
-import uuid
 from collections.abc import Mapping
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from app.agent.errors import error_for
+from app.agent.task_errors import TaskGraphError, info_message
+from app.agent.task_graph_scope import (
+    ObjectKind,
+    ProducedIds,
+    extract_produced_ids,
+    validate_scope_for_params,
+)
 from app.agent.tool_registry import AgentContext, ToolRegistry, ToolSpec
 
 _TASK_ID_PATTERN = r"^[A-Za-z][A-Za-z0-9_-]{0,63}$"
@@ -36,38 +41,6 @@ _FORBIDDEN_CONTEXT_KEYS = frozenset(
     }
 )
 _FORBIDDEN_TOP_LEVEL_KEYS = _FORBIDDEN_CONTEXT_KEYS | {"source", "tool"}
-
-_OBJECT_KEYS: dict[str, str] = {
-    "trip_id": "trip",
-    "order_id": "order",
-    "candidate_id": "candidate",
-    "option_id": "option",
-    "ticket_id": "ticket",
-}
-_OBJECT_LIST_KEYS: dict[str, str] = {
-    "ticket_ids": "ticket",
-    "passenger_ids": "passenger",
-}
-_ID_KEYS = frozenset(set(_OBJECT_KEYS) | set(_OBJECT_LIST_KEYS) | {"id"})
-
-
-class TaskGraphError(Exception):
-    def __init__(
-        self, code: str, message: str | None = None, *, task_id: str | None = None
-    ) -> None:
-        info = error_for(code)
-        self.code = code
-        self.message = message or info.message
-        self.task_id = task_id
-        super().__init__(f"{self.code}: {self.message}")
-
-    def to_error_payload(self) -> dict[str, object]:
-        info = error_for(self.code)
-        return {
-            "code": self.code,
-            "message": self.message or info.message,
-            "retryable": info.retryable,
-        }
 
 
 class TaskDefinition(BaseModel):
@@ -113,10 +86,6 @@ def _scan_forbidden(value: object, *, task_id: str, top_level: bool) -> None:
     elif isinstance(value, list):
         for item in value:
             _scan_forbidden(item, task_id=task_id, top_level=False)
-
-
-def info_message(code: str) -> str:
-    return error_for(code).message
 
 
 def _scan_references(
@@ -182,115 +151,12 @@ def _validate_model(
         ) from error
 
 
-def _parse_uuid(value: object) -> uuid.UUID | None:
-    if isinstance(value, uuid.UUID):
-        return value
-    if isinstance(value, str):
-        try:
-            return uuid.UUID(value)
-        except ValueError:
-            return None
-    return None
-
-
-def _allowed_for(
-    kind: str, context: AgentContext, produced: frozenset[uuid.UUID]
-) -> frozenset[uuid.UUID]:
-    base = {
-        "trip": context.allowed_trip_ids,
-        "order": context.allowed_order_ids,
-        "ticket": context.allowed_ticket_ids,
-        "candidate": context.allowed_candidate_ids,
-        "option": context.allowed_option_ids,
-        "passenger": context.allowed_passenger_ids,
-    }[kind]
-    return frozenset(base) | produced
-
-
-def _validate_object_value(
-    value: object,
-    *,
-    kind: str,
-    context: AgentContext,
-    produced: frozenset[uuid.UUID],
-    task_id: str,
-) -> None:
-    allowed = _allowed_for(kind, context, produced)
-    if isinstance(value, list):
-        items: list[object] = list(value)
-    else:
-        items = [value]
-    for item in items:
-        if item is None:
-            continue
-        parsed = _parse_uuid(item)
-        if parsed is None or parsed not in allowed:
-            raise TaskGraphError(
-                "UNAUTHORIZED_OBJECT", info_message("UNAUTHORIZED_OBJECT"), task_id=task_id
-            )
-
-
-def _scan_scope_objects(
-    value: object,
-    *,
-    context: AgentContext,
-    produced: frozenset[uuid.UUID],
-    task_id: str,
-) -> None:
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if key in _OBJECT_KEYS:
-                _validate_object_value(
-                    item,
-                    kind=_OBJECT_KEYS[key],
-                    context=context,
-                    produced=produced,
-                    task_id=task_id,
-                )
-            elif key in _OBJECT_LIST_KEYS:
-                _validate_object_value(
-                    item,
-                    kind=_OBJECT_LIST_KEYS[key],
-                    context=context,
-                    produced=produced,
-                    task_id=task_id,
-                )
-            else:
-                _scan_scope_objects(item, context=context, produced=produced, task_id=task_id)
-    elif isinstance(value, list):
-        for item in value:
-            _scan_scope_objects(item, context=context, produced=produced, task_id=task_id)
-
-
-def validate_scope_for_params(
-    params: Mapping[str, Any],
-    *,
-    context: AgentContext,
-    produced: frozenset[uuid.UUID] = frozenset(),
-    task_id: str,
-) -> None:
-    _scan_scope_objects(params, context=context, produced=produced, task_id=task_id)
-    if "revision" not in params or params["revision"] is None:
-        return
-    revision = params["revision"]
-    if isinstance(revision, bool) or not isinstance(revision, int):
-        raise TaskGraphError("INVALID_PARAMS", "revision 必须是整数", task_id=task_id)
-    expected = context.state_revision
-    trip_id = _parse_uuid(params.get("trip_id"))
-    if trip_id is not None and trip_id in context.trip_revisions:
-        expected = context.trip_revisions[trip_id]
-    if revision != expected:
-        raise TaskGraphError(
-            "REVISION_CONFLICT", info_message("REVISION_CONFLICT"), task_id=task_id
-        )
-
-
 def validate_task_graph(
     graph: TaskGraph,
     registry: ToolRegistry,
     context: AgentContext,
     *,
-    produced: frozenset[uuid.UUID] = frozenset(),
+    produced: ProducedIds | None = None,
 ) -> tuple[TaskDefinition, ...]:
     """全量静态校验；返回拓扑顺序任务。任何结构错误在任何派发前拒绝。"""
 
@@ -422,31 +288,9 @@ def bind_task_params(
     return bound
 
 
-def extract_produced_ids(output: BaseModel) -> frozenset[uuid.UUID]:
-    found: set[uuid.UUID] = set()
-
-    def walk(value: object, depth: int) -> None:
-        if isinstance(value, dict):
-            for key, item in value.items():
-                if key in _OBJECT_KEYS or (key == "id" and depth <= 2):
-                    parsed = _parse_uuid(item)
-                    if parsed is not None:
-                        found.add(parsed)
-                elif key in _OBJECT_LIST_KEYS and isinstance(item, list):
-                    for element in item:
-                        parsed = _parse_uuid(element)
-                        if parsed is not None:
-                            found.add(parsed)
-                walk(item, depth + 1)
-        elif isinstance(value, list):
-            for item in value:
-                walk(item, depth + 1)
-
-    walk(output.model_dump(mode="json"), 0)
-    return frozenset(found)
-
-
 __all__ = [
+    "ObjectKind",
+    "ProducedIds",
     "TaskDefinition",
     "TaskGraph",
     "TaskGraphError",

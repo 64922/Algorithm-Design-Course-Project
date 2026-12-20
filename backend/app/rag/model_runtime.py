@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
 import numpy as np
 
@@ -17,6 +17,7 @@ BGE_EMBEDDING_MODEL_ID = "bge-small-zh-v1.5"
 BGE_RERANKER_MODEL_ID = "bge-reranker-base"
 QUERY_INSTRUCTION = "为这个句子生成表示以用于检索相关文章："
 QUERY_INSTRUCTION_VERSION = "bge-zh-v1.5-v1"
+_ResultT = TypeVar("_ResultT")
 
 
 class ModelRuntimeError(RuntimeError):
@@ -25,6 +26,13 @@ class ModelRuntimeError(RuntimeError):
     def __init__(self, reason_code: str) -> None:
         super().__init__(reason_code)
         self.reason_code = reason_code
+
+
+class ModelOutputError(ValueError):
+    """本地检索模型输出不符合契约（形状、有限值或类型无效）。"""
+
+    def __init__(self, message: str = "invalid model output") -> None:
+        super().__init__(message)
 
 
 class PassageEncoder(Protocol):
@@ -97,23 +105,25 @@ def _load_runtime() -> tuple[Any, Any, Any, Any]:
     return torch, AutoModel, AutoModelForSequenceClassification, AutoTokenizer
 
 
-class BgeEncoder:
-    """BGE-small-zh-v1.5 编码器：查询加检索指令，CLS 池化后 L2 归一化。"""
+class _LocalBgeBase:
+    """本地 BGE 模型共享的懒加载、锁、GPU 回退与失败缓存。"""
 
-    model_id = BGE_EMBEDDING_MODEL_ID
-    query_instruction_version = QUERY_INSTRUCTION_VERSION
+    default_batch_size = 16
+    _model_label = "检索模型"
+    _use_sequence_classification = False
 
     def __init__(
         self,
         model_dir: Path,
         *,
         prefer_gpu: bool = True,
-        batch_size: int = 16,
+        batch_size: int | None = None,
         max_length: int = 512,
     ) -> None:
         self._model_dir = Path(model_dir)
         self._prefer_gpu = prefer_gpu
-        self._batch_size = max(1, batch_size)
+        resolved_batch = self.default_batch_size if batch_size is None else batch_size
+        self._batch_size = max(1, resolved_batch)
         self._max_length = max_length
         self._lock = threading.Lock()
         self._loaded: dict[str, Any] | None = None
@@ -137,12 +147,15 @@ class BgeEncoder:
             raise self._load_error
         try:
             directory = _require_local_model_dir(self._model_dir)
-            torch, auto_model, _auto_seq, auto_tokenizer = _load_runtime()
+            torch, auto_model, auto_seq, auto_tokenizer = _load_runtime()
+            model_factory = (
+                auto_seq if self._use_sequence_classification else auto_model
+            )
             try:
                 tokenizer = auto_tokenizer.from_pretrained(
                     str(directory), local_files_only=True, use_fast=True
                 )
-                model = auto_model.from_pretrained(
+                model = model_factory.from_pretrained(
                     str(directory), local_files_only=True, use_kernels=False
                 )
                 model.eval()
@@ -158,16 +171,16 @@ class BgeEncoder:
                             except Exception:
                                 pass
                             del model
-                            model = auto_model.from_pretrained(
+                            model = model_factory.from_pretrained(
                                 str(directory), local_files_only=True, use_kernels=False
                             )
                             model.eval()
                             self._degraded_reason = (
-                                "GPU 模型加载失败，已降级到 CPU 运行检索模型"
+                                f"GPU 模型加载失败，已降级到 CPU 运行{self._model_label}"
                             )
                     else:
                         self._degraded_reason = (
-                            "未检测到可用的 CUDA GPU，已使用 CPU 运行检索模型"
+                            f"未检测到可用的 CUDA GPU，已使用 CPU 运行{self._model_label}"
                         )
             except ModelRuntimeError:
                 raise
@@ -184,6 +197,46 @@ class BgeEncoder:
         }
         self._loaded = loaded
         return loaded
+
+    def _run_with_gpu_fallback(
+        self, operation: Callable[[dict[str, Any]], _ResultT]
+    ) -> _ResultT:
+        with self._lock:
+            loaded = self._ensure_loaded_locked()
+            try:
+                try:
+                    return operation(loaded)
+                except ModelRuntimeError:
+                    raise
+                except Exception:
+                    if str(loaded["device"]) == "cuda":
+                        try:
+                            loaded["torch"].cuda.empty_cache()
+                            loaded["model"].to(loaded["torch"].device("cpu"))
+                            loaded["device"] = loaded["torch"].device("cpu")
+                            self._degraded_reason = (
+                                "GPU 推理失败或显存不足，已降级到 CPU 运行"
+                                f"{self._model_label}"
+                            )
+                            return operation(loaded)
+                        except Exception as retry_error:
+                            raise ModelRuntimeError(
+                                "MODEL_INFERENCE_FAILED"
+                            ) from retry_error
+                    raise
+            except ModelRuntimeError:
+                raise
+            except Exception as error:
+                raise ModelRuntimeError("MODEL_INFERENCE_FAILED") from error
+
+
+class BgeEncoder(_LocalBgeBase):
+    """BGE-small-zh-v1.5 编码器：查询加检索指令，CLS 池化后 L2 归一化。"""
+
+    model_id = BGE_EMBEDDING_MODEL_ID
+    query_instruction_version = QUERY_INSTRUCTION_VERSION
+    _model_label = "检索模型"
+    _use_sequence_classification = False
 
     def _encode_batch(
         self, loaded: dict[str, Any], texts: Sequence[str], prefix: str
@@ -223,30 +276,9 @@ class BgeEncoder:
         if not texts:
             return np.zeros((0, 0), dtype=np.float32)
         prefix = QUERY_INSTRUCTION if is_query else ""
-        with self._lock:
-            loaded = self._ensure_loaded_locked()
-            try:
-                try:
-                    return self._run_all(loaded, texts, prefix)
-                except ModelRuntimeError:
-                    raise
-                except Exception:
-                    if str(loaded["device"]) == "cuda":
-                        try:
-                            loaded["torch"].cuda.empty_cache()
-                            loaded["model"].to(loaded["torch"].device("cpu"))
-                            loaded["device"] = loaded["torch"].device("cpu")
-                            self._degraded_reason = (
-                                "GPU 推理失败或显存不足，已降级到 CPU 运行检索模型"
-                            )
-                            return self._run_all(loaded, texts, prefix)
-                        except Exception as retry_error:
-                            raise ModelRuntimeError("MODEL_INFERENCE_FAILED") from retry_error
-                    raise
-            except ModelRuntimeError:
-                raise
-            except Exception as error:
-                raise ModelRuntimeError("MODEL_INFERENCE_FAILED") from error
+        return self._run_with_gpu_fallback(
+            lambda loaded: self._run_all(loaded, texts, prefix)
+        )
 
     def encode_queries(self, texts: Sequence[str]) -> np.ndarray:
         return self._encode(texts, is_query=True)
@@ -255,92 +287,13 @@ class BgeEncoder:
         return self._encode(texts, is_query=False)
 
 
-class BgeReranker:
+class BgeReranker(_LocalBgeBase):
     """BGE-reranker-base 交叉编码器：逐对(query, passage)打分并排序。"""
 
     model_id = BGE_RERANKER_MODEL_ID
-
-    def __init__(
-        self,
-        model_dir: Path,
-        *,
-        prefer_gpu: bool = True,
-        batch_size: int = 8,
-        max_length: int = 512,
-    ) -> None:
-        self._model_dir = Path(model_dir)
-        self._prefer_gpu = prefer_gpu
-        self._batch_size = max(1, batch_size)
-        self._max_length = max_length
-        self._lock = threading.Lock()
-        self._loaded: dict[str, Any] | None = None
-        self._load_error: ModelRuntimeError | None = None
-        self._degraded_reason: str | None = None
-
-    @property
-    def degraded_reason(self) -> str | None:
-        return self._degraded_reason
-
-    @property
-    def device(self) -> str | None:
-        if self._loaded is None:
-            return None
-        return str(self._loaded["device"])
-
-    def _ensure_loaded_locked(self) -> dict[str, Any]:
-        if self._loaded is not None:
-            return self._loaded
-        if self._load_error is not None:
-            raise self._load_error
-        try:
-            directory = _require_local_model_dir(self._model_dir)
-            torch, _auto_model, auto_seq, auto_tokenizer = _load_runtime()
-            try:
-                tokenizer = auto_tokenizer.from_pretrained(
-                    str(directory), local_files_only=True, use_fast=True
-                )
-                model = auto_seq.from_pretrained(
-                    str(directory), local_files_only=True, use_kernels=False
-                )
-                model.eval()
-                device = torch.device("cpu")
-                if self._prefer_gpu:
-                    if bool(torch.cuda.is_available()):
-                        try:
-                            model.to(torch.device("cuda"))
-                            device = torch.device("cuda")
-                        except Exception:
-                            try:
-                                torch.cuda.empty_cache()
-                            except Exception:
-                                pass
-                            del model
-                            model = auto_seq.from_pretrained(
-                                str(directory), local_files_only=True, use_kernels=False
-                            )
-                            model.eval()
-                            self._degraded_reason = (
-                                "GPU 模型加载失败，已降级到 CPU 运行重排模型"
-                            )
-                    else:
-                        self._degraded_reason = (
-                            "未检测到可用的 CUDA GPU，已使用 CPU 运行重排模型"
-                        )
-            except ModelRuntimeError:
-                raise
-            except Exception as error:
-                raise ModelRuntimeError("MODEL_LOAD_FAILED") from error
-        except ModelRuntimeError as error:
-            self._load_error = error
-            raise
-        loaded: dict[str, Any] = {
-            "torch": torch,
-            "tokenizer": tokenizer,
-            "model": model,
-            "device": device,
-        }
-        self._loaded = loaded
-        return loaded
+    default_batch_size = 8
+    _model_label = "重排模型"
+    _use_sequence_classification = True
 
     def _score_batch(
         self, loaded: dict[str, Any], query: str, passages: Sequence[str]
@@ -387,27 +340,6 @@ class BgeReranker:
     def score(self, query: str, passages: Sequence[str]) -> list[float]:
         if not passages:
             return []
-        with self._lock:
-            loaded = self._ensure_loaded_locked()
-            try:
-                try:
-                    return self._run_all(loaded, query, passages)
-                except ModelRuntimeError:
-                    raise
-                except Exception:
-                    if str(loaded["device"]) == "cuda":
-                        try:
-                            loaded["torch"].cuda.empty_cache()
-                            loaded["model"].to(loaded["torch"].device("cpu"))
-                            loaded["device"] = loaded["torch"].device("cpu")
-                            self._degraded_reason = (
-                                "GPU 推理失败或显存不足，已降级到 CPU 运行重排模型"
-                            )
-                            return self._run_all(loaded, query, passages)
-                        except Exception as retry_error:
-                            raise ModelRuntimeError("MODEL_INFERENCE_FAILED") from retry_error
-                    raise
-            except ModelRuntimeError:
-                raise
-            except Exception as error:
-                raise ModelRuntimeError("MODEL_INFERENCE_FAILED") from error
+        return self._run_with_gpu_fallback(
+            lambda loaded: self._run_all(loaded, query, passages)
+        )
