@@ -67,7 +67,7 @@ def test_migration_0004_creates_knowledge_tables_columns_constraints_and_fks(
     try:
         inspector = inspect(database.engine)
         assert current_revision(database.engine) == head_revision()
-        assert head_revision() == "0004_knowledge_base"
+        assert head_revision() == "0005_trips_passengers"
         assert {"knowledge_documents", "knowledge_chunks"} <= set(inspector.get_table_names())
 
         document_columns = {

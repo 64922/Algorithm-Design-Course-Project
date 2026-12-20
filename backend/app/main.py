@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.agent.manager import RunManager
@@ -21,6 +22,8 @@ from app.core.config import Settings
 from app.database.session import Database
 from app.rag import models as _rag_models  # noqa: F401
 from app.railway import models as _railway_models  # noqa: F401
+from app.trips import models as _trips_models  # noqa: F401
+from app.trips.seed import seed_passengers
 
 logger = logging.getLogger("railmind")
 
@@ -39,9 +42,19 @@ def create_app(
         chat_model or DeepSeekChatModel(resolved_settings),
     )
 
+    def _ensure_passengers_seeded() -> None:
+        try:
+            with resolved_database.session() as session:
+                seed_passengers(session)
+        except SQLAlchemyError as error:
+            logger.warning("启动乘车人初始化跳过 error=%s", type(error).__name__)
+        except Exception as error:  # pragma: no cover - 防御性兜底，不阻断启动
+            logger.error("启动乘车人初始化失败 error=%s", type(error).__name__)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         run_manager.recover_startup()
+        _ensure_passengers_seeded()
         try:
             yield
         finally:
