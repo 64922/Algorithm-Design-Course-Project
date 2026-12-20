@@ -5,7 +5,7 @@
 - 分支：`codex/w06-t16`
 - 工作树：`C:\Users\33755\AppData\Local\Temp\opencode\railmind-w06-t16`
 - 起点：集成分支 `codex/railmind-integration` 的 `7eb1162cff273fbb522492fd2819e803dcd93c14`
-- 集成同步：报告前按约定将当时集成分支最新提交 `7bbb8cd`（`#21` 检索实验，未触及 planning）快进合并进本分支；未 rebase。
+- 集成同步：报告前按约定将集成分支新提交合并进本分支（未 rebase）：先快进合并 `7bbb8cd`（`#21` 检索实验，未触及 planning）；提交 #17 后集成分支又推进到 `aebfb38`（含 `e44a50f` 与 `aebfb38`，`#23` 对话状态追踪及其 500 行模块拆分），已合并进本分支并复验。
 - 未 push、未合入集成分支或 main、未修改/关闭任何 GitHub issue。
 - 未新增数据库表、列或迁移；默认测试不触网、不调用 DeepSeek 或在线铁路接口。
 
@@ -105,12 +105,12 @@
 
 | 工作目录 | 命令 | 真实结果 |
 | --- | --- | --- |
-| `backend` | `python -m ruff check app tests` | `All checks passed!` |
-| `backend` | `python -m mypy app` | `Success: no issues found in 140 source files` |
-| `backend` | `python -m pytest -q` | `437 passed in 314.40s (0:05:14)`（含既有 W01～W05 测试与 #17 新增测试；临时工作树已存在被忽略的 `frontend/node_modules`、`frontend/dist` junction，未进入提交） |
+| `backend` | `python -m ruff check app tests` | `All checks passed!`（合并 `aebfb38` 后复验） |
+| `backend` | `python -m mypy app` | `Success: no issues found in 148 source files`（合并 `aebfb38` 后复验；合并前 140 source files 通过） |
+| `backend` | `python -m pytest -q` | 合并前 `437 passed in 314.40s (0:05:14)`；合并 `aebfb38`（#23）后复验 `461 passed in 332.80s (0:05:32)`（含既有 W01～W05、#23 与 #17 新增测试；临时工作树已存在被忽略的 `frontend/node_modules`、`frontend/dist` junction，未进入提交） |
 | `backend` | `python -m pytest tests/test_planning_recommendation.py tests/test_planning_recommendation_relaxations.py tests/test_planning_recommendation_tool_contract.py tests/test_planning_recommendation_edges.py -q` | `25 passed in 1.31s` |
-| 仓库根 | `python -m ruff check --config backend/pyproject.toml experiments/planning` | `All checks passed!` |
-| 仓库根 | `python -m pytest experiments/planning/tests -q` | `4 passed in 3.41s`（见最终复验；含既有搜索实验与新增推荐实验） |
+| 仓库根 | `python -m ruff check --config backend/pyproject.toml experiments/planning` | `All checks passed!`（合并 `aebfb38` 后复验） |
+| 仓库根 | `python -m pytest experiments/planning/tests -q` | `4 passed in 3.48s`（合并 `aebfb38` 后复验；含既有搜索实验与新增推荐实验） |
 | 仓库根 | `python experiments/planning/cli.py --no-timing` | 退出码 `0`，结构字段可复现 |
 
 本次未修改 `frontend/` 源码、基准或构建配置，按范围未运行前端构建/Playwright 视觉回归；`scripts/check.ps1` 未改动，其覆盖的 backend Ruff/mypy/pytest 与规划实验离线检查已分别运行。
