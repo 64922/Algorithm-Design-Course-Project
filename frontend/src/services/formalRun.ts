@@ -3,6 +3,7 @@ import {
   ApiError,
   type ConversationMessage,
   type FetchLike,
+  type MessageSource,
   type MessageSubmission,
 } from './conversations'
 import type {Turn} from './demo'
@@ -29,6 +30,7 @@ export type ActiveRun = {
   needsReconcile: boolean
   assistantMessageId?: string
   startedAt: number
+  source: MessageSource
 }
 
 export type FormalRunDeps = {
@@ -37,7 +39,11 @@ export type FormalRunDeps = {
   setTurns: (update: (turns: Turn[]) => Turn[]) => void
   setStep: (value: number) => void
   endRun: () => void
-  submitMessage: (entryKey: number, content: string) => Promise<MessageSubmission>
+  submitMessage: (
+    entryKey: number,
+    content: string,
+    source?: MessageSource,
+  ) => Promise<MessageSubmission>
   loadMessages: (entryKey: number) => Promise<ConversationMessage[]>
   notify: (message: string) => void
   activeKey: () => number
@@ -48,7 +54,11 @@ function terminalRunStatus(status: string): boolean {
   return status === 'COMPLETED' || status === 'CANCELLED' || status === 'FAILED'
 }
 
-export function createActiveRun(entryKey: number, turnIndex: number): ActiveRun {
+export function createActiveRun(
+  entryKey: number,
+  turnIndex: number,
+  source: MessageSource = 'text',
+): ActiveRun {
   return {
     runId: '',
     entryKey,
@@ -60,6 +70,7 @@ export function createActiveRun(entryKey: number, turnIndex: number): ActiveRun 
     tasks: new Map(),
     needsReconcile: false,
     startedAt: performance.now(),
+    source,
   }
 }
 
@@ -303,7 +314,7 @@ export async function startFormalRun(
   deps: FormalRunDeps,
 ): Promise<void> {
   try {
-    const submission = await deps.submitMessage(run.entryKey, question)
+    const submission = await deps.submitMessage(run.entryKey, question, run.source)
     if (deps.getCurrent() !== run || run.terminal) return
     run.runId = submission.runId
     if (run.stopping) {

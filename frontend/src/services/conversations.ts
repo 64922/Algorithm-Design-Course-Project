@@ -27,6 +27,8 @@ export const USER_MESSAGE_ROLE = 'user'
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
+export type MessageSource = 'text' | 'voice'
+
 type JsonObject = Record<string, unknown>
 
 const STATUS_MESSAGES: Record<number, string> = {
@@ -255,7 +257,7 @@ export async function getConversationMessages(
 
 export async function postConversationMessage(
   id: string,
-  input: {clientMessageId: string; content: string; source: 'text' | 'voice'},
+  input: {clientMessageId: string; content: string; source: MessageSource},
   fetchImpl?: FetchLike,
 ): Promise<MessageSubmission> {
   const data = await requestApi<unknown>(

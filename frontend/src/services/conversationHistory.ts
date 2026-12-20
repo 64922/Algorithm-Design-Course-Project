@@ -15,6 +15,7 @@ import {
   renameConversation,
   type Conversation,
   type ConversationMessage,
+  type MessageSource,
   type MessageSubmission,
 } from './conversations'
 
@@ -138,12 +139,16 @@ export function useConversationHistory(
     return serverId
   }
 
-  async function submitMessage(key:number,content:string):Promise<MessageSubmission>{
+  async function submitMessage(
+    key:number,
+    content:string,
+    source:MessageSource='text',
+  ):Promise<MessageSubmission>{
     const serverId=await ensureServerId(key)
     const submission=await postConversationMessage(serverId,{
       clientMessageId:newClientMessageId(),
       content,
-      source:'text',
+      source,
     })
     try{
       const conversation=await getConversation(serverId)
