@@ -25,6 +25,10 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw '数据库迁移失败'
         }
+        & $python -m app.railway.seed
+        if ($LASTEXITCODE -ne 0) {
+            throw '模拟铁路数据初始化失败'
+        }
         & $python -m app.core.startup
         if ($LASTEXITCODE -ne 0) {
             throw '启动检查未通过'

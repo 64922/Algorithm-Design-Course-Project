@@ -27,6 +27,12 @@ Q80～Q83、Q86 已确认。下表是领域表基线，列出必要字段和约�
 | tool_executions | run_id、task_id、tool_name、depends_on、status、started_at、finished_at、redacted_summary。同一执行内任务 ID 唯一 |
 | experiment_runs | experiment_group、config、metrics、artifact_path、created_at。大文件另存，记录相对路径 |
 
+### 模拟铁路实现补充（W02 #13，迁移 0003）
+
+- 上表三张铁路表的核心字段、唯一约束与库存 CHECK（容量 > 0、余量在 0 与容量之间、价格非负）按原契约实现。
+- `simulated_services` 增加可空 JSON 列 `stops`，保存有序经停（站名、可空站码、相对业务日天数偏移与当地到发时刻）。写入前与读取时均用 Pydantic 校验；`NULL` 表示经停信息未知，不根据起终点或线路推导补齐。原因与校验结构见[本地模拟铁路查询](local-simulated-railway.md)。
+- 为查询添加 `ix_simulated_services_origin_departure` 与 `ix_simulated_services_departure_at` 索引；站码、车次实例与库存唯一性及外键语义不变。
+
 删除会话只清理其消息、状态、执行轨迹及未提交待办。已办理记录保留，解除失效会话关联；不能级联删除订单、车票及独立保存的计划。删除计划可级联删除段、区间和乘车人关联，不删除乘车人或历史订单。revision 只用于并发校验。
 
 ## 票据与事务
