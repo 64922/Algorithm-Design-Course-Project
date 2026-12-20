@@ -29,6 +29,10 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw '模拟铁路数据初始化失败'
         }
+        & $python -m app.rag.import_knowledge
+        if ($LASTEXITCODE -ne 0) {
+            throw '铁路知识导入失败'
+        }
         & $python -m app.core.startup
         if ($LASTEXITCODE -ne 0) {
             throw '启动检查未通过'

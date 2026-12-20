@@ -12,6 +12,7 @@ from app.core.config import Settings
 from app.database.base import Base
 from app.database.migrate import current_revision, head_revision, upgrade_database
 from app.database.session import Database
+from app.rag import models as _rag_models  # noqa: F401
 from app.railway import models as _railway_models  # noqa: F401
 
 
@@ -158,6 +159,8 @@ def test_model_metadata_matches_created_contract_tables() -> None:
         "stations",
         "simulated_services",
         "simulated_inventory",
+        "knowledge_documents",
+        "knowledge_chunks",
     }
     updated_at_indexes = {index.name for index in Base.metadata.tables["conversations"].indexes}
     assert "ix_conversations_updated_at" in updated_at_indexes
