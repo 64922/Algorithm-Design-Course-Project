@@ -25,16 +25,16 @@ from app.core.config import PROJECT_ROOT, Settings
 from app.rag import build_index as build_cli
 from app.rag.build_index import build_knowledge_index
 from app.rag.errors import KnowledgeIndexBuildError, KnowledgeIndexInvalid
-from app.rag.index_store import (
+from app.rag.index_format import (
     BM25_FILENAME,
     CHUNKS_FILENAME,
     CURRENT_FILENAME,
     MANIFEST_FILENAME,
     VECTORS_FILENAME,
     IndexCounts,
-    load_index,
     validate_index_payloads,
 )
+from app.rag.index_store import load_index
 from app.rag.model_runtime import BgeEncoder, BgeReranker, ModelRuntimeError
 from app.rag.tool_schemas import SearchRailwayKnowledgeInput
 from app.rag.tools import KnowledgeToolService

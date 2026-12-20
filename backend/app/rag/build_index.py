@@ -38,7 +38,7 @@ from app.rag.errors import (  # noqa: E402
     KnowledgeIndexUnavailable,
     KnowledgeValidationError,
 )
-from app.rag.index_store import (  # noqa: E402
+from app.rag.index_format import (  # noqa: E402
     BM25_FILENAME,
     CHUNKS_FILENAME,
     CURRENT_FILENAME,
@@ -52,15 +52,17 @@ from app.rag.index_store import (  # noqa: E402
     IndexFileEntry,
     IndexFiles,
     IndexManifest,
-    LoadedIndex,
     canonical_json,
     chunk_search_text,
     chunks_payload,
+    sha256_hex,
+    validate_index_payloads,
+)
+from app.rag.index_store import (  # noqa: E402
+    LoadedIndex,
     load_corpus_snapshot,
     load_index,
     load_version_directory,
-    sha256_hex,
-    validate_index_payloads,
 )
 from app.rag.model_runtime import (  # noqa: E402
     BgeEncoder,

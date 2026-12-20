@@ -4,8 +4,8 @@
 
 - 分支：`codex/w05-t18`（起点 `1c8d921`，集成分支 `codex/railmind-integration`）
 - 数据库：无新增迁移，无表/列变更；沿用 W03 `knowledge_documents` / `knowledge_chunks`
-- 后端代码：`backend/app/rag/{tokenization,bm25,fusion,availability,index_store,build_index,model_runtime,retrieval,tool_schemas,tools,verify_real_models}.py`；更新 `errors.py`、`service.py`（复用同一时效/可用性规则）、`core/config.py`（新增本地 BGE 模型目录配置）
-- 固定测试：`backend/tests/{rag_retrieval_support,test_rag_hybrid_retrieval,test_rag_index,test_rag_tools}.py`
+- 后端代码：`backend/app/rag/{tokenization,bm25,fusion,availability,index_format,index_store,sufficiency,build_index,model_runtime,retrieval,tool_schemas,tools,verify_real_models}.py`；更新 `errors.py`、`service.py`（复用同一时效/可用性规则）、`core/config.py`（新增本地 BGE 模型目录配置）
+- 固定测试：`backend/tests/{rag_retrieval_support,test_rag_hybrid_retrieval,test_rag_hybrid_degradation,test_rag_index,test_rag_tools}.py`
 - 脚本/前端：未改动 `scripts/setup.ps1`、`scripts/check.ps1` 与 `frontend/`
 
 ## 1. 模块与职责
@@ -16,10 +16,12 @@
 | `bm25.py` | 本地 BM25（`k1=1.5`、`b=0.75`，Robertson‑Sprake Jones IDF）构建、载荷校验、按候选集合打分；只返回分数 > 0 的前 10 |
 | `fusion.py` | RRF：每个命中列表去重后从名次 1 起累加 `1/(60+名次)`；并列按最佳单路名次、片段顺序稳定排序 |
 | `availability.py` | 与 W03 REST 共用的 `Asia/Shanghai` 当日时效判断与“已启用且已核验”正文可暴露规则；检索与阅读使用同一套规则 |
-| `index_store.py` | 索引格式/清单/指针、数据库语料快照与来源指纹、构建前校验、加载后全量校验、适用分类与有效代表版本过滤 |
+| `index_format.py` | 索引格式/清单/指针 Pydantic 模型、规范 JSON 摘要、来源指纹、正文/关键词/向量同版不变量与载荷校验（纯数据，不读写文件系统/数据库） |
+| `index_store.py` | 数据库语料快照读取、加载 generation 目录并校验、`current.json` 指针解析、适用分类与有效代表版本过滤 |
+| `sufficiency.py` | 证据充分性规则：无证据、固定语料“开车后退票”普通限制 vs 异常情形冲突/澄清、缺字段提示 |
 | `build_index.py` | 从数据库幂等构建到 `settings.knowledge_index_dir`；先写暂存目录并回读校验，再原子替换 `current.json`；CLI 入口 |
 | `model_runtime.py` | 本地 `BgeEncoder`（bge-small-zh-v1.5，查询指令 + CLS 池化 + L2 归一化）与 `BgeReranker`（bge-reranker-base 交叉编码打分）适配；严格离线懒加载、优先 GPU、失败缓存与 CPU 回退降级；错误只带脱敏原因码 |
-| `retrieval.py` | 检索流水线：适用范围/时效过滤 → BM25 与向量各取前 10 → RRF → 前 6 重排 → 取前 3 → 有界关联扩展 → 证据充分性判断 → 轨迹与耗时 |
+| `retrieval.py` | 检索流水线：适用范围/时效过滤 → BM25 与向量各取前 10 → 无证据词元覆盖门控 → RRF → 前 6 重排 → 取前 3 → 有界关联扩展 → 调用充分性规则 → 轨迹与耗时 |
 | `tool_schemas.py` | `docs/tools.md` 公共结果信封、两项工具输入/输出 Pydantic 模型（`extra="forbid"`）、Evidence/充分性/轨迹/耗时模型 |
 | `tools.py` | `KnowledgeToolService`：`search_railway_knowledge`、`get_knowledge_source`；只读访问索引与数据库 |
 | `verify_real_models.py` | 真实本地 BGE 模型单独验证 CLI（临时 SQLite + 固定语料，不参与默认离线测试） |
@@ -113,13 +115,14 @@
 
 全部固定测试使用临时 SQLite + `data/knowledge` 或临时语料导入，以及确定性假编码器 `HashingEncoder`（按中文二元组哈希成 L2 归一化向量）和假重排器 `WeightedReranker`；默认不联网、不加载真实权重、不依赖 GPU、外部额度为 0。
 
-- `test_rag_hybrid_retrieval.py`（12 项）：
+- `test_rag_hybrid_retrieval.py`（7 项）：
   - 基本混合检索：Evidence 字段、BM25/向量均 ≤10、RRF 精确公式 `1/(60+rank)` 逐项校验、耗时、轨迹、重排首位；
   - 适用范围/时效：分类过滤、未知分类空结果、过期文档不进候选、同来源历史过期版本被代表版本过滤且不重复；
   - 同条多片段：第五十条父/子 5 个片段去重、父种子扩展 4 子片段（预算上限、无重复、`rank>3`、`expanded_from`）；
   - 交叉引用/父扩展：子片段补齐父条；第九十二条 `related_ids` 一跳补齐第五十条；
   - 否定条件与补全：不办理退票命中问答 3/规程 46，`original_query` 与 `resolved_query` 均保留；补全“毕业生如何购买学生优惠票”命中问答 4；
-  - 无证据：“量子纠缠”返回 `NO_RESULT`、`sufficiency=NONE`、空证据、不调用重排器；含通用词“什么/旅行”的“量子纠缠火星旅行是什么”在向量无候选时被词元覆盖门控拦截，BM25/向量/最终轨迹均为空且返回 `NO_RESULT`；
+  - 无证据：“量子纠缠”返回 `NO_RESULT`、`sufficiency=NONE`、空证据、不调用重排器；含通用词“什么/旅行”的“量子纠缠火星旅行是什么”在向量无候选时被词元覆盖门控拦截，BM25/向量/最终轨迹均为空且返回 `NO_RESULT`。
+- `test_rag_hybrid_degradation.py`（5 项）：
   - 退票开车后冲突/澄清：官方语料“列车已经开了还能退票吗”返回 `NEEDS_INPUT` 与 `conditions.refund_reason`；临时两文档语料验证 `level=CONFLICT` 与冲突片段 ID 对；补充“列车晚点”条件后 `SUFFICIENT` 并命中第五十一条；
   - 设备/模型不足：编码器显存异常/模型缺失降级 BM25-only 且原因脱敏；重排失败退回 RRF 前三、`RRF_FALLBACK`、`reranked=false`、原因脱敏；CPU 回退原因保留且重排成功；
   - 只读与正文数据化：捕获 SQL 无写语句、注入式正文原样返回且数据库不变。
@@ -160,16 +163,16 @@
 
 ## 7. 实际检查记录与未测项
 
-2026-12-20 在 worktree `C:\Users\33755\AppData\Local\Temp\opencode\railmind-w05-t18`，`railmind` 环境 Python 3.11.18 执行：
+2026-12-20 在 worktree `C:\Users\33755\AppData\Local\Temp\opencode\railmind-w05-t18`，`railmind` 环境 Python 3.11.18 执行；分支已合并本地集成分支 `codex/railmind-integration` 的 `50ecc95`（T15 合并提交；`git fetch` 因网络连接被重置失败，本地集成分支已含最新提交）：
 
 1. `python -m ruff check app tests` → `All checks passed!`
-2. `python -m mypy app` → `Success: no issues found in 115 source files`
-3. `python -m pytest -q tests/test_rag_hybrid_retrieval.py tests/test_rag_index.py tests/test_rag_tools.py tests/test_knowledge_api.py tests/test_knowledge_cli.py tests/test_knowledge_database.py tests/test_knowledge_import.py tests/test_startup.py tests/test_config.py` → `72 passed in 67.07s`（含本票新增 23 项：混合检索 12、索引 6、工具 5；既有 W03 知识库/配置/启动测试全部通过）
-4. `python -m pytest -q`（全量 backend）→ `356 passed, 3 failed in 274.08s`；3 个失败均为本 worktree 缺少前端构建/依赖的环境前置失败，与后端改动无关，且失败发生在既有测试的环境准备/启动检查步骤：
+2. `python -m mypy app` → `Success: no issues found in 119 source files`（合并集成分支并拆分模块后）
+3. `python -m pytest -q tests/test_rag_hybrid_retrieval.py tests/test_rag_hybrid_degradation.py tests/test_rag_index.py tests/test_rag_tools.py tests/test_knowledge_api.py tests/test_knowledge_cli.py tests/test_knowledge_database.py tests/test_knowledge_import.py tests/test_startup.py tests/test_config.py` → `72 passed in 66.78s`（含本票新增 23 项：混合检索 7、降级/冲突/只读 5、索引 6、工具 5；既有 W03 知识库/配置/启动测试全部通过）
+4. `python -m pytest -q`（全量 backend，合并集成分支后）→ `368 passed, 3 failed in 282.11s (0:04:42)`；3 个失败均为本 worktree 缺少前端构建/依赖的环境前置失败，与后端改动无关，且失败发生在既有测试的环境准备/启动检查步骤：
    - `tests/test_dev_proxy.py::test_vite_dev_server_proxies_api_to_backend_on_default_ports`：`frontend/node_modules` 未安装（提示需 `npm ci`）；
    - `tests/test_scripts.py::test_setup_first_and_repeated_startup_preserve_data_and_start_check_passes` 与 `test_start_fails_before_migration_and_succeeds_after_setup`：`setup.ps1` 的迁移、种子、知识导入与重复运行保留数据断言均通过，最后 `start.ps1 -CheckOnly` 因 worktree 无 `frontend/dist` 生产构建失败；未修改前端或 setup 脚本。
-   - 全量运行收集后新增了最后一个“通用词 BM25 门控”用例（仅测试文件变更，应用代码未再变化），该用例已在第 3 项及 `tests/test_rag_hybrid_retrieval.py` 单独运行中通过（`12 passed`）。
-5. 真实模型单独验证：`python -m app.rag.verify_real_models --embedding-model-dir <主工作树 bge-small-zh-v1.5> --reranker-model-dir <主工作树 bge-reranker-base>` → 退出码 0，结果见第 6 节。
+   - 全量运行之后仅按 ≤500 行模块边界做了无行为变化的文件拆分（`index_format.py`/`sufficiency.py`、测试拆为混合检索与降级两个文件，测试总数仍为 23），拆分后已重新运行第 1～3 项检查与真实模型复核（第 5 项）均通过。
+5. 真实模型单独验证：`python -m app.rag.verify_real_models --embedding-model-dir <主工作树 bge-small-zh-v1.5> --reranker-model-dir <主工作树 bge-reranker-base>` → 退出码 0，结果见第 6 节；模块拆分后复跑退出码 0，generation、9 个问题状态/排名/冲突结论与第 6 节一致（构建 28.042s、首个冷启动查询 6888.383ms、设备 `encoder=cuda reranker=cuda`、峰值显存相同）。
 6. 仓库根目录 `python backend/app/rag/build_index.py --help`、`python -m backend.app.rag.build_index --help`、`python backend/app/rag/verify_real_models.py --help` 均可正常显示用法。
 7. 前端未改动：按票面约束未新增页面、未改交互与截图基准，因此未重跑前端 lint/tsc/Vitest/构建/视觉回归；既有离线与正式前端基线文件未改动。
 
