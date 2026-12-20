@@ -102,7 +102,7 @@ def test_api_errors_are_not_swallowed_by_frontend_route_fallback(settings: Setti
 
     with TestClient(app) as client:
         missing_get = client.get("/api/not-a-real-endpoint")
-        missing_post = client.post("/api/conversations", json={"title": "test"})
+        missing_post = client.post("/api/not-a-real-endpoint", json={"title": "test"})
         health = client.get("/api/health")
         root = client.get("/")
 

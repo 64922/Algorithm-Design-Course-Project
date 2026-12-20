@@ -24,6 +24,9 @@ nav hr{margin:13px 10px;border-color:var(--line)}
 .active{background:var(--soft);color:var(--blue);font-weight:600}
 .recents{margin:16px 0 12px;overflow:auto;border-top:1px solid var(--line);scrollbar-width:thin}
 .recents label{display:block;font-size:13px;padding:13px 15px 3px;color:var(--muted)}
+.historyStatus{padding:12px 15px;color:var(--muted);font-size:13px;line-height:1.6}
+.historyStatus p{font-size:inherit;color:inherit}
+.historyStatus button{padding:0 10px;min-height:28px;font-size:13px;color:var(--blue);background:var(--soft)}
 .history{display:block;text-align:left;width:100%;font-size:14px;text-overflow:ellipsis;overflow:hidden;min-height:36px}
 nav .lab{order:1;margin-top:auto}
 nav .info{order:2;color:var(--muted)}
