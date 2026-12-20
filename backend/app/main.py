@@ -19,6 +19,7 @@ from app.api.router import api_router
 from app.conversation import models as _conversation_models  # noqa: F401
 from app.core.config import Settings
 from app.database.session import Database
+from app.nlp.service import SemanticService
 from app.rag import models as _rag_models  # noqa: F401
 from app.railway import models as _railway_models  # noqa: F401
 
@@ -31,12 +32,15 @@ def create_app(
     settings: Settings | None = None,
     database: Database | None = None,
     chat_model: ChatModel | None = None,
+    semantic_service: SemanticService | None = None,
 ) -> FastAPI:
     resolved_settings = settings or Settings()
     resolved_database = database or Database(resolved_settings)
+    resolved_semantic = semantic_service or SemanticService.from_settings(resolved_settings)
     run_manager = RunManager(
         resolved_database,
         chat_model or DeepSeekChatModel(resolved_settings),
+        semantic_service=resolved_semantic,
     )
 
     @asynccontextmanager
@@ -52,6 +56,7 @@ def create_app(
     app.state.settings = resolved_settings
     app.state.database = resolved_database
     app.state.run_manager = run_manager
+    app.state.semantic_service = resolved_semantic
 
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next):  # type: ignore[no-untyped-def]
