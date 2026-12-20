@@ -1,5 +1,6 @@
 ﻿from __future__ import annotations
 
+import json
 import os
 import socket
 import sqlite3
@@ -125,6 +126,30 @@ def _set_updated_at(database_path: Path, conversation_id: str, value: str) -> No
         connection.execute(
             "UPDATE conversations SET updated_at = ? WHERE id = ?",
             (value, uuid.UUID(conversation_id).hex),
+        )
+        connection.commit()
+
+
+def _set_conversation_state(
+    database_path: Path,
+    conversation_id: str,
+    *,
+    focus: dict[str, object],
+    slots: dict[str, object],
+    summary: str | None,
+    result_refs: list[dict[str, object]],
+) -> None:
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            "UPDATE conversation_states SET focus = ?, slots = ?, summary = ?, "
+            "result_refs = ?, revision = 2 WHERE conversation_id = ?",
+            (
+                json.dumps(focus, ensure_ascii=False),
+                json.dumps(slots, ensure_ascii=False),
+                summary,
+                json.dumps(result_refs, ensure_ascii=False),
+                uuid.UUID(conversation_id).hex,
+            ),
         )
         connection.commit()
 
@@ -276,6 +301,40 @@ def main() -> None:
                     renamed = api.get(f"/api/conversations/{conversation_a_id}").json()
                     assert renamed["title"] == "学生票咨询记录"
 
+                    # 会话详情返回只读 state，且跨会话严格隔离（通过页面 fetch 核对）。
+                    _set_conversation_state(
+                        database_path,
+                        conversation_a_id,
+                        focus={"active_plan_id": "plan-w02"},
+                        slots={"origin": "武汉", "destination": "上海"},
+                        summary="会话 A 的独立焦点",
+                        result_refs=[{"kind": "plan", "id": "plan-w02"}],
+                    )
+                    state_snapshot = page.evaluate(
+                        """async ({a, b}) => {
+                          const [ra, rb] = await Promise.all([
+                            fetch(`/api/conversations/${a}`),
+                            fetch(`/api/conversations/${b}`),
+                          ]);
+                          return {a: await ra.json(), b: await rb.json()};
+                        }""",
+                        {"a": conversation_a_id, "b": conversation_b_id},
+                    )
+                    assert state_snapshot["a"]["state"] == {
+                        "focus": {"active_plan_id": "plan-w02"},
+                        "slots": {"origin": "武汉", "destination": "上海"},
+                        "summary": "会话 A 的独立焦点",
+                        "result_refs": [{"kind": "plan", "id": "plan-w02"}],
+                        "revision": 2,
+                    }
+                    assert state_snapshot["b"]["state"] == {
+                        "focus": {},
+                        "slots": {},
+                        "summary": None,
+                        "result_refs": [],
+                        "revision": 1,
+                    }
+
                     page.reload(wait_until="networkidle")
                     expect(sidebar_button("学生票咨询记录")).to_have_count(1)
                     expect(sidebar_button("第一次坐高铁怎么进站")).to_have_count(1)
@@ -283,21 +342,55 @@ def main() -> None:
                     expect(loc(".thread .question")).to_have_count(2)
                     expect(loc(".thread .question").first).to_have_text("学生票怎么买？")
                     expect(loc(".thread .question").last).to_have_text("那毕业生呢？")
-                    expect(loc(".thread .source").first).to_be_visible()
+                    expect(loc(".thread .pendingReply")).to_have_count(2)
+                    expect(loc(".thread .source")).to_have_count(0)
+                    expect(loc(".thread")).not_to_contain_text("仅凭出发地和目的地")
                     sidebar_button("第一次坐高铁怎么进站").click()
                     expect(loc(".thread .question")).to_have_count(1)
                     expect(loc(".thread .question")).to_contain_text("第一次坐高铁怎么进站")
                     expect(loc(".thread")).not_to_contain_text("学生票怎么买？")
+                    expect(loc(".thread .pendingReply")).to_have_count(1)
+                    expect(loc(".thread .source")).to_have_count(0)
 
-                    # 通过真实 API 创建额外会话并设置上海日期，验证昨天/过去七天分组。
+                    # 通过真实 API 创建额外会话并设置上海日期：1 天前、3 天前、10 天前。
                     yesterday = api.post(
                         "/api/conversations", json={"title": "北京旅行咨询"}
+                    ).json()
+                    three_days = api.post(
+                        "/api/conversations", json={"title": "三天前规划"}
                     ).json()
                     older = api.post(
                         "/api/conversations", json={"title": "去年夏天行程"}
                     ).json()
+                    older_message = api.post(
+                        f"/api/conversations/{older['id']}/messages",
+                        json={
+                            "client_message_id": "older-persisted-1",
+                            "content": "去年夏天的旧问题",
+                            "source": "text",
+                        },
+                    )
+                    assert older_message.status_code == 202
                     _set_updated_at(database_path, yesterday["id"], _shanghai_noon_utc_naive(1))
+                    _set_updated_at(database_path, three_days["id"], _shanghai_noon_utc_naive(3))
                     _set_updated_at(database_path, older["id"], _shanghai_noon_utc_naive(10))
+
+                    # 超过 7 天的会话不在默认侧栏，但服务端搜索可查且可打开读取持久化消息。
+                    assert api.get("/api/conversations", params={"q": "去年"}).json()["items"][
+                        0
+                    ]["title"] == "去年夏天行程"
+                    page.get_by_title("搜索会话").click()
+                    dialog = page.get_by_role("dialog")
+                    dialog.get_by_placeholder("搜索最近对话").fill("去年")
+                    expect(dialog.locator("button.history")).to_have_count(1)
+                    expect(dialog.locator("button.history")).to_contain_text("去年夏天行程")
+                    dialog.locator("button.history").click()
+                    expect(page.get_by_role("dialog")).to_have_count(0)
+                    expect(loc(".thread .question")).to_have_count(1)
+                    expect(loc(".thread .question")).to_contain_text("去年夏天的旧问题")
+                    expect(loc(".thread .pendingReply")).to_have_count(1)
+                    expect(loc(".thread")).not_to_contain_text("学生票怎么买？")
+                    expect(sidebar_button("去年夏天行程")).to_have_count(0)
 
                     # 不刷新时服务端搜索也能找到后端新建的会话。
                     page.get_by_title("搜索会话").click()
@@ -318,7 +411,8 @@ def main() -> None:
                     expect(yesterday_group.locator(".historyRow")).to_have_count(1)
                     expect(yesterday_group).to_contain_text("北京旅行咨询")
                     expect(older_group.locator(".historyRow")).to_have_count(1)
-                    expect(older_group).to_contain_text("去年夏天行程")
+                    expect(older_group).to_contain_text("三天前规划")
+                    expect(loc(".recents")).not_to_contain_text("去年夏天行程")
 
                     # 外部删除后的陈旧条目打开时显示错误并刷新列表（未知 ID 的前端行为）。
                     deleted_external = api.delete(f"/api/conversations/{yesterday['id']}")
@@ -350,19 +444,20 @@ def main() -> None:
                     page.reload(wait_until="networkidle")
                     expect(sidebar_button("第一次坐高铁怎么进站")).to_have_count(0)
                     expect(sidebar_button("学生票咨询记录")).to_have_count(1)
-                    expect(sidebar_button("去年夏天行程")).to_have_count(1)
+                    expect(sidebar_button("三天前规划")).to_have_count(1)
+                    expect(sidebar_button("去年夏天行程")).to_have_count(0)
                     sidebar_button("学生票咨询记录").click()
                     expect(loc(".thread .question")).to_have_count(2)
                     assert not errors, errors
 
                     print(
                         "OK: conversations formal service, empty state, auto title, "
-                        "Asia/Shanghai grouping, server search, rename, delete, refresh, "
-                        "unknown id 404, isolation"
+                        "Asia/Shanghai grouping (hidden >7d), server search, rename, delete, "
+                        "persisted-only restore without fabricated replies, read-only state "
+                        "isolation, unknown id 404"
                     )
                     browser.close()
 
 
 if __name__ == "__main__":
     main()
-

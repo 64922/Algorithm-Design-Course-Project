@@ -106,7 +106,8 @@ def test_empty_list_unknown_ids_and_invalid_uuid_errors(client: TestClient) -> N
 
     invalid_uuid = client.get("/api/conversations/not-a-uuid")
     _assert_error(invalid_uuid, 422, "VALIDATION_ERROR")
-    assert "conversation_id" in invalid_uuid.json()["error"]["message"]
+    assert invalid_uuid.json()["error"]["message"] == "请求参数不合法"
+    assert "conversation_id" not in invalid_uuid.json()["error"]["message"]
 
 
 def test_conversation_create_detail_rename_and_validation(
@@ -141,14 +142,24 @@ def test_conversation_create_detail_rename_and_validation(
 
     unknown_field = client.post("/api/conversations", json={"title": "合法", "name": "多余"})
     _assert_error(unknown_field, 422, "VALIDATION_ERROR")
-    assert "name" in unknown_field.json()["error"]["message"]
+    assert unknown_field.json()["error"]["message"] == "请求参数不合法"
+    assert "name" not in unknown_field.json()["error"]["message"]
 
     too_long = client.post("/api/conversations", json={"title": "长" * 201})
     _assert_error(too_long, 422, "VALIDATION_ERROR")
 
     detail = client.get(f"/api/conversations/{conversation_id}")
     assert detail.status_code == 200
-    assert detail.json() == body
+    detail_body = detail.json()
+    assert set(detail_body) == {"id", "title", "created_at", "updated_at", "state"}
+    assert {key: detail_body[key] for key in body} == body
+    assert detail_body["state"] == {
+        "focus": {},
+        "slots": {},
+        "summary": None,
+        "result_refs": [],
+        "revision": 1,
+    }
 
     renamed = client.patch(
         f"/api/conversations/{conversation_id}",
@@ -490,6 +501,74 @@ def test_auto_title_rules_and_updated_at_ordering(
     assert renamed.status_code == 200
     ordered = client.get("/api/conversations").json()["items"]
     assert [item["id"] for item in ordered] == [explicit_id, auto_id, short["id"]]
+
+
+def test_conversation_detail_state_is_read_only_isolated_and_removed_with_conversation(
+    client: TestClient, api_app
+) -> None:
+    first = _create_conversation(client, "会话 A")
+    second = _create_conversation(client, "会话 B")
+    first_id = uuid.UUID(str(first["id"]))
+    second_id = uuid.UUID(str(second["id"]))
+
+    def state_of(conversation_id: str) -> dict[str, object]:
+        response = client.get(f"/api/conversations/{conversation_id}")
+        assert response.status_code == 200
+        state = response.json()["state"]
+        assert set(state) == {"focus", "slots", "summary", "result_refs", "revision"}
+        return state
+
+    assert state_of(first["id"]) == {
+        "focus": {},
+        "slots": {},
+        "summary": None,
+        "result_refs": [],
+        "revision": 1,
+    }
+    with api_app.state.database.session() as session:
+        updated = update_conversation_state(
+            session,
+            first_id,
+            focus={"active_plan_id": "plan-a"},
+            slots={"origin": "武汉", "destination": "上海"},
+            summary="会话 A 的独立摘要",
+            result_refs=[{"kind": "plan", "id": "plan-a"}],
+        )
+        assert updated.revision == 2
+
+    assert state_of(first["id"]) == {
+        "focus": {"active_plan_id": "plan-a"},
+        "slots": {"origin": "武汉", "destination": "上海"},
+        "summary": "会话 A 的独立摘要",
+        "result_refs": [{"kind": "plan", "id": "plan-a"}],
+        "revision": 2,
+    }
+    assert state_of(second["id"]) == {
+        "focus": {},
+        "slots": {},
+        "summary": None,
+        "result_refs": [],
+        "revision": 1,
+    }
+    fresh = _create_conversation(client)
+    assert state_of(fresh["id"]) == {
+        "focus": {},
+        "slots": {},
+        "summary": None,
+        "result_refs": [],
+        "revision": 1,
+    }
+    renamed = client.patch(
+        f"/api/conversations/{first['id']}", json={"title": "会话 A 改名"}
+    )
+    assert renamed.status_code == 200
+    assert state_of(first["id"])["summary"] == "会话 A 的独立摘要"
+
+    assert client.delete(f"/api/conversations/{first['id']}").status_code == 204
+    _assert_error(client.get(f"/api/conversations/{first['id']}"), 404, "NOT_FOUND")
+    assert _count(api_app, ConversationState, conversation_id=first_id) == 0
+    assert state_of(second["id"])["revision"] == 1
+    assert _count(api_app, ConversationState, conversation_id=second_id) == 1
 
 
 def test_concurrent_duplicate_message_submission_is_safe(api_app) -> None:

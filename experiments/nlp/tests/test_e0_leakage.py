@@ -152,6 +152,37 @@ def _write_test_mutation(processed_dir, destination, *, mutate_text):
     )
 
 
+def _write_test_grouping_mutation(processed_dir, destination):
+    shutil.copytree(processed_dir, destination)
+    test_path = destination / "test.jsonl"
+    records = [
+        json.loads(line)
+        for line in test_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    for record in records:
+        record["user_actions"] = []
+        record["nlu_actions"] = []
+    with test_path.open("w", encoding="utf-8", newline="\n") as handle:
+        for record in records:
+            handle.write(
+                json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                + "\n"
+            )
+    manifest_path = destination / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    data = test_path.read_bytes()
+    manifest["files"]["test.jsonl"] = {
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "lines": data.count(b"\n"),
+    }
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
 def _run_experiment(processed_dir, project_root, output_dir):
     return run_e0_experiment(
         processed_dir,
@@ -240,6 +271,137 @@ def test_test_split_labels_and_text_do_not_change_frozen_model_or_dev_decisions(
         assert [item["predicted_entities"] for item in predictions_mutated] == [
             item["predicted_entities"] for item in predictions_base
         ]
+
+
+def test_prediction_path_reads_only_utterances_without_labels_or_group_metadata(
+    monkeypatch,
+):
+    import numpy as np
+    from e0 import evaluation
+    from e0.evaluation import predict_utterances
+
+    class _IntentModel:
+        def __init__(self):
+            self.seen = []
+
+        def predict_multi_hot(self, utterances):
+            self.seen.append(list(utterances))
+            rows = []
+            for text in utterances:
+                row = [0] * len(INTENT_LABELS)
+                if "票价" in text:
+                    row[INTENT_LABELS.index("REQUEST_PRICE")] = 1
+                rows.append(row)
+            probabilities = np.zeros((len(utterances), len(INTENT_LABELS)))
+            return rows, probabilities
+
+        def threshold_map(self):
+            return {label: 0.5 for label in INTENT_LABELS}
+
+    class _SlotExtractor:
+        def extract(self, utterance):
+            return []
+
+    def _forbidden_group_read(*args, **kwargs):
+        raise AssertionError("group metadata must not be read during prediction")
+
+    monkeypatch.setattr(evaluation, "group_memberships", _forbidden_group_read)
+    model = _IntentModel()
+    predictions = predict_utterances(
+        ["票价多少", "你好"],
+        intent_model=model,
+        slot_extractor=_SlotExtractor(),
+    )
+    assert model.seen == [["票价多少", "你好"]]
+    assert predictions[0]["utterance"] == "票价多少"
+    assert predictions[0]["predicted_intent_labels"] == ["REQUEST_PRICE"]
+    for prediction in predictions:
+        assert set(prediction) == {
+            "utterance",
+            "predicted_intent_labels",
+            "predicted_intent_multi_hot",
+            "intent_probabilities",
+            "intent_thresholds",
+            "predicted_entities",
+            "predicted_char_labels",
+        }
+        assert "groups" not in prediction
+        assert "gold_intent_labels" not in prediction
+        assert "user_actions" not in prediction
+
+
+def test_test_grouping_truth_does_not_change_model_thresholds_predictions_or_main_metrics(
+    tmp_path,
+):
+    processed_dir, _ = prepare_synthetic_processed(tmp_path)
+    mutated_dir = tmp_path / "processed_grouping_mutated"
+    _write_test_grouping_mutation(processed_dir, mutated_dir)
+
+    root_base = tmp_path / "base_project"
+    root_mutated = tmp_path / "mutated_project"
+    root_base.mkdir()
+    root_mutated.mkdir()
+    out_base = root_base / "artifacts" / "experiments" / "nlp" / "e0"
+    out_mutated = root_mutated / "artifacts" / "experiments" / "nlp" / "e0"
+    result_base = _run_experiment(processed_dir, root_base, out_base)
+    result_mutated = _run_experiment(mutated_dir, root_mutated, out_mutated)
+
+    assert result_base["metrics"]["groups"]["multi_attribute"]["sample_count"] >= 1
+    assert result_mutated["metrics"]["groups"]["multi_attribute"]["sample_count"] == 0
+    assert result_mutated["config"]["selected"] == result_base["config"]["selected"]
+    assert result_mutated["dev_selection"] == result_base["dev_selection"]
+    assert (out_mutated / "dev_selection.json").read_bytes() == (
+        out_base / "dev_selection.json"
+    ).read_bytes()
+    assert (out_mutated / "predictions_dev.jsonl").read_bytes() == (
+        out_base / "predictions_dev.jsonl"
+    ).read_bytes()
+
+    metrics_base = {
+        key: value
+        for key, value in result_base["metrics"].items()
+        if key not in ("groups", "latency")
+    }
+    metrics_mutated = {
+        key: value
+        for key, value in result_mutated["metrics"].items()
+        if key not in ("groups", "latency")
+    }
+    assert metrics_mutated == metrics_base
+    assert result_mutated["metrics"]["sample_count"] == result_base["metrics"]["sample_count"]
+    assert result_mutated["dev_metrics"] == result_base["dev_metrics"]
+
+    predictions_base = [
+        json.loads(line)
+        for line in (out_base / "predictions_test.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    predictions_mutated = [
+        json.loads(line)
+        for line in (out_mutated / "predictions_test.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert len(predictions_mutated) == len(predictions_base)
+    for base_row, mutated_row in zip(predictions_base, predictions_mutated, strict=True):
+        assert mutated_row["sample_id"] == base_row["sample_id"]
+        assert mutated_row["utterance"] == base_row["utterance"]
+        assert mutated_row["predicted_intent_labels"] == base_row["predicted_intent_labels"]
+        assert mutated_row["predicted_entities"] == base_row["predicted_entities"]
+        assert mutated_row["intent_probabilities"] == base_row["intent_probabilities"]
+
+    model_base = joblib.load(out_base / "model.joblib")
+    model_mutated = joblib.load(out_mutated / "model.joblib")
+    assert model_mutated["thresholds"] == model_base["thresholds"]
+    assert list(model_mutated["intent_model"].vectorizer.get_feature_names_out()) == list(
+        model_base["intent_model"].vectorizer.get_feature_names_out()
+    )
+    probes = ["杭州到厦门票价", "那这趟呢", "全新未见过句子"]
+    assert (
+        model_mutated["intent_model"].predict_proba_texts(probes)
+        == model_base["intent_model"].predict_proba_texts(probes)
+    ).all()
 
 
 def test_processed_record_validation_rejects_label_or_bio_inconsistency(tmp_path):

@@ -53,6 +53,7 @@
 .ref:hover [role=tooltip],.ref:focus-visible [role=tooltip]{display:block}
 .ref b{display:block;color:#bbd8ff;margin-bottom:4px}
 .thread .source{color:var(--blue);gap:6px}
+.thread .pendingReply{margin:0;color:var(--muted);font-size:13px}
 .reader{width:min(41%,500px);background:white;margin:10px 18px 0 0;border:1px solid var(--line);border-radius:12px;padding:23px 28px;overflow:auto;animation:appear .24s}
 .reader h2{margin:6px 0;font-size:24px}
 .reader .publisher{margin-top:30px;color:var(--blue);font-size:13px;font-weight:600}

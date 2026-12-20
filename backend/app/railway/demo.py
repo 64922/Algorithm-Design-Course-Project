@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import Settings, format_config_error
+from app.core.time import to_utc
 from app.database.migrate import upgrade_database
 from app.database.session import Database
 from app.railway.enums import SOURCE_LOCAL_SIMULATED, SeatType, ToolStatus
@@ -38,11 +39,7 @@ DEMO_SEAT_TYPE = SeatType.SECOND_CLASS
 
 
 def _iso_utc(value: datetime) -> str:
-    if value.tzinfo is None or value.utcoffset() is None:
-        normalized = value.replace(tzinfo=UTC)
-    else:
-        normalized = value.astimezone(UTC)
-    return normalized.isoformat().replace("+00:00", "Z")
+    return to_utc(value).isoformat().replace("+00:00", "Z")
 
 
 def _seed_summary_payload(summary: SeedSummary) -> dict[str, object]:

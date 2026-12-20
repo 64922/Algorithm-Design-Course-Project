@@ -2,12 +2,22 @@ from __future__ import annotations
 
 import re
 import uuid
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from contextlib import AbstractContextManager
+from typing import Protocol
 
 from sqlalchemy import delete, literal_column, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.conversation.dto import (
+    ConversationDetail,
+    ConversationRecord,
+    MessageRecord,
+    MessageSubmission,
+    conversation_record,
+    message_record,
+    run_record,
+)
 from app.conversation.errors import (
     ClientMessageConflict,
     ConversationNotFound,
@@ -16,7 +26,12 @@ from app.conversation.errors import (
     StateValidationError,
 )
 from app.conversation.models import AgentRun, Conversation, ConversationState, Message
-from app.conversation.state import initialize_conversation_state
+from app.conversation.state import (
+    ConversationStateData,
+    initialize_conversation_state,
+    read_conversation_state,
+)
+from app.core.time import utc_now
 
 MAX_TITLE_LENGTH = 200
 AUTO_TITLE_LENGTH = 24
@@ -28,17 +43,11 @@ INITIAL_RUN_STATUS = "PENDING"
 _WHITESPACE = re.compile(r"\s+")
 
 
-def utc_now() -> datetime:
-    return datetime.now(UTC)
+class SessionProvider(Protocol):
+    def session(self) -> AbstractContextManager[Session]: ...
 
 
-def ensure_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
-
-
-def _normalize_create_title(title: str | None) -> str | None:
+def validate_create_title(title: str | None) -> str | None:
     if title is None:
         return None
     if not isinstance(title, str):
@@ -62,6 +71,22 @@ def validate_rename_title(title: str) -> str:
     return stripped
 
 
+def validate_client_message_id(client_message_id: str) -> str:
+    if not isinstance(client_message_id, str) or not client_message_id.strip():
+        raise ConversationValidationError("client_message_id 不能为空")
+    if len(client_message_id) > MAX_CLIENT_MESSAGE_ID_LENGTH:
+        raise ConversationValidationError(
+            f"client_message_id 不能超过 {MAX_CLIENT_MESSAGE_ID_LENGTH} 个字符"
+        )
+    return client_message_id
+
+
+def validate_message_content(content: str) -> str:
+    if not isinstance(content, str) or not content.strip():
+        raise ConversationValidationError("消息内容不能为空")
+    return content
+
+
 def auto_title(content: str) -> str:
     normalized = _WHITESPACE.sub(" ", content).strip()
     if not normalized:
@@ -71,7 +96,14 @@ def auto_title(content: str) -> str:
     return normalized[: AUTO_TITLE_LENGTH - 1] + "…"
 
 
-def list_conversations(session: Session, q: str | None = None) -> list[Conversation]:
+def _conversation_row(session: Session, conversation_id: uuid.UUID) -> Conversation:
+    conversation = session.get(Conversation, conversation_id)
+    if conversation is None:
+        raise ConversationNotFound("会话不存在或已被删除")
+    return conversation
+
+
+def list_conversations(session: Session, q: str | None = None) -> list[ConversationRecord]:
     statement = select(Conversation)
     if q is not None and q.strip():
         statement = statement.where(
@@ -79,21 +111,26 @@ def list_conversations(session: Session, q: str | None = None) -> list[Conversat
             Conversation.title.contains(q.strip(), autoescape=True),
         )
     statement = statement.order_by(Conversation.updated_at.desc(), Conversation.id.desc())
-    return list(session.scalars(statement))
+    return [conversation_record(row) for row in session.scalars(statement)]
 
 
-def get_conversation(session: Session, conversation_id: uuid.UUID) -> Conversation:
-    conversation = session.get(Conversation, conversation_id)
-    if conversation is None:
-        raise ConversationNotFound("会话不存在或已被删除")
-    return conversation
+def get_conversation(session: Session, conversation_id: uuid.UUID) -> ConversationRecord:
+    return conversation_record(_conversation_row(session, conversation_id))
 
 
-def create_conversation(session: Session, title: str | None = None) -> Conversation:
+def get_conversation_detail(
+    session: Session, conversation_id: uuid.UUID
+) -> ConversationDetail:
+    row = _conversation_row(session, conversation_id)
+    state = read_conversation_state(session, conversation_id) or ConversationStateData()
+    return ConversationDetail(conversation=conversation_record(row), state=state)
+
+
+def create_conversation(session: Session, title: str | None = None) -> ConversationRecord:
     now = utc_now()
     conversation = Conversation(
         id=uuid.uuid4(),
-        title=_normalize_create_title(title),
+        title=validate_create_title(title),
         created_at=now,
         updated_at=now,
     )
@@ -101,21 +138,21 @@ def create_conversation(session: Session, title: str | None = None) -> Conversat
     session.flush()
     initialize_conversation_state(session, conversation.id)
     session.flush()
-    return conversation
+    return conversation_record(conversation)
 
 
 def rename_conversation(
     session: Session, conversation_id: uuid.UUID, title: str
-) -> Conversation:
-    conversation = get_conversation(session, conversation_id)
+) -> ConversationRecord:
+    conversation = _conversation_row(session, conversation_id)
     conversation.title = validate_rename_title(title)
     conversation.updated_at = utc_now()
     session.flush()
-    return conversation
+    return conversation_record(conversation)
 
 
 def delete_conversation(session: Session, conversation_id: uuid.UUID) -> None:
-    conversation = get_conversation(session, conversation_id)
+    conversation = _conversation_row(session, conversation_id)
     # 只清理会话私有数据，显式按 conversation_id 限定；独立保存的计划、乘车人、
     # 订单与票据等业务记录不属于本清理范围，后续域表也不得在此级联删除。
     session.execute(delete(AgentRun).where(AgentRun.conversation_id == conversation_id))
@@ -127,31 +164,19 @@ def delete_conversation(session: Session, conversation_id: uuid.UUID) -> None:
     session.flush()
 
 
-def list_messages(session: Session, conversation_id: uuid.UUID) -> list[Message]:
-    get_conversation(session, conversation_id)
+def list_messages(session: Session, conversation_id: uuid.UUID) -> list[MessageRecord]:
+    _conversation_row(session, conversation_id)
     statement = (
         select(Message)
         .where(Message.conversation_id == conversation_id)
         .order_by(Message.created_at.asc(), literal_column("messages.rowid").asc())
     )
-    return list(session.scalars(statement))
-
-
-@dataclass(frozen=True)
-class MessageSubmission:
-    message: Message
-    run: AgentRun
+    return [message_record(row) for row in session.scalars(statement)]
 
 
 def _validate_message_input(client_message_id: str, content: str, source: str) -> None:
-    if not isinstance(client_message_id, str) or not client_message_id.strip():
-        raise ConversationValidationError("client_message_id 不能为空")
-    if len(client_message_id) > MAX_CLIENT_MESSAGE_ID_LENGTH:
-        raise ConversationValidationError(
-            f"client_message_id 不能超过 {MAX_CLIENT_MESSAGE_ID_LENGTH} 个字符"
-        )
-    if not isinstance(content, str) or not content.strip():
-        raise ConversationValidationError("消息内容不能为空")
+    validate_client_message_id(client_message_id)
+    validate_message_content(content)
     if source not in ALLOWED_MESSAGE_SOURCES:
         raise ConversationValidationError("消息来源仅支持 text 或 voice")
 
@@ -171,7 +196,7 @@ def _existing_submission(
     )
     if run is None:
         raise MessageSubmissionStateError("消息缺少执行记录，无法幂等重放")
-    return MessageSubmission(message=existing, run=run)
+    return MessageSubmission(message=message_record(existing), run=run_record(run))
 
 
 def submit_message(
@@ -183,7 +208,7 @@ def submit_message(
     source: str,
 ) -> MessageSubmission:
     _validate_message_input(client_message_id, content, source)
-    conversation = get_conversation(session, conversation_id)
+    conversation = _conversation_row(session, conversation_id)
     existing = session.scalar(
         select(Message).where(
             Message.conversation_id == conversation_id,
@@ -224,7 +249,33 @@ def submit_message(
         conversation.title = auto_title(content)
     conversation.updated_at = now
     session.flush()
-    return MessageSubmission(message=message, run=run)
+    return MessageSubmission(message=message_record(message), run=run_record(run))
+
+
+def submit_message_with_retry(
+    database: SessionProvider,
+    conversation_id: uuid.UUID,
+    *,
+    client_message_id: str,
+    content: str,
+    source: str,
+) -> MessageSubmission:
+    """并发重复提交时唯一约束可能先于第二次查询拦截；回滚后按幂等语义重读。"""
+    last_error: IntegrityError | None = None
+    for _attempt in range(2):
+        try:
+            with database.session() as session:
+                return submit_message(
+                    session,
+                    conversation_id,
+                    client_message_id=client_message_id,
+                    content=content,
+                    source=source,
+                )
+        except IntegrityError as error:
+            last_error = error
+    assert last_error is not None
+    raise last_error
 
 
 __all__ = [
@@ -236,12 +287,16 @@ __all__ = [
     "auto_title",
     "create_conversation",
     "delete_conversation",
-    "ensure_utc",
     "get_conversation",
+    "get_conversation_detail",
     "list_conversations",
     "list_messages",
     "rename_conversation",
     "submit_message",
+    "submit_message_with_retry",
     "utc_now",
+    "validate_client_message_id",
+    "validate_create_title",
+    "validate_message_content",
     "validate_rename_title",
 ]

@@ -115,7 +115,7 @@ export function Chat({turns,count,step,composer,open,notice,change,switchTo,vote
          <strong><TriangleAlert/> {failures[t.failure][0]}</strong><p>{failures[t.failure][1]}</p>
          <button disabled={running} onClick={()=>change(i,t.q,'retry')}><RotateCcw/>{t.failure===3?'放宽时间重新查询':'重新尝试'}</button>
        </div>:<>
-         {!pending&&<div className="reply"><Reply text={body} open={open}/>{live&&<i/>}</div>}
+         {!pending&&<div className="reply">{t.pendingReply&&!body&&<p className="pendingReply">助手回复尚未持久化，将在后续版本接入。</p>}<Reply text={body} open={open}/>{live&&<i/>}</div>}
          {t.stopped&&<div className="halt">已停止生成</div>}
          {t.citation&&!live&&!t.stopped&&<button className="source" onClick={()=>open(1)}><FileText/>中国铁路 12306 · 2 处引用<ChevronRight/></button>}
          {!live&&<div className="actions">

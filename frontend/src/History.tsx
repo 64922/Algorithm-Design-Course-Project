@@ -5,7 +5,7 @@ import type {Turn} from './services/demo'
 import {routes,type Route} from './services/routes'
 
 export type Entry={
-  trip?:Trip,key:number,title:string,group:string,q:string,turns?:Turn[],route?:Route,id?:number,num?:number,mode?:number,draft?:string,serverId?:string,updatedAt?:string
+  trip?:Trip,key:number,title:string,group:string|null,q:string,turns?:Turn[],route?:Route,id?:number,num?:number,mode?:number,draft?:string,serverId?:string,updatedAt?:string
 }
 export type HistoryStatus={text:string,retry?:()=>void}
 export const seeds:Entry[]=[

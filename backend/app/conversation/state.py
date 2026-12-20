@@ -14,7 +14,9 @@ from app.conversation.models import Conversation, ConversationState
 _UNSET = object()
 
 
-class _StateFields(BaseModel):
+class StatePayloadBase(BaseModel):
+    """会话状态 JSON 字段的共享校验基类（校验类型与可序列化约束）。"""
+
     model_config = ConfigDict(extra="forbid")
 
     focus: dict[str, Any] = Field(default_factory=dict)
@@ -48,7 +50,7 @@ class _StateFields(BaseModel):
         return value
 
 
-class ConversationStateData(_StateFields):
+class ConversationStateData(StatePayloadBase):
     """会话私有状态视图，不跨会话共享。"""
 
     revision: int = Field(default=1, ge=1)
@@ -119,7 +121,7 @@ def update_conversation_state(
         "result_refs": row.result_refs if result_refs is _UNSET else result_refs,
     }
     try:
-        validated = _StateFields.model_validate(candidate)
+        validated = StatePayloadBase.model_validate(candidate)
     except ValidationError as error:
         raise StateValidationError("会话状态不符合结构化 JSON 约束") from error
 
