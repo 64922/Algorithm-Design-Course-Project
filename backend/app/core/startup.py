@@ -14,6 +14,7 @@ from app.core.config import Settings, format_config_error
 from app.database.base import Base
 from app.database.migrate import current_revision, head_revision
 from app.database.session import Database
+from app.rag import models as _rag_models  # noqa: F401
 from app.railway import models as _railway_models  # noqa: F401
 
 CheckState = Literal["OK", "FAILED"]

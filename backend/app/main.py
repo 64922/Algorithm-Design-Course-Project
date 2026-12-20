@@ -17,6 +17,7 @@ from app.api.router import api_router
 from app.conversation import models as _conversation_models  # noqa: F401
 from app.core.config import Settings
 from app.database.session import Database
+from app.rag import models as _rag_models  # noqa: F401
 from app.railway import models as _railway_models  # noqa: F401
 
 logger = logging.getLogger("railmind")
