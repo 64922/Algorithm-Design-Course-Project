@@ -4,8 +4,11 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.core.config import Settings
+from app.database.migrate import upgrade_database
+from app.main import create_app
 
 ENV_KEYS = (
     "RAILMIND_APP_MODE",
@@ -49,3 +52,19 @@ def settings(tmp_path: Path, database_url: str) -> Settings:
         deepseek_api_key=None,
         railway_api_key=None,
     )
+
+
+@pytest.fixture
+def api_app(settings: Settings):  # type: ignore[no-untyped-def]
+    upgrade_database(settings.database_url)
+    app = create_app(settings)
+    try:
+        yield app
+    finally:
+        app.state.database.dispose()
+
+
+@pytest.fixture
+def client(api_app) -> Iterator[TestClient]:  # type: ignore[no-untyped-def]
+    with TestClient(api_app) as test_client:
+        yield test_client
