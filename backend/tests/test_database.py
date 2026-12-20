@@ -161,6 +161,11 @@ def test_model_metadata_matches_created_contract_tables() -> None:
         "simulated_inventory",
         "knowledge_documents",
         "knowledge_chunks",
+        "passengers",
+        "trips",
+        "trip_segments",
+        "trip_legs",
+        "trip_passengers",
     }
     updated_at_indexes = {index.name for index in Base.metadata.tables["conversations"].indexes}
     assert "ix_conversations_updated_at" in updated_at_indexes

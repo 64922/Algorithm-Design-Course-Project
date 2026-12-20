@@ -38,6 +38,14 @@ Q80～Q83、Q86 已确认。下表是领域表基线，列出必要字段和约�
 - 上表 `knowledge_documents`（来源与版本联合唯一）与 `knowledge_chunks`（文档内位置唯一、`document_id` 外键级联、`parent_id` 可空自引用）按原契约实现。
 - 为满足分类浏览、关键词检索、内容哈希冲突检测、启用/不可用说明与原文位置，文档增加 `category`、`keywords`（JSON）、`content_hash`、`enabled`、`unavailable_reason`；片段增加 `location`。日期字段使用可空 `DATE`，未知为 `NULL`。这是对既有契约的最小扩展，理由、风险与待用户知悉状态见[官方铁路知识库](knowledge-base.md)。
 
+### 出行计划与乘车人实现补充（W04 #15，迁移 0005）
+
+- 按原契约创建 `passengers`、`trips`、`trip_segments`、`trip_legs`、`trip_passengers` 五张表，未新增多余表或列。`passengers` 仅含 `id`、`display_name`、`position`（唯一、非负），不收集真实证件或联系方式。
+- `revision` 按契约保存在 `trips`；行程段与乘车区间随所属计划的 `revision` 做并发校验，不另增列。`trip_segments.origin`/`destination` 以 JSON 保存城市或指定车站结构（含稳定站点 ID、站码、名称与城市），`constraints` 以受校验 JSON 保存出发日期、时间窗、车型/席别、仅直达、最短主动停留要求。
+- `trip_legs.service_snapshot` 以受校验 JSON 保存标准化车次快照（车次、车型、起讫站、完整带时区到发时间、耗时、余票、可用性、来源与查询时间）；`seat_type`、`price_fen`、`source` 按契约列保存。
+- 硬预算作用域与金额保存在 `trips.budget_amount_fen`/`budget_scope`；偏好预算保存在 `trips.preferences` JSON（`preferred_budget`，`mode=PREFERRED`），计划级硬约束保存在 `trips.constraints` JSON。预算作用域为 `TRIP_TOTAL`、`TRIP_PER_PERSON`、`SEGMENT_TOTAL`、`SEGMENT_PER_PERSON`。
+- 数据库层含 `CHECK`：乘车人位置非负、计划 `status`/`trip_type`/`budget_scope` 合法、预算非负且金额与作用域成对、`revision >= 1`、段位置 1～4、区间位置 1～2、价格非负；`trip_segments`/`trip_legs`/`trip_passengers` 外键按契约级联，`trip_passengers.passenger_id` 对乘车人为 `RESTRICT`。1～5 人、1～4 个有序段、每段最多两个区间与 1～5 名完整计划乘车人由应用层严格校验。该实现未扩展既有表列契约，无需用户另行确认。
+
 删除会话只清理其消息、状态、执行轨迹及未提交待办。已办理记录保留，解除失效会话关联；不能级联删除订单、车票及独立保存的计划。删除计划可级联删除段、区间和乘车人关联，不删除乘车人或历史订单。revision 只用于并发校验。
 
 ## 票据与事务

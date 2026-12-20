@@ -15,6 +15,7 @@ from app.core.config import Settings  # noqa: E402
 from app.conversation import models as _models  # noqa: E402,F401
 from app.rag import models as _rag_models  # noqa: E402,F401
 from app.railway import models as _railway_models  # noqa: E402,F401
+from app.trips import models as _trips_models  # noqa: E402,F401
 from app.database.base import Base  # noqa: E402
 
 config = context.config

@@ -16,6 +16,7 @@ from app.database.migrate import current_revision, head_revision
 from app.database.session import Database
 from app.rag import models as _rag_models  # noqa: F401
 from app.railway import models as _railway_models  # noqa: F401
+from app.trips import models as _trips_models  # noqa: F401
 
 CheckState = Literal["OK", "FAILED"]
 CheckName = Literal["configuration", "database", "migrations", "models", "indexes"]

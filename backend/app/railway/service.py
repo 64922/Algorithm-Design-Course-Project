@@ -17,6 +17,7 @@ from app.railway.enums import (
     SEAT_TYPE_NAMES,
     SOURCE_LOCAL_SIMULATED,
     LocationKind,
+    SeatType,
     ToolStatus,
     TrainType,
     train_type_from_number,
@@ -441,6 +442,88 @@ class RailwayQueryService:
             missing_fields=[],
             degraded=False,
         )
+
+    def find_trains_between(
+        self,
+        *,
+        origin: str,
+        destination: str,
+        departure_from: datetime,
+        departure_to: datetime,
+        passenger_count: int,
+        train_types: list[TrainType] | None = None,
+        seat_types: list[SeatType] | None = None,
+    ) -> list[Train]:
+        """规划内部辅助查询：在绝对时间窗内返回标准化车次。
+
+        这不是新增工具协议；仅复用现有查询与标准化模型，不向调用方暴露 ORM。
+        """
+        if isinstance(passenger_count, bool) or not 1 <= passenger_count <= 5:
+            raise ValueError("passenger_count 必须是 1～5 的整数")
+        start = to_utc(departure_from)
+        end = to_utc(departure_to)
+        if end <= start:
+            return []
+        queried_at = self._now()
+        with self._database.session() as session:
+            station_rows = list(
+                session.scalars(select(Station).order_by(Station.city, Station.station_code))
+            )
+            stations = [station_info(station) for station in station_rows]
+            stations_by_id: dict[uuid.UUID, StationInfo] = {
+                info.id: info for info in stations
+            }
+            origin_matches = resolve_location_matches(stations, origin)
+            destination_matches = resolve_location_matches(stations, destination)
+            if len(origin_matches) != 1 or len(destination_matches) != 1:
+                raise ValueError("规划查询地点无法唯一解析")
+            origin_match = origin_matches[0]
+            destination_match = destination_matches[0]
+            if origin_match.kind is LocationKind.CITY:
+                origin_ids = {station.id for station in origin_match.stations}
+            else:
+                assert origin_match.station is not None
+                origin_ids = {origin_match.station.id}
+            if destination_match.kind is LocationKind.CITY:
+                destination_ids = {station.id for station in destination_match.stations}
+            else:
+                assert destination_match.station is not None
+                destination_ids = {destination_match.station.id}
+            statement = (
+                select(SimulatedService)
+                .options(selectinload(SimulatedService.inventory_rows))
+                .where(
+                    SimulatedService.origin_station_id.in_(origin_ids),
+                    SimulatedService.destination_station_id.in_(destination_ids),
+                    SimulatedService.departure_at >= start,
+                    SimulatedService.departure_at < end,
+                )
+            )
+            services = list(session.scalars(statement))
+            train_type_filter = set(train_types) if train_types else None
+            seat_filter = set(seat_types) if seat_types else None
+            trains: list[Train] = []
+            for service in services:
+                train_type = train_type_from_number(service.train_number)
+                if train_type_filter is not None and train_type not in train_type_filter:
+                    continue
+                train = build_train(
+                    service,
+                    stations_by_id=stations_by_id,
+                    passenger_count=passenger_count,
+                    queried_at=queried_at,
+                    seat_filter=seat_filter,
+                )
+                if train is not None:
+                    trains.append(train)
+            trains.sort(
+                key=lambda train: (
+                    train.departure_at,
+                    train.train_number,
+                    str(train.candidate_id),
+                )
+            )
+            return trains
 
 
 __all__ = [
