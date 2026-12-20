@@ -39,8 +39,14 @@ def test_migrations_create_contract_tables_indexes_and_revision(settings: Settin
     try:
         inspector = inspect(database.engine)
         tables = set(inspector.get_table_names())
-        assert {"alembic_version", "conversations", "messages"} <= tables
-        assert current_revision(database.engine) == head_revision() == "0001_initial"
+        assert {
+            "alembic_version",
+            "conversations",
+            "messages",
+            "conversation_states",
+            "agent_runs",
+        } <= tables
+        assert current_revision(database.engine) == head_revision()
 
         conversation_indexes = {index["name"] for index in inspector.get_indexes("conversations")}
         assert "ix_conversations_updated_at" in conversation_indexes
@@ -143,8 +149,15 @@ def test_foreign_keys_are_enabled_on_every_connection(settings: Settings) -> Non
 
 
 def test_model_metadata_matches_created_contract_tables() -> None:
-    assert set(Base.metadata.tables) == {"conversations", "messages"}
+    assert set(Base.metadata.tables) == {
+        "conversations",
+        "messages",
+        "conversation_states",
+        "agent_runs",
+    }
     updated_at_indexes = {index.name for index in Base.metadata.tables["conversations"].indexes}
     assert "ix_conversations_updated_at" in updated_at_indexes
     message_indexes = {index.name for index in Base.metadata.tables["messages"].indexes}
     assert "ix_messages_conversation_created_at" in message_indexes
+    run_indexes = {index.name for index in Base.metadata.tables["agent_runs"].indexes}
+    assert "ix_agent_runs_conversation_started_at" in run_indexes

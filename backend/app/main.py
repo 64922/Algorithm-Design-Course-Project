@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api.errors import error_response, http_exception_handler
+from app.api.errors import error_response, http_exception_handler, validation_error_message
 from app.api.frontend import register_frontend
 from app.api.router import api_router
 from app.conversation import models as _conversation_models  # noqa: F401
@@ -54,13 +54,13 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(
         request: Request,
-        _exc: RequestValidationError,
+        exc: RequestValidationError,
     ) -> JSONResponse:
         return error_response(
             request,
             422,
             code="VALIDATION_ERROR",
-            message="请求参数不合法",
+            message=validation_error_message(exc),
             retryable=False,
         )
 

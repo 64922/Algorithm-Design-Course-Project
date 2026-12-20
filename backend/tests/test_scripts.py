@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from app.database.migrate import head_revision
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -91,7 +93,7 @@ def test_setup_first_and_repeated_startup_preserve_data_and_start_check_passes(
         ).fetchone()
         revision = connection.execute("SELECT version_num FROM alembic_version").fetchone()
     assert title == ("保留的会话",)
-    assert revision == ("0001_initial",)
+    assert revision == (head_revision(),)
 
     start_check = _run_powershell("start.ps1", "-CheckOnly", "-NoBrowser", env=env)
     assert start_check.returncode == 0, start_check.stdout + start_check.stderr
