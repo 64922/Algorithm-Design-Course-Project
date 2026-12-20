@@ -119,6 +119,9 @@ def main() -> None:
                         expect(loc(".thread .halt").last).to_be_visible()
                         expect(loc(".thread .halt").last).to_have_text("已停止生成")
                         expect(loc(".thread .reply").last).to_contain_text("停止片段一")
+                        stopped_progress = loc(".thread .progress").last
+                        expect(stopped_progress.locator("button")).to_contain_text("已停止")
+                        expect(stopped_progress.locator("button")).not_to_contain_text("已完成")
                         expect(page.get_by_label("发送消息")).to_be_visible()
                         state.release_stop.set()
                         page.wait_for_timeout(300)
@@ -140,6 +143,13 @@ def main() -> None:
                             if item["role"] == "assistant" and item["content"] == "停止片段一"
                         )
                         assert stopped_assistant["status"] == "CANCELLED"
+                        expect(loc(".thread .reply").last).to_have_text(
+                            stopped_assistant["content"]
+                        )
+                        assert (
+                            loc(".thread .reply").last.inner_text().strip()
+                            == stopped_assistant["content"]
+                        )
 
                         # 5. 凭据错误可诊断、不泄密；重试作为新消息重发并成功。
                         send_and_wait("触发认证失败")

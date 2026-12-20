@@ -1,4 +1,4 @@
-"""Current-utterance E1 inference, decoding, and single-sample latency measurement."""
+"""当前句 E1 推理、解码与单样本延迟测量。"""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def predict_utterances(
     device: str | torch.device,
     batch_size: int = 32,
 ) -> list[dict[str, Any]]:
-    """Predict intent and slots from current utterances only (no labels/history/groups)."""
+    """仅根据当前句预测意图与槽位（不使用标签、历史分组）。"""
     texts = list(utterances)
     if not texts:
         return []
@@ -138,7 +138,7 @@ def measure_latency(
     boundary: str,
     timer_name: str = "time.perf_counter",
 ) -> dict[str, Any]:
-    """Measure per-sample tokenizer+forward+decode latency after warm-up."""
+    """预热后测量单样本的分词、前向与解码延迟。"""
     resolved_device = torch.device(device)
     cuda_device = resolved_device.type == "cuda"
     warmup_used = 0

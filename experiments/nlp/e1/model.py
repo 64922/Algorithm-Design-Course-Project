@@ -1,4 +1,4 @@
-"""Shared MacBERT encoder, intent/slot linear heads, and offline artifact IO."""
+"""共享 MacBERT 编码器、意图/槽位线性头与离线产物读写。"""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def _quiet_transformers() -> None:
 
 
 class JointIntentSlotModel(torch.nn.Module):
-    """Shared encoder with a CLS intent multi-label head and a token BIO head."""
+    """共享编码器，带 [CLS] 意图多标签头与 token BIO 头。"""
 
     def __init__(
         self,
@@ -70,7 +70,7 @@ class JointIntentSlotModel(torch.nn.Module):
 
 
 def load_tokenizer(model_name_or_path: str | Path) -> Any:
-    """Load a fast tokenizer strictly offline (offsets require fast tokenizer)."""
+    """严格离线加载快 tokenizer（偏移映射需要快 tokenizer）。"""
     _quiet_transformers()
     tokenizer = AutoTokenizer.from_pretrained(
         str(model_name_or_path), local_files_only=True, use_fast=True
@@ -83,7 +83,7 @@ def load_tokenizer(model_name_or_path: str | Path) -> Any:
 
 
 def build_joint_model(base_model: str | Path) -> tuple[JointIntentSlotModel, dict[str, Any]]:
-    """Load the base encoder offline and attach deterministic linear heads."""
+    """离线加载基础编码器并附加确定性的线性头。"""
     _quiet_transformers()
     encoder = AutoModel.from_pretrained(
         str(base_model),
@@ -145,7 +145,7 @@ def save_model_artifact(
     thresholds: dict[str, float] | list[float],
     metadata: dict[str, Any],
 ) -> Path:
-    """Save encoder (safetensors), tokenizer, heads, labels, thresholds, and metadata."""
+    """保存编码器（safetensors）、tokenizer、线性头、标签、阈值与元数据。"""
     directory = Path(model_dir)
     directory.mkdir(parents=True, exist_ok=True)
     if not isinstance(metadata, dict) or "schema_version" not in metadata:
@@ -208,7 +208,7 @@ def _validate_saved_labels(labels: Any) -> dict[str, Any]:
 def load_artifact_model(
     model_dir: str | Path, *, device: str | torch.device = "cpu"
 ) -> dict[str, Any]:
-    """Load the frozen E1 artifact offline and validate frozen label versions."""
+    """离线加载冻结的 E1 产物并校验冻结标签版本。"""
     directory = Path(model_dir)
     if not directory.is_dir():
         raise FileNotFoundError(f"model directory not found: {directory}")

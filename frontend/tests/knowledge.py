@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import uuid
+from base64 import b64encode
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
@@ -234,6 +235,40 @@ def _verify_api(base: str, historical_id: uuid.UUID) -> None:
         )
 
 
+def _assert_baseline(page, name: str) -> None:
+    page.evaluate("document.fonts.ready")
+    page.evaluate("Promise.all([...document.images].map(i=>i.decode().catch(()=>{})))")
+    page.evaluate(
+        "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))"
+    )
+    actual = page.screenshot()
+    baseline = (Path(__file__).resolve().parent / "baselines" / f"{name}.png").read_bytes()
+    if actual == baseline:
+        return
+    # Edge 渐变与圆角合成存在微小色差，检查平均偏差与明显变化像素。
+    delta = page.evaluate(
+        """async sources=>{
+            const [a,b]=await Promise.all(sources.map(async src=>{
+                const img=new Image()
+                img.src='data:image/png;base64,'+src
+                await img.decode()
+                const ctx=new OffscreenCanvas(img.width,img.height).getContext('2d')
+                ctx.drawImage(img,0,0)
+                return ctx.getImageData(0,0,img.width,img.height).data
+            }))
+            let sum=0,large=0
+            for(let j=0;j<a.length;j++){
+                const d=Math.abs(a[j]-b[j])
+                sum+=d
+                if(d>20)large++
+            }
+            return [sum/(a.length*.75),large]
+        }""",
+        [b64encode(data).decode() for data in (baseline, actual)],
+    )
+    assert delta[0] < 0.25 and delta[1] < 30, (name, delta)
+
+
 def _verify_page(base: str, historical_id: uuid.UUID) -> None:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="msedge")
@@ -263,6 +298,16 @@ def _verify_page(base: str, historical_id: uuid.UUID) -> None:
         expect(loc(".sxRead")).to_contain_text("核验日期：2026-12-20")
         assert loc(".sxRead a[href*='ticketType.html']").count() >= 1
         expect(loc(".sxTags")).to_contain_text("联程车票")
+
+        # 正式页固定状态截图基准：全部分类、首条“车票的种类”已加载且无加载占位。
+        expect(loc(".sxDocs .sxList button[aria-pressed=true]")).to_have_count(1)
+        expect(loc(".sxRead .sxChunk")).to_have_count(7)
+        expect(loc(".sx [role='status']")).to_have_count(0)
+        page.mouse.move(0, 0)
+        page.evaluate(
+            "() => { const el = document.querySelector('.sx'); if (el) el.scrollTop = 0 }"
+        )
+        _assert_baseline(page, "knowledge-formal-1440x900")
 
         # 列表加载失败与重试。
         state = {"fail": True}

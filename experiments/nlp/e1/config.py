@@ -1,4 +1,4 @@
-"""E1 configuration constants and default experiment configuration."""
+"""E1 配置常量与默认实验配置。"""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def validate_epochs(epochs: int) -> int:
 
 
 def labels_payload() -> dict[str, Any]:
-    """Frozen label mapping payload shared by training, artifacts, and inference."""
+    """训练、产物与推理共用的冻结标签映射载荷。"""
     return {
         "intent_label_version": INTENT_LABEL_VERSION,
         "bio_label_version": BIO_LABEL_VERSION,
@@ -73,7 +73,7 @@ def build_config(
     epochs: int = DEFAULT_EPOCHS,
     model_name: str = DEFAULT_BASE_MODEL,
 ) -> dict[str, Any]:
-    """Return the complete mutable E1 configuration skeleton."""
+    """返回完整的可变 E1 配置骨架。"""
     epochs = validate_epochs(epochs)
     micro_batch_size = DEFAULT_MICRO_BATCH_SIZE
     gradient_accumulation_steps = DEFAULT_GRADIENT_ACCUMULATION_STEPS

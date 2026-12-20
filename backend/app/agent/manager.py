@@ -63,7 +63,14 @@ async def _close_stream(stream: AsyncIterator[ModelChunk]) -> None:
     try:
         result = close()
         if inspect.isawaitable(result):
-            await result
+            task = asyncio.ensure_future(result)
+            try:
+                await asyncio.wait({task}, timeout=1.0)
+            finally:
+                if not task.done():
+                    task.cancel()
+                elif not task.cancelled():
+                    _ = task.exception()
     except Exception:
         return
 
@@ -75,12 +82,16 @@ class RunManager:
         model: ChatModel,
         *,
         max_events: int = 512,
+        max_states: int = 128,
+        cancel_grace_seconds: float = 5.0,
     ) -> None:
-        if max_events < 1:
-            raise ValueError("事件缓冲上限必须大于 0")
+        if max_events < 1 or max_states < 1:
+            raise ValueError("事件缓冲上限与状态上限必须大于 0")
         self.database = database
         self._model = model
         self.max_events = max_events
+        self.max_states = max_states
+        self.cancel_grace_seconds = cancel_grace_seconds
         self._states: dict[uuid.UUID, RunState] = {}
         self._shutting_down = False
 
@@ -167,12 +178,8 @@ class RunManager:
         state = self._states.get(run_id)
         if state is None:
             repository.finalize_run(
-                self.database,
-                run_id,
-                status="CANCELLED",
-                error_code=None,
-                token_usage=record.token_usage,
-                last_sequence=record.last_sequence,
+                self.database, run_id, status="CANCELLED", error_code=None,
+                token_usage=record.token_usage, last_sequence=record.last_sequence,
             )
             return "CANCELLED"
         if state.done:
@@ -182,9 +189,12 @@ class RunManager:
         task = state.task
         if task is not None and task is not asyncio.current_task():
             try:
-                await asyncio.wait_for(asyncio.shield(task), timeout=5.0)
+                await asyncio.wait_for(
+                    asyncio.shield(task), timeout=self.cancel_grace_seconds
+                )
             except TimeoutError:
                 task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
             except asyncio.CancelledError:
                 pass
         updated = repository.get_run_record(self.database, run_id)
@@ -261,8 +271,25 @@ class RunManager:
         state.append(event)
         return event
 
+    async def _finish_cancelled(
+        self, run_id: uuid.UUID, content: str, token_usage: dict[str, object] | None
+    ) -> None:
+        self._emit(run_id, "task.cancelled", _task_payload())
+        assistant_id = await self._persist_and_complete(run_id, content, status="CANCELLED")
+        payload: dict[str, Any] = {"status": "CANCELLED"}
+        if assistant_id is not None:
+            payload["assistant_message_id"] = assistant_id
+        self._emit_terminal(
+            run_id, "run.cancelled", payload, status="CANCELLED",
+            error_code=None, token_usage=token_usage,
+        )
+
     async def _execute(self, run_id: uuid.UUID) -> None:
         state = self._state(run_id)
+        assistant_message_id = repository.assistant_message_id(run_id)
+        accumulated: list[str] = []
+        model_name: str | None = None
+        usage: TokenUsage | None = None
         try:
             context = repository.load_context(self.database, run_id)
             if context is None:
@@ -281,10 +308,6 @@ class RunManager:
                 },
             )
             self._emit(run_id, "task.started", _task_payload())
-            assistant_message_id = repository.assistant_message_id(run_id)
-            accumulated: list[str] = []
-            model_name: str | None = None
-            usage: TokenUsage | None = None
             cancelled = False
             failure: ErrorInfo | None = None
 
@@ -348,6 +371,8 @@ class RunManager:
                             )
                 except ModelFailure as error:
                     failure = error.info
+                except RunGone:
+                    raise
                 except Exception as error:
                     logger.warning(
                         "模型调用异常 run_id=%s error=%s",
@@ -365,16 +390,7 @@ class RunManager:
             token_usage = _token_usage_payload(usage, model_name)
 
             if cancelled:
-                self._emit(run_id, "task.cancelled", _task_payload())
-                await self._persist_and_complete(run_id, content, status="CANCELLED")
-                self._emit_terminal(
-                    run_id,
-                    "run.cancelled",
-                    {"status": "CANCELLED"},
-                    status="CANCELLED",
-                    error_code=None,
-                    token_usage=token_usage,
-                )
+                await self._finish_cancelled(run_id, content, token_usage)
             elif failure is not None:
                 logger.warning(
                     "模型执行失败 run_id=%s code=%s",
@@ -423,7 +439,23 @@ class RunManager:
         except RunGone:
             self._abandon(state)
         except asyncio.CancelledError:
-            self._abandon(state)
+            if state.done:
+                self._abandon(state)
+            else:
+                try:
+                    await self._finish_cancelled(
+                        run_id,
+                        "".join(accumulated),
+                        _token_usage_payload(usage, model_name),
+                    )
+                except Exception as error:
+                    if not isinstance(error, RunGone):
+                        logger.error(
+                            "取消收尾异常 run_id=%s error=%s",
+                            run_id,
+                            type(error).__name__,
+                        )
+                    self._abandon(state)
             raise
         except Exception as error:
             logger.error("执行异常 run_id=%s error=%s", run_id, type(error).__name__)
@@ -441,32 +473,26 @@ class RunManager:
                 self._abandon(state)
         finally:
             state.task = None
+            for stale_id, stale in list(self._states.items()):
+                if len(self._states) <= self.max_states:
+                    break
+                if stale.done and stale.task is None and not stale.subscribers:
+                    del self._states[stale_id]
 
     async def _persist_and_complete(
-        self,
-        run_id: uuid.UUID,
-        content: str,
-        *,
-        status: str,
+        self, run_id: uuid.UUID, content: str, *, status: str
     ) -> str | None:
         if not content.strip():
             return None
         persisted_id = repository.persist_assistant_message(
-            self.database,
-            run_id,
-            content=content,
-            status=status,
-            citations=[],
+            self.database, run_id, content=content, status=status, citations=[]
         )
         if persisted_id is None:
             raise RunGone()
-        self._emit(
-            run_id,
-            "message.completed",
-            {
-                "message_id": str(persisted_id),
-                "citations": [],
-                "status": status,
-            },
-        )
+        payload: dict[str, Any] = {
+            "message_id": str(persisted_id),
+            "citations": [],
+            "status": status,
+        }
+        self._emit(run_id, "message.completed", payload)
         return str(persisted_id)

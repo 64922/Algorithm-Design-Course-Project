@@ -1,4 +1,4 @@
-"""Joint intent BCE and slot cross-entropy losses with explicit empty-term skipping."""
+"""意图联合 BCE 与槽位交叉熵损失，显式跳过空项。"""
 
 from __future__ import annotations
 
@@ -15,10 +15,10 @@ def compute_joint_loss(
     intent_loss_mask: torch.Tensor,
     slot_labels: torch.Tensor,
 ) -> dict[str, torch.Tensor]:
-    """Compute L = L_intent + L_slot with masked/ignored supervision.
+    """计算 L = L_intent + L_slot，支持屏蔽/忽略的监督。
 
-    intent_loss_mask is True for samples excluded from intent supervision.
-    Empty terms contribute a graph-connected zero so backward remains valid.
+    intent_loss_mask 为 True 的样本会从意图监督中排除。
+    空项贡献一个保持计算图连通的零值，确保反向传播仍然有效。
     """
     intent_logits_f = intent_logits.float()
     slot_logits_f = slot_logits.float()

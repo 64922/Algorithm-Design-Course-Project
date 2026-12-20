@@ -1,4 +1,4 @@
-"""E1 training loop, dev threshold tuning, and best-checkpoint selection."""
+"""E1 训练循环、dev 阈值调整与最佳 checkpoint 选择。"""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from e1.losses import IGNORE_INDEX, compute_joint_loss
 
 
 def set_seed(seed: int) -> None:
-    """Set random/numpy/torch/cuda seeds and deterministic cuDNN settings."""
+    """设置 random/numpy/torch/cuda 随机种子与确定性 cuDNN 配置。"""
     seed = int(seed)
     random.seed(seed)
     np.random.seed(seed)
@@ -45,7 +45,7 @@ class EncodedDataset(Dataset):
 
 
 def make_collate_fn(pad_token_id: int):
-    """Pad variable-length encoded samples to the micro-batch maximum length."""
+    """将变长编码样本补齐到微批次内最大长度。"""
 
     def collate(batch: Sequence[EncodedSample]) -> dict[str, torch.Tensor]:
         max_len = max(sample.token_length for sample in batch)
@@ -76,7 +76,7 @@ def make_collate_fn(pad_token_id: int):
 
 
 def select_best_trial_index(trials: Sequence[dict[str, Any]]) -> int:
-    """Select best dev epoch by tuned macro F1, entity micro F1, exact match, smaller epoch."""
+    """按调优后宏平均 F1、实体 micro F1、完全匹配率、更小 epoch 选择最佳 dev 轮次。"""
     if not trials:
         raise ValueError("no dev selection trials available")
     return max(
@@ -105,7 +105,7 @@ def evaluate_dev_trial(
     predictions: Sequence[dict[str, Any]],
     threshold_grid: Sequence[float],
 ) -> dict[str, Any]:
-    """Tune per-label thresholds and compute dev metrics for one epoch (dev only)."""
+    """调整各标签阈值并计算单轮 dev 指标（仅使用 dev）。"""
     if len(dev_records) != len(predictions):
         raise ValueError("dev record and prediction counts must match")
     unmasked_indices = [
@@ -204,7 +204,7 @@ def train_joint_model(
     device: torch.device,
     seed: int,
 ) -> dict[str, Any]:
-    """Train on train, evaluate/tune/select on dev each epoch, restore best weights."""
+    """在 train 上训练，每轮在 dev 上评估/调阈值/选模，并恢复最佳权重。"""
     if not train_samples:
         raise ValueError("no train samples available after overlong quarantine")
     training_cfg = config["training"]

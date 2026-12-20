@@ -2,6 +2,7 @@
 import {
   ApiError,
   type ConversationMessage,
+  type FetchLike,
   type MessageSubmission,
 } from './conversations'
 import type {Turn} from './demo'
@@ -26,6 +27,7 @@ export type ActiveRun = {
   tasks: Map<string, number>
   lastEventId?: string
   needsReconcile: boolean
+  assistantMessageId?: string
   startedAt: number
 }
 
@@ -39,6 +41,7 @@ export type FormalRunDeps = {
   loadMessages: (entryKey: number) => Promise<ConversationMessage[]>
   notify: (message: string) => void
   activeKey: () => number
+  fetchImpl?: FetchLike
 }
 
 function terminalRunStatus(status: string): boolean {
@@ -104,7 +107,7 @@ export function finalizeRunTurn(
       pendingReply: false,
       stopped: kind === 'cancelled' ? true : undefined,
       error: kind === 'failed' ? error : undefined,
-      finished: turn.steps.length,
+      finished: kind === 'completed' ? turn.steps.length : 0,
       elapsed: Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : undefined,
     }),
     deps,
@@ -125,9 +128,14 @@ function finalizeFromSnapshot(
   }
 }
 
-function handleRunEvent(run: ActiveRun, event: RunEvent, deps: FormalRunDeps): void {
+export function handleRunEvent(run: ActiveRun, event: RunEvent, deps: FormalRunDeps): void {
   if (deps.getCurrent() !== run || run.terminal) return
   const payload = event.payload
+  const messageId = typeof payload.message_id === 'string' ? payload.message_id : ''
+  const assistantId =
+    typeof payload.assistant_message_id === 'string' ? payload.assistant_message_id : ''
+  if (messageId) run.assistantMessageId = messageId
+  if (assistantId) run.assistantMessageId = assistantId
   if (event.type === 'task.started') {
     const taskId = typeof payload.task_id === 'string' ? payload.task_id : ''
     const display =
@@ -157,7 +165,7 @@ function handleRunEvent(run: ActiveRun, event: RunEvent, deps: FormalRunDeps): v
   }
   if (event.type === 'message.delta') {
     const text = typeof payload.text === 'string' ? payload.text : ''
-    if (!text || run.stopping) return
+    if (!text) return
     run.text += text
     updateTurnAt(run, turn => ({...turn, a: turn.a + text, pendingReply: false}), deps)
     return
@@ -183,20 +191,26 @@ function handleRunEvent(run: ActiveRun, event: RunEvent, deps: FormalRunDeps): v
 export async function requestCancel(run: ActiveRun, deps: FormalRunDeps): Promise<void> {
   if (!run.runId) return
   try {
-    const result = await cancelRun(run.runId)
+    const result = await cancelRun(run.runId, deps.fetchImpl)
     if (deps.getCurrent() !== run || run.terminal) return
     if (result.status === 'CANCELLED') {
+      const snapshot = await getRun(run.runId, deps.fetchImpl).catch(() => null)
+      if (deps.getCurrent() !== run || run.terminal) return
+      const assistantId = snapshot?.assistantMessageId ?? run.assistantMessageId
+      if (assistantId) await reconcilePersistedText(run, deps, assistantId)
+      if (deps.getCurrent() !== run || run.terminal) return
       run.controller.abort()
       finalizeRunTurn(run, 'cancelled', deps)
-    } else if (terminalRunStatus(result.status)) {
-      const snapshot = await getRun(run.runId)
-      if (deps.getCurrent() !== run || run.terminal) return
-      if (snapshot.assistantMessageId) {
-        await reconcilePersistedText(run, deps, snapshot.assistantMessageId)
-      }
-      if (deps.getCurrent() !== run || run.terminal) return
-      finalizeFromSnapshot(run, snapshot, deps)
+      return
     }
+    const snapshot = await getRun(run.runId, deps.fetchImpl).catch(() => null)
+    if (!snapshot || deps.getCurrent() !== run || run.terminal) return
+    if (!terminalRunStatus(snapshot.status)) return
+    const assistantId = snapshot.assistantMessageId ?? run.assistantMessageId
+    if (assistantId) await reconcilePersistedText(run, deps, assistantId)
+    if (deps.getCurrent() !== run || run.terminal) return
+    run.controller.abort()
+    finalizeFromSnapshot(run, snapshot, deps)
   } catch (error) {
     if (deps.getCurrent() !== run || run.terminal) return
     run.stopping = false
@@ -207,13 +221,14 @@ export async function requestCancel(run: ActiveRun, deps: FormalRunDeps): Promis
   }
 }
 
-async function followFormalRun(run: ActiveRun, deps: FormalRunDeps): Promise<void> {
+export async function followFormalRun(run: ActiveRun, deps: FormalRunDeps): Promise<void> {
   let cursor = run.lastEventId
   let resyncs = 0
   while (deps.getCurrent() === run && !run.terminal) {
     let outcome
     try {
       outcome = await streamRunEvents(run.runId, {
+        fetchImpl: deps.fetchImpl,
         lastEventId: cursor,
         signal: run.controller.signal,
         onEvent: event => handleRunEvent(run, event, deps),
@@ -231,10 +246,11 @@ async function followFormalRun(run: ActiveRun, deps: FormalRunDeps): Promise<voi
     cursor = outcome.lastEventId
     run.lastEventId = cursor
     if (outcome.type === 'terminal') {
-      if (run.needsReconcile) {
-        const snapshot = await getRun(run.runId).catch(() => null)
-        if (snapshot?.assistantMessageId) {
-          await reconcilePersistedText(run, deps, snapshot.assistantMessageId)
+      if (run.stopping || run.needsReconcile) {
+        const snapshot = await getRun(run.runId, deps.fetchImpl).catch(() => null)
+        const assistantId = snapshot?.assistantMessageId ?? run.assistantMessageId
+        if (assistantId) {
+          await reconcilePersistedText(run, deps, assistantId)
         }
       }
       break
@@ -249,7 +265,7 @@ async function followFormalRun(run: ActiveRun, deps: FormalRunDeps): Promise<voi
           true,
         )
       }
-      const snapshot = await getRun(run.runId)
+      const snapshot = await getRun(run.runId, deps.fetchImpl)
       if (deps.getCurrent() !== run || run.terminal) return
       if (snapshot.assistantMessageId) {
         await reconcilePersistedText(run, deps, snapshot.assistantMessageId)
@@ -264,7 +280,7 @@ async function followFormalRun(run: ActiveRun, deps: FormalRunDeps): Promise<voi
       continue
     }
     if (run.controller.signal.aborted || run.terminal) break
-    const snapshot = await getRun(run.runId)
+    const snapshot = await getRun(run.runId, deps.fetchImpl)
     if (deps.getCurrent() !== run || run.terminal) return
     if (snapshot.assistantMessageId) {
       await reconcilePersistedText(run, deps, snapshot.assistantMessageId)

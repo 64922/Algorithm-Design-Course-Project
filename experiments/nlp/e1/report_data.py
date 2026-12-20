@@ -1,4 +1,4 @@
-"""Report sections: environment, data, training history, and dev selection."""
+"""报告章节：环境、数据、训练历史与 dev 选模。"""
 
 from __future__ import annotations
 

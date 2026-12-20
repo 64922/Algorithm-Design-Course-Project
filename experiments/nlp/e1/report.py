@@ -1,4 +1,4 @@
-"""Chinese Markdown report renderer generated from actual E1 artifacts."""
+"""由实际 E1 产物生成中文 Markdown 报告。"""
 
 from __future__ import annotations
 

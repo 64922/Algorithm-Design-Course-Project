@@ -1,4 +1,4 @@
-"""E1 orchestration: train on train, select on dev, freeze, evaluate test once."""
+"""E1 编排：在 train 上训练，在 dev 上选模，冻结后在 test 上一次性评估。"""
 
 from __future__ import annotations
 
@@ -132,7 +132,7 @@ def run_e1_experiment(
     created_at: str | None = None,
     report_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Run E1 end-to-end and write artifacts, model artifact, and optional report."""
+    """端到端运行 E1，写入产物、模型产物及可选报告。"""
     experiment_start = time.perf_counter()
     processed_dir = Path(processed_dir)
     output_dir = Path(output_dir)
@@ -222,8 +222,8 @@ def run_e1_experiment(
         seed=int(seed),
     )
 
-    # Load best weights are already restored inside train_joint_model; tune
-    # per-label thresholds on best-checkpoint dev probabilities and freeze.
+    # train_joint_model 内已恢复最佳权重；随后在最佳 checkpoint 的 dev 概率上调整
+    # 各标签阈值并冻结。
     final_dev = _run_dev_final_and_thresholds(
         model=model,
         tokenizer=tokenizer,
@@ -289,7 +289,7 @@ def run_e1_experiment(
     }
     effective_config["selected"] = selected
 
-    # Save frozen best model artifact before the test split is loaded.
+    # 在加载 test 划分之前保存已冻结的最佳模型产物。
     model_metadata = {
         "schema_version": MODEL_ARTIFACT_SCHEMA_VERSION,
         "model_version": MODEL_VERSION,
@@ -322,7 +322,7 @@ def run_e1_experiment(
         metadata=model_metadata,
     )
 
-    # Test split is loaded only after model and thresholds are frozen and saved.
+    # 只有在模型与阈值冻结并保存后才加载 test 划分。
     test_records = load_split(processed_dir, "test")
     test_encoding = prepare_split_encoding(
         test_records, tokenizer, max_length, split="test"

@@ -1,6 +1,6 @@
 # DeepSeek 真实对话与流式响应验证记录（W03 / Issue #4）
 
-本文件记录 W03 `#4` 的实现范围、协议补充、实际验证命令与真实结果、失败与修复、未测项。所有测试均使用受控模型或本机本地 mock OpenAI 兼容 HTTP 服务，未使用真实 DeepSeek 密钥、未请求外网、未消耗外部额度。
+本文件记录 W03 `#4` 的实现范围、协议补充、实际验证命令与真实结果、失败与修复、未测项。默认测试与 mock 均使用受控模型或本机本地 mock OpenAI 兼容 HTTP 服务，不消耗外部额度；另见 2.1 节一次性真实连通性验证（2026-12-20 成功，消耗极小真实额度）。
 
 - 工作分支：`codex/w03-t03`
 - 起点与集成分支 `codex/railmind-integration` tip：`451b6f0bef23e8a81a728e225f97e1cf8a073a54`（完成任务时集成分支无更新，无需合并）
@@ -113,5 +113,29 @@
 - **真实 DeepSeek 思考模式行为与真实错误状态行为**：普通回答按标准 OpenAI 兼容参数流式请求，未传非标准思考开关；真实服务返回的内容未出现隐藏推理，但思考模式及真实 401/429/503 未单独实测，相关兼容路径由本地 mock 覆盖。
 - **全量 `scripts/check.ps1`**：按任务要求未修改也未执行，由主代理统一整合 `streaming.py` 与回归检查。
 - **浏览器端缓冲溢出重同步 E2E**：后端集成测试覆盖 512 条有界缓冲溢出返回 `resync.required` 与快照续订；前端 Vitest 覆盖 `resync.required` 解析/返回与门控，`formalRun.ts` 已接入重读 `GET /runs` 与消息对账；未在浏览器中构造超过 512 条事件的完整 UI 溢出演习。
-- **真实外部 API 的限流/认证服务端行为**：仅用本地 mock OpenAI 兼容服务模拟 401/429/503、超时、断连与 `stream_options` 拒绝；未消耗真实 DeepSeek 配额。
+- **真实外部 API 的限流/认证服务端行为**：仅用本地 mock OpenAI 兼容服务模拟 401/429/503、超时、断连与 `stream_options` 拒绝；除 2.1 节一次性真实连通性验证外未额外消耗真实 DeepSeek 配额。
 - W03 其余票（#9 本地 NLP、#18 知识库）与 `#5` 编辑/分支完整功能不在本票范围，未实现未改动。
+
+## 5. Code-review 修复补充（2026-12-20）
+
+- 分支与提交说明：代码位于集成分支 `codex/railmind-integration`（修复前 HEAD `b900390`），本次修复作为该分支上的后续提交，未 push、未关闭 issue、未重新训练 E1、未改既有截图基准、未改 `docs/agents/implement-spec.md`。
+- 后端取消终态与状态回收（`backend/app/agent/manager.py`）：
+  - `RunManager` 新增可配置 `cancel_grace_seconds`（默认 5.0）与 `max_states`（默认 128）。
+  - `cancel()` 超时后取消任务并 `await gather` 等待收尾；`_execute` 外层处理 `asyncio.CancelledError`：状态未终态时补发 `task.cancelled`（带 task payload）、保留已累积正文落库、有正文时发 `message.completed`、最后发唯一 `run.cancelled` 终态（payload 含 `status` 与 `assistant_message_id` 如有）；状态已 done 则直接放弃并向上抛出，避免重复终态；正常取消分支的 `run.cancelled` 也附 `assistant_message_id`。
+  - `_close_stream` 对挂起且忽略取消的 `aclose` 采用有界等待与取消清理，避免流关闭卡住取消收尾；内层异常处理先 `except RunGone: raise`，不再把已删除执行的 `RunGone` 当模型故障吞掉或记日志。
+  - 执行终态后按插入顺序淘汰已完成且无活跃订阅者的最旧状态，保持 `_states` 有界且不影响正在执行的 run 与订阅；被淘汰执行的迟到订阅按既有 API 返回 `resync.required`（`reason="buffer_unavailable"`）。
+- 前端停止/对账/进度（`frontend/src/services/formalRun.ts`）：
+  - `handleRunEvent` 在 `message.delta` 不再因 `run.stopping` 丢弃已生成增量，并记录 `assistantMessageId`。
+  - `requestCancel` 返回 `CANCELLED` 时读取快照并 `reconcilePersistedText` 后再 abort/收尾，网络失败保留当前文本并收尾不阻塞；非终态返回时读取快照，若快照已终态则按快照收尾，否则保持当前流等待 SSE 终态。
+  - `followFormalRun` 在收到终态且 `run.stopping || run.needsReconcile` 时重读快照并对账该 turn 的助手正文。
+  - `finalizeRunTurn` 仅 `completed` 时把进度完成数记为全部步骤，取消/失败记为 `0`，使既有 Progress 显示“已停止/执行中断”而非“已完成”。
+  - 新增 `frontend/src/services/formalRun.test.ts` 覆盖上述行为；`frontend/tests/streaming.py` 停止场景断言进度显示“已停止”且不显示“已完成”，并校验 UI 正文与持久化 assistant 消息 `content` 一致。
+- 本次修复后真实验证（同一 `railmind` 环境）：
+  - 后端 `python -m ruff check app tests` → `All checks passed!`；`python -m mypy app` → `Success: no issues found in 51 source files`。
+  - 后端定向 `pytest tests/test_runs_events.py tests/test_runs_cancel.py tests/test_runs_errors.py tests/test_runs_recovery.py tests/test_runs_openai_mock.py tests/test_health.py -q` → `28 passed in 18.98s`（含新增取消超时挂起 `aclose` 与 `max_states` 淘汰用例）。
+  - 后端全量 `python -m pytest -q` → `176 passed in 219.07s (0:03:39)`。
+  - 前端 `npm run lint`、`npx tsc --noEmit` 通过；`npm test` → `Test Files 5 passed (5)`、`Tests 29 passed (29)`；`npm run build` 成功（`dist/index.html 7,353.76 kB`，仅既有依赖 `"use client"` 忽略警告）。
+  - Playwright `python frontend/tests/streaming.py` → 退出码 0，输出与第 2 节相同的 `OK: streaming ... refresh restore`（含停止后正文与落库一致及进度不误显完成断言）。
+  - 实验 `python -m pytest experiments/nlp/tests -q` → `93 passed in 49.48s`；`python -m ruff check --config backend/pyproject.toml experiments/nlp` → `All checks passed!`。
+  - `ruff check --config backend/pyproject.toml frontend/tests/streaming.py frontend/tests/streaming_mock.py frontend/tests/knowledge.py` → `All checks passed!`。
+- 未变事项：普通测试与 mock 不消耗外部额度；仅 2.1 节记录的一次性真实调用消耗极小真实额度。思考模式与真实 401/429/503 行为仍未单独实测。

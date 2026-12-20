@@ -1,4 +1,4 @@
-"""E1 runtime helpers: device/environment, JSON IO, filtering, and metric assembly."""
+"""E1 运行时辅助：设备与环境、JSON 读写、过滤与指标汇总。"""
 
 from __future__ import annotations
 

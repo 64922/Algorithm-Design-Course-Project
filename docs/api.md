@@ -38,6 +38,7 @@ Q84、Q86～Q88 已确认。以下是接口设计，尚未启动服务。遵循[
 2. run.started 后，task.started、task.completed、task.failed、task.skipped、task.cancelled 携带 task_id、tool、display_text，失败另附脱敏错误。canvas.updated 携带 plan_id、revision 和当前画布数据。message.delta 携带 message_id 与增量 text；message.completed 携带最终消息 ID 和引用。
 3. run.completed、run.failed、run.cancelled 三者恰有一个终态。前端收到终态后关闭订阅，拒绝过期画布与重复序号。网络断开不自动取消任务。
 4. 每轮保留有界事件缓冲。重连只补发已接收序号之后的事件。缓冲失效时明确通知客户端重新读取执行状态、消息与当前计划，仍在运行时从一致的快照序号续订。不得再次 POST 原业务消息。后端重启后对未完成执行核对持久化结果，不自动重放写入。
+5. W03 实现补充（待用户知悉）：缓冲失效、游标失效或服务端执行状态已被回收时，服务端发送 `resync.required` 事件并关闭本次连接；事件字段为 `event_id`、`run_id`、`sequence`、`type`、`timestamp`、`payload`（`payload` 含 `reason`、`last_sequence`、`status`），具体格式见 [DeepSeek 流式验证记录](deepseek-streaming.md)。客户端应重读 `GET /runs/{id}`（及会话消息）快照，仍在运行时以最后序号作为 `Last-Event-ID` 续订，不再次 POST 原业务消息。该项为 W03 实现补充，尚未获得用户明确确认，特此标明待用户知悉；`resync.required` 协议与迁移 0004 的知识库契约扩展均需在交接时确认。
 
 ## 故障与验收
 

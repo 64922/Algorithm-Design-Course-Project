@@ -1,4 +1,4 @@
-"""Load saved E1 artifact offline and verify reproduced dev/test predictions/metrics."""
+"""离线加载已保存的 E1 产物并验证可复现的 dev/test 预测与指标。"""
 
 from __future__ import annotations
 
@@ -182,7 +182,7 @@ def verify_saved_artifacts(
     created_at: str | None = None,
     report_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Reload saved best artifact offline, reproduce dev/test inference, write verification.json."""
+    """离线重新加载最佳产物，复现 dev/test 推理并写入 verification.json。"""
     processed_dir = Path(processed_dir)
     output_dir = Path(output_dir)
     project_root = Path(project_root)

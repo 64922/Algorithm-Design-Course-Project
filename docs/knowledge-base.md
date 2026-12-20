@@ -104,6 +104,7 @@ CLI 与服务：`backend/app/rag/importer.py`（编排）与 `backend/app/rag/sc
 - 新增 `frontend/src/services/knowledge.ts`：集中处理 `/api/knowledge` 与 `/api/knowledge/{id}`、snake_case→camelCase、错误体/网络失败/非法响应，并有 Vitest 单元测试。
 - 正式页沿用已验收的 `sx` 组件与布局 class：支持“全部”+固定六类切换、提问/关键词搜索、加载/空结果/错误/重试状态（`role=status`/`role=alert` 与重试按钮）、文档列表与阅读、关键词标签、来源链接与发布机构/适用范围/版本/生效失效核验日期（未知显示“未标注/未核验”）、版本记录切换、关联条款显示以及未核验禁限带公告的不可用说明。仅新增不影响离线页面的 `.sxTags`、`.sxNotice`、`.sxChunk*`、`.sxVersions` 等样式。
 - `frontend/tests/knowledge.py` 使用临时 SQLite + 导入固定资料 + 正式 uvicorn 子进程，验证 API 与页面分类、搜索、原文、关键词、历史版本切换、不可用说明、空结果、列表失败重试、1440×900 等视口无横向溢出与离线 `Studio-3.html` 回归。固定官方清单每来源只有一个版本；端到端测试另外向临时库插入一条已过期的历史版本（`2025-06-01`）用于验证历史版本切换与历史原文回读，不修改仓库固定资料。未替换任何既有截图基准。
+- 正式知识页新增固定状态截图基准 `frontend/tests/baselines/knowledge-formal-1440x900.png`：1440×900 视口、`reduced_motion=reduce`、等待字体/图片/两帧 RAF，页面固定为“全部”分类、已加载 8 条知识且选中首条《车票的种类》、无加载中占位、滚动在顶部、鼠标移出内容区后截图。`knowledge.py` 参考 `studio.py` 的像素比较方式，对 PNG 字节差异计算平均色差（阈值 `< 0.25`）与明显变化像素数（单通道差 `> 20`，阈值 `< 30`），可捕获明显回归同时容忍 Edge 渐变/圆角合成微小色差；该基准为新增文件，不改动既有基准。
 
 ## 7. 实际验证记录
 
@@ -120,6 +121,12 @@ CLI 与服务：`backend/app/rag/importer.py`（编排）与 `backend/app/rag/sc
 9. `python frontend/tests/studio.py` → `studio OK`（离线三张截图基准与既有 studio 交互通过，未修改基准）
 10. `python frontend/tests/conversations.py` → `OK: conversations formal service, ... unknown id 404`（正式会话回归通过）
 11. `test_scripts.py` 内 setup 集成用例通过：首次 setup 后 8 篇知识文档/68 片段；修改学生文档标题后第二次 setup 计数不变且修改保留；迁移、模型、索引检查通过。
+
+### Code-review 修复后复验（2026-12-20，主工作树 `codex/railmind-integration`）
+
+- 在集成主工作树执行 `python frontend/tests/knowledge.py`，生成并连续重复运行正式页截图基准比对：首次生成基准后连续两次运行均输出 `OK: knowledge formal API + UI categories, search, chunks, keywords, versions, unavailable, empty, retry, layout, offline regression`，新增 `knowledge-formal-1440x900.png` 比对稳定通过；既有 `studio-3.png` 等基准未替换，`python frontend/tests/studio.py` 仍输出 `studio OK`。
+- 后端全量 `python -m pytest -q` → `176 passed in 219.07s (0:03:39)`；前端 `npm run lint`、`npx tsc --noEmit`、`npm test`（`5 passed (5)`、`29 passed (29)`）、`npm run build` 通过。
+- 迁移 0004 的契约扩展字段设计及文档记录仍保持“待用户知悉/确认”状态，见第 3 节；本次 code-review 修复未更改迁移与知识元数据设计。
 
 本票未执行/未测项：
 

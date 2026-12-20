@@ -1,4 +1,4 @@
-"""Tokenization, offset-based BIO supervision alignment, and prediction decoding."""
+"""分词、基于偏移的 BIO 监督对齐与预测解码。"""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ BIO_TO_ID = {label: index for index, label in enumerate(BIO_LABELS)}
 
 
 class OverlongUtteranceError(ValueError):
-    """Raised instead of truncating an utterance longer than max_length tokens."""
+    """当句子超过 max_length 个 token 时抛出，不进行截断。"""
 
     def __init__(self, token_length: int, max_length: int):
         super().__init__(
@@ -62,7 +62,7 @@ def _flatten_single(value: Any) -> list[Any]:
 
 
 def tokenize_text(text: str, tokenizer: Any, max_length: int) -> TokenizedText:
-    """Tokenize one current utterance with offsets and no truncation/padding."""
+    """对单条当前句进行分词，返回偏移且不截断、不补齐。"""
     encoded = tokenizer(
         text,
         add_special_tokens=True,
@@ -114,7 +114,7 @@ def pad_batch_inputs(
     pad_token_id: int,
     device: torch.device | None = None,
 ) -> dict[str, torch.Tensor]:
-    """Pad variable-length sequences to the batch maximum length."""
+    """将变长序列补齐到批次内最大长度。"""
     if not input_ids_list:
         raise ValueError("cannot build a batch from an empty sequence list")
     max_len = max(len(ids) for ids in input_ids_list)
@@ -194,7 +194,7 @@ def align_token_labels(
     sample_id: str | None = None,
     split: str | None = None,
 ) -> tuple[list[int], list[dict[str, Any]]]:
-    """Map char BIO to subtoken BIO; invalid subtoken supervision is masked + logged."""
+    """将字级 BIO 映射为子词级 BIO；无效的子词监督会屏蔽并记录。"""
     if len(offsets) != len(special_tokens_mask):
         raise ValueError("offsets and special_tokens_mask length mismatch")
     entities, char_entity_ids = _derive_entities(char_labels)
@@ -297,7 +297,7 @@ def encode_record(
     *,
     split: str | None = None,
 ) -> tuple[EncodedSample | None, dict[str, Any] | None, list[dict[str, Any]]]:
-    """Encode one labeled record; overlong records are quarantined, never truncated."""
+    """编码一条带标签记录；超长记录会被隔离，绝不截断。"""
     resolved_split = split if split is not None else record.get("split")
     sample_id = record.get("sample_id")
     utterance = build_model_input(record)["utterance"]
@@ -348,7 +348,7 @@ def prepare_split_encoding(
     *,
     split: str,
 ) -> dict[str, Any]:
-    """Encode split records into samples, overlong quarantine entries, and alignment issues."""
+    """将划分记录编码为样本、超长隔离项与对齐问题。"""
     samples: list[EncodedSample] = []
     quarantine: list[dict[str, Any]] = []
     issues: list[dict[str, Any]] = []
@@ -376,7 +376,7 @@ def decode_slot_predictions(
     special_tokens_mask: Sequence[int],
     token_label_ids: Sequence[int],
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Decode subtoken BIO predictions to char BIO and half-open entity spans."""
+    """将子词 BIO 预测解码为字级 BIO 与半开区间实体跨度。"""
     if len(offsets) != len(special_tokens_mask):
         raise ValueError("offsets and special_tokens_mask length mismatch")
     if len(token_label_ids) != len(offsets):

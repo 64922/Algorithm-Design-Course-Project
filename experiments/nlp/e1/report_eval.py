@@ -1,4 +1,4 @@
-"""Report sections: test metrics, errors, verification, artifacts and limits."""
+"""报告章节：测试指标、错误案例、验证、产物与限制。"""
 
 from __future__ import annotations
 
