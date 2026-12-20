@@ -92,7 +92,7 @@
 | `backend` | `python -m pytest -q` | `482 passed in 325.95s (0:05:25)` |
 | 仓库根 | `python -m ruff check --config backend/pyproject.toml experiments/nlp experiments/railway experiments/planning experiments/retrieval` | `All checks passed!` |
 | 仓库根 | `python -m pytest experiments/planning/tests experiments/retrieval/tests -q` | `27 passed in 55.09s` |
-| 行数检查 | `backend/app`、`backend/tests` 与本次改动的 `experiments` `.py` | 无超过 500 行的改动/新增文件（`experiments/railway/tests/test_validation.py` 554 行为既有未改动文件） |
+| 行数检查 | `backend/app`、`backend/tests` 与本次改动的 `experiments` `.py` | 无超过 500 行的改动/新增文件（既有未改动文件 `experiments/railway/tests/test_live.py` 560 行、`test_validation.py` 597 行） |
 
 全量后端测试复用工作树内已被忽略的 `frontend/node_modules`、`frontend/dist` 临时 junction，未提交任何依赖或产物。
 
@@ -104,4 +104,4 @@
 - **候选过期 TTL 配置**：默认 `DEFAULT_DISPLAY_TTL=30 分钟`，`build_tool_state_records(display_ttl=...)` 可配置；未新增 `Settings` 环境变量或前端设置项，是否暴露为运行配置待后续确认。
 - **`recommend_trips` 工具启用**：仍保持不可用；`result_set_id` 的服务端持久化/归属授权协议（会话状态绑定还是新存储）与软偏好是否纳入持久计划仍待用户确认，确认后在独立票接线。
 - **数据库与并发**：未新增表/列或迁移；未做多进程/多会话并发压测，仍为 Windows 本机单进程 SQLite 契约。
-- **既有未改文件行数**：`experiments/railway/tests/test_validation.py` 既有 554 行，不在本次修改范围内。
+- **既有未改文件行数**：`experiments/railway/tests/test_live.py` 既有 560 行、`test_validation.py` 既有 597 行，不在本次修改范围内。
