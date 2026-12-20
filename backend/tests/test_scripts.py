@@ -87,13 +87,25 @@ def test_setup_first_and_repeated_startup_preserve_data_and_start_check_passes(
         inventory_count = connection.execute(
             "SELECT COUNT(*) FROM simulated_inventory"
         ).fetchone()[0]
+        knowledge_document_count = connection.execute(
+            "SELECT COUNT(*) FROM knowledge_documents"
+        ).fetchone()[0]
+        knowledge_chunk_count = connection.execute(
+            "SELECT COUNT(*) FROM knowledge_chunks"
+        ).fetchone()[0]
         assert station_count == 32
         assert service_count > 0
         assert inventory_count > 0
+        assert knowledge_document_count == 8
+        assert knowledge_chunk_count == 68
         connection.execute(
             "UPDATE simulated_inventory SET remaining = 7 "
             "WHERE seat_type = 'SECOND_CLASS' AND remaining = 2 "
             "AND service_id IN (SELECT id FROM simulated_services WHERE train_number = 'G2368')"
+        )
+        connection.execute(
+            "UPDATE knowledge_documents SET title = '保留的知识标题' "
+            "WHERE source_url LIKE '%/student.html'"
         )
         connection.commit()
 
@@ -126,10 +138,22 @@ def test_setup_first_and_repeated_startup_preserve_data_and_start_check_passes(
             "WHERE seat_type = 'SECOND_CLASS' AND remaining = 2 "
             "AND service_id IN (SELECT id FROM simulated_services WHERE train_number = 'G2368')"
         ).fetchone()[0]
+        assert (
+            connection.execute("SELECT COUNT(*) FROM knowledge_documents").fetchone()[0]
+            == knowledge_document_count
+        )
+        assert (
+            connection.execute("SELECT COUNT(*) FROM knowledge_chunks").fetchone()[0]
+            == knowledge_chunk_count
+        )
+        knowledge_title = connection.execute(
+            "SELECT title FROM knowledge_documents WHERE source_url LIKE '%/student.html'"
+        ).fetchone()
     assert title == ("保留的会话",)
     assert revision == (head_revision(),)
     assert preserved > 0
     assert still_two == 0
+    assert knowledge_title == ("保留的知识标题",)
 
     start_check = _run_powershell("start.ps1", "-CheckOnly", "-NoBrowser", env=env)
     assert start_check.returncode == 0, start_check.stdout + start_check.stderr

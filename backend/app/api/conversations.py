@@ -256,7 +256,7 @@ def list_messages(request: Request, conversation_id: uuid.UUID) -> MessageListRe
     response_model=MessageSubmitResponse,
     summary="提交用户消息并创建执行记录",
 )
-def submit_message(
+async def submit_message(
     request: Request, conversation_id: uuid.UUID, payload: MessageCreateRequest
 ) -> MessageSubmitResponse:
     database = _database(request)
@@ -274,8 +274,10 @@ def submit_message(
         ConversationValidationError,
     ) as error:
         raise _map_domain_error(error) from error
-    return MessageSubmitResponse(
+    response = MessageSubmitResponse(
         message_id=submission.message.id,
         run_id=submission.run.id,
         status=submission.run.status,
     )
+    request.app.state.run_manager.start(submission.run.id)
+    return response

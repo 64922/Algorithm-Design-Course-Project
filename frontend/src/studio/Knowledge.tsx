@@ -1,6 +1,8 @@
-import {useState} from 'react'
+import {useEffect,useState,type FormEvent} from 'react'
 import {BookOpen,ArrowUpRight,Search,Send,Bookmark,Library} from 'lucide-react'
 import {source} from '../services/demo'
+import {isFormalRuntime} from '../services/conversations'
+import {getKnowledge,listKnowledge,type KnowledgeCategory,type KnowledgeDetail,type KnowledgeListItem} from '../services/knowledge'
 const rules='https://mobile.12306.cn/otsmobile/h5/otsbussiness/info/transportationRules.html'
 export const articles=[
  ['退票','列车已经开了，还能退票吗？','第四十五条','普通退票应在票面列车开车前办理。已托运行李的，还要先取消行李托运。','遇到停运、自然灾害等特殊情况时，需要进一步核实原因及铁路公告。','开车 晚了 迟到 退款 手续费'],
@@ -19,7 +21,7 @@ export function matches(q:string){
  return {i,score:terms.length<2?Number(text.includes(terms)):[...grams].filter(g=>text.includes(g)).length}
  }).filter(x=>x.score).sort((a,b)=>b.score-a.score)
 }
-export function Knowledge(){
+function OfflineKnowledge(){
  const [cat,choose]=useState('全部'),[q,type]=useState(''),[question,ask]=useState(''),[id,open]=useState(0)
  const rows=matches(q).filter(x=>cat==='全部'||articles[x.i][0]===cat)
  const current=rows.find(x=>x.i===id)??rows[0]
@@ -37,4 +39,113 @@ export function Knowledge(){
  <small>原文更新时间未标注 · 本地示例摘要，办理前请核对原文</small>
  <h3>继续了解</h3>{articles.map((b,i)=>i!==current.i&&(b[0]===a[0]||i===0||i===1)?<button key={i} onClick={()=>{type('');ask('');choose('全部');open(i)}}>{b[1]} <ArrowUpRight/></button>:null)}</article></div>}
  </div></div>
+}
+function errorText(error:unknown){
+ return error instanceof Error&&error.message?error.message:'请求失败，请稍后重试'
+}
+function FormalKnowledge(){
+ const [categories,setCategories]=useState<KnowledgeCategory[]>([])
+ const [items,setItems]=useState<KnowledgeListItem[]>([])
+ const [cat,setCat]=useState('全部')
+ const [question,setQuestion]=useState('')
+ const [q,setQ]=useState('')
+ const [selectedId,setSelectedId]=useState<string|null>(null)
+ const [version,setVersion]=useState<string|undefined>(undefined)
+ const [detail,setDetail]=useState<KnowledgeDetail|null>(null)
+ const [listStatus,setListStatus]=useState<'loading'|'ready'|'error'>('loading')
+ const [listError,setListError]=useState('')
+ const [listRetry,setListRetry]=useState(0)
+ const [detailStatus,setDetailStatus]=useState<'idle'|'loading'|'ready'|'error'>('idle')
+ const [detailError,setDetailError]=useState('')
+ const [detailRetry,setDetailRetry]=useState(0)
+ useEffect(()=>{
+  let cancelled=false
+  setListStatus('loading')
+  setListError('')
+  void listKnowledge({category:cat==='全部'?undefined:cat,q}).then(data=>{
+   if(cancelled)return
+   setCategories(data.categories)
+   setItems(data.items)
+   setListStatus('ready')
+   setSelectedId(prev=>prev&&data.items.some(item=>item.id===prev)?prev:(data.items[0]?.id??null))
+  }).catch(error=>{
+   if(cancelled)return
+   setItems([])
+   setSelectedId(null)
+   setDetail(null)
+   setListStatus('error')
+   setListError(errorText(error))
+  })
+  return ()=>{cancelled=true}
+ },[cat,q,listRetry])
+ useEffect(()=>{
+  if(!selectedId){
+   setDetail(null)
+   setDetailStatus('idle')
+   setDetailError('')
+   return
+  }
+  let cancelled=false
+  setDetailStatus('loading')
+  setDetailError('')
+  void getKnowledge(selectedId,version).then(data=>{
+   if(cancelled)return
+   setDetail(data)
+   setDetailStatus('ready')
+  }).catch(error=>{
+   if(cancelled)return
+   setDetail(null)
+   setDetailStatus('error')
+   setDetailError(errorText(error))
+  })
+  return ()=>{cancelled=true}
+ },[selectedId,version,detailRetry])
+ function chooseCategory(next:string){
+  setCat(next);setQ('');setQuestion('');setSelectedId(null);setDetail(null);setVersion(undefined)
+ }
+ function submitQuestion(event:FormEvent<HTMLFormElement>){
+  event.preventDefault()
+  setCat('全部');setQ(question.trim());setSelectedId(null);setDetail(null);setVersion(undefined)
+ }
+ function openItem(id:string){
+  setSelectedId(id);setVersion(undefined)
+ }
+ const anyError=listStatus==='error'
+ const a=detail
+ const sectionNames=new Map((a?.chunks??[]).map(chunk=>[chunk.id,chunk.section]))
+ const related=items.filter(item=>item.id!==selectedId&&a&&(item.category===a.category||item.id===items[0]?.id)).slice(0,3)
+ return <div className="sx scroll"><div className="sxWrap">
+ <div className="sxAsk"><div><h2>铁路出行，有什么想了解的？</h2><p>从条款中查找答案，逐条核对出处</p></div><Library/>
+ <form onSubmit={submitQuestion}><Search/><input aria-label="铁路提问" placeholder="例如，列车已经开了还能退票吗？" value={question} onChange={e=>setQuestion(e.target.value)}/><button className="sxBlue"><Send/>提问</button></form></div>
+ <div className="sxTabs">{['全部',...categories.map(item=>item.name)].map(c=><button key={c} type="button" title={c==='全部'?'全部':(()=>{const found=categories.find(item=>item.name===c);return found?`${found.documentCount} 篇文档，${found.availableCount} 篇可用`:undefined})()} aria-pressed={cat===c} onClick={()=>chooseCategory(c)}>{c}</button>)}</div>
+ {listStatus==='loading'&&<div className="sxBox" role="status">正在加载知识条目…</div>}
+ {anyError&&<div className="sxBox" role="alert">加载知识条目失败：{listError}<button type="button" onClick={()=>setListRetry(value=>value+1)}>重试</button></div>}
+ {listStatus==='ready'&&!items.length&&<div className="sxBox">当前知识库未找到足够依据，无法给出确定答复。<button type="button" onClick={()=>chooseCategory('全部')}>查看全部条款</button></div>}
+ {listStatus==='ready'&&items.length>0&&<div className="sxSplit sxDocs">
+ <div className="sxList">{items.map(item=><button key={item.id} type="button" aria-pressed={item.id===selectedId} onClick={()=>openItem(item.id)}><Bookmark/><span><b>{item.title}</b><small>{item.category} · {item.version}{!item.available?' · 不可用':''}</small></span></button>)}</div>
+ <article className="sxBox sxRead">
+ {detailStatus==='loading'&&<p role="status">正在加载文档原文…</p>}
+ {detailStatus==='error'&&<div role="alert"><p>加载文档原文失败：{detailError}</p><button type="button" onClick={()=>setDetailRetry(value=>value+1)}>重试</button></div>}
+ {detailStatus==='ready'&&a&&<>
+ <small>{q?'相关解答':'知识条目'}　/　{a.category}</small><h2>{a.title}</h2>
+ <div className="sxTags" aria-label="关键词">{a.keywords.map(keyword=><span key={keyword} className="sxTag">{keyword}</span>)}</div>
+ {!a.available&&<div className="sxNotice" role="status">该版本当前不可用：{a.unavailableReason??'未说明原因'}。{a.chunks.length?'以下为已核验的历史原文，仅供参考。':'未展示原文片段。'}</div>}
+ {a.chunks.length>0&&<div className="sxChunks">{a.chunks.map(chunk=><section key={chunk.id} className="sxChunk" aria-label={chunk.section}>
+ <h3>{chunk.section}<small>{chunk.location}</small></h3>
+ <p className="sxChunkContent">{chunk.content}</p>
+ {chunk.relatedIds.length>0&&<p className="sxRelated">关联条款：{chunk.relatedIds.map(id=>sectionNames.get(id)??id).join('；')}</p>}
+ </section>)}</div>}
+ <h3><BookOpen/>条款出处</h3>
+ <a href={a.sourceUrl} target="_blank" rel="noreferrer">{a.publisher} · {a.title} · {a.version} <ArrowUpRight/></a>
+ <small>发布机构：{a.publisher} · 适用范围：{a.scope}</small>
+ <small>生效日期：{a.effectiveAt??'未标注'} · 失效日期：{a.expiresAt??'未标注'} · 核验日期：{a.verifiedAt??'未核验'}</small>
+ <small>原文更新时间未标注 · 内容来自人工核验的官方资料快照，办理前请核对原文</small>
+ {a.versions.length>0&&<><h3>版本记录</h3><div className="sxVersions">{a.versions.map(item=><button key={item.id} type="button" aria-pressed={item.version===a.version} onClick={()=>setVersion(item.version)}>{item.version}{!item.available?'（不可用）':''}</button>)}</div></>}
+ {related.length>0&&<><h3>继续了解</h3>{related.map(item=><button key={item.id} type="button" onClick={()=>openItem(item.id)}>{item.title} <ArrowUpRight/></button>)}</>}
+ </>}
+ </article></div>}
+ </div></div>
+}
+export function Knowledge(){
+ return isFormalRuntime()?<FormalKnowledge/>:<OfflineKnowledge/>
 }

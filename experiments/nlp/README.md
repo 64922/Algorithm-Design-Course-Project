@@ -170,3 +170,75 @@ python experiments/nlp/run_e0.py `
   自动化测试验证修改测试标签或分组真值后模型、阈值、预测与分组外指标不变。
 - 延迟：预热后单样本推理计时（TF-IDF 变换 + 8 个逻辑回归 + 阈值 + 槽位抽取），不含模型
   加载、数据读取、指标计算与产物写出；报告给出均值/P50/P95/总耗时及测量边界。
+
+## E1 MacBERT 当前句联合模型（Issue #9）
+
+E1 使用共享编码器 `hfl/chinese-macbert-base`（`AutoModel`/`BertModel`，
+`add_pooling_layer=False`）联合学习 8 类多标签意图与 11 类 BIO 槽位填充：
+
+- 模型：句首第 0 个 token（`[CLS]`）向量接线性头输出 8 类意图 logits，token 隐状态接线性头
+  输出 11 类 BIO logits；训练与推理共用同一模型定义、fast tokenizer、冻结标签映射与解码代码。
+- 损失：`L = L_intent + L_slot`。意图为 `BCEWithLogitsLoss`，仅 `intent_loss_mask=false` 样本
+  逐元素平均；槽位为 11 类交叉熵，屏蔽特殊符号、padding（`ignore_index=-100`）与无法对齐的
+  异常监督，有效 token 取平均；无有效项时该项跳过为 0（保留计算图零值）。
+- 分词与对齐：仅用 `risawoz.labels.build_model_input(record)["utterance"]` 经 fast tokenizer
+  `return_offsets_mapping=True, truncation=False` 得到 offset；实体首个覆盖子词标 `B-类型`、
+  后续标 `I-类型`，`O` 为 `O`。跨 O/实体边界、跨不同实体或无法对齐的子词目标标 `-100` 并
+  记录到 `alignment_issues.json`，不静默当 O。`token_length > max_length` 的句子不截断，标记
+  `overlong` 隔离并计入 `quarantine.jsonl`，不送入训练/评测。
+- 解码：token BIO 预测严格按 offsets 映射回原文字符 BIO 与实体半开区间 `[start, end)`，实体
+  文本从原文回读；预测路径只接收当前句文本/utterance，不读取标签、分组或历史。
+- 训练配置起点：`max_length=128`、CUDA fp16 AMP、`micro_batch_size=4`、
+  `gradient_accumulation_steps=4`、AdamW `lr=2e-5`、`weight_decay=0.01`、无 scheduler、
+  `epochs=8`（允许 3～8）、固定种子 `20261220`（random/numpy/torch/cuda，cuDNN 确定性，
+  DataLoader 独立 seeded generator）。仅 train 训练；dev 每轮调阈值选模；test 在模型/阈值
+  冻结并保存后一次性评估，test 标签不参与训练、选模或阈值。
+- 选模与阈值：dev 主指标 `dev_intent_macro_f1_tuned`，并列依次比较
+  `dev_entity_strict_micro_f1`、`dev_intent_exact_match_rate_tuned`、较小 epoch；最佳
+  checkpoint 的 dev 概率上逐标签在 `0.10～0.90`（步长 0.05）最大化 F1，并列更接近 0.5、
+  再较低阈值（与 E0 一致）。
+
+### E1 运行与复现命令
+
+```powershell
+# 依赖见 environment.yml / backend/requirements.txt（PyTorch CUDA 12.8 wheel）；
+# 准备好 data/processed/risawoz 与本地缓存的 MacBERT 基座权重后，离线运行：
+$env:HF_HUB_OFFLINE = "1"
+python experiments/nlp/run_e1.py `
+  --processed-dir data/processed/risawoz `
+  --output-dir artifacts/experiments/nlp/e1 `
+  --model-dir artifacts/models/nlp/e1 `
+  --seed 20261220 `
+  --report docs/nlp-e1-macbert.md
+
+# 仅离线加载已保存最佳产物，对 dev/test 复现推理并写 verification.json：
+python experiments/nlp/run_e1.py --verify-only `
+  --processed-dir data/processed/risawoz `
+  --output-dir artifacts/experiments/nlp/e1 `
+  --model-dir artifacts/models/nlp/e1 `
+  --report docs/nlp-e1-macbert.md
+```
+
+可选参数：`--epochs`（3～8，默认 8）、`--model-name`（默认 `hfl/chinese-macbert-base`，
+测试可注入本地 tiny 模型目录）、`--device auto|cuda|cpu`、`--project-root`。`--report`
+不传时只写产物。真实完整结果见 `docs/nlp-e1-macbert.md`。
+
+### E1 产物结构（默认被 `.gitignore` 忽略）
+
+| 位置 | 内容 |
+| --- | --- |
+| `artifacts/experiments/nlp/e1/experiment_run.json` | 统一实验记录（`railmind-experiment-run-v1` 同 E0 schema） |
+| `config.json` | 完整配置、环境/GPU/CUDA、种子、数据版本/哈希、过滤隔离计数、选中轮次与阈值 |
+| `dev_selection.json` | 每轮 dev trial 指标与阈值选择、最佳轮次与冻结阈值搜索 |
+| `training_history.json` | 每轮 train loss（total/intent/slot）、耗时秒、峰值显存 MB、优化步数、学习率、dev 指标、是否选中 |
+| `metrics.json` / `dev_metrics.json` | 测试/dev 指标，复用 E0 的意图/严格实体/分组/延迟/错误摘要口径（`schema_version=e1-metrics-v1`） |
+| `predictions_dev.jsonl` / `predictions_test.jsonl` | 逐样本 gold/predicted 意图概率与阈值、实体半开区间、冻结 char BIO、分组与 `intent_loss_mask` |
+| `error_cases.jsonl` / `error_cases_dev.jsonl` | 失败案例与错配详情 |
+| `quarantine.jsonl` / `alignment_issues.json` | 超长隔离记录与子词对齐异常记录（sample_id、token 索引/offset/原因） |
+| `verification.json` | `--verify-only` 离线加载复现推理结果，对比已保存 dev/test 预测与指标 |
+| `artifacts/models/nlp/e1/` | 可离线加载最佳产物：`config.json`、`model.safetensors`、`heads.safetensors`、tokenizer 文件（`vocab.txt`、`tokenizer.json` 等）、`labels.json`、`thresholds.json`、`metadata.json` |
+
+加载入口 `e1.model.load_artifact_model(model_dir, device=...)` 使用 `local_files_only=True`
+禁止联网，并校验标签版本/顺序与冻结映射一致。默认测试离线、不下载模型、不依赖 GPU（CPU 使用
+`BertConfig` tiny 模型/tiny tokenizer）；真实训练/验证不进默认 pytest。E1 仅当前句，不包含
+E2/E3、DeepSeek 协同或对话状态完全匹配/任务成功率，这些未测项不报告结论。

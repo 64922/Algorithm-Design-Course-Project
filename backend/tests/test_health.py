@@ -57,6 +57,9 @@ def test_health_marks_configured_services_available_without_exposing_keys(
         _env_file=None,
         database_url=database_url,
         frontend_dist=tmp_path / "dist",
+        nlp_model_dir=tmp_path / "missing" / "nlp",
+        knowledge_index_dir=tmp_path / "missing" / "knowledge",
+        speech_model_dir=tmp_path / "missing" / "speech",
         deepseek_api_key="sk-super-secret-health-value",
         railway_api_key="railway-super-secret-health-value",
     )

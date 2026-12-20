@@ -1,0 +1,174 @@
+{
+  "chunks": [
+    {
+      "key": "article-33",
+      "position": 1,
+      "parent_key": null,
+      "section": "第二章 旅客运输 > 第七节 变更 > 第三十三条",
+      "location": "第三十三条（原文段落 1）",
+      "content": "第三十三条 因铁路运输企业责任或自然灾害等特殊情况使旅客不能按车票载明的日期、时间、车次、车厢号、席位号、席别乘车时，铁路运输企业应采取必要的安置措施，旅客要求退票的，按本规程第五十条办理退票，不收退票费。铁路运输企业安排其他车次或席位运送旅客，重新安排的席位票价高于原票价时，超过部分不予补收；低于原票价时，应退还票价差额，不收退票费。",
+      "related_keys": [
+        "article-50"
+      ],
+      "table": null
+    },
+    {
+      "key": "article-35",
+      "position": 2,
+      "parent_key": null,
+      "section": "第二章 旅客运输 > 第七节 变更 > 第三十五条",
+      "location": "第三十五条（原文段落 1）",
+      "content": "第三十五条 必要时，铁路运输企业可临时调整改签办法。",
+      "related_keys": [],
+      "table": null
+    },
+    {
+      "key": "article-45",
+      "position": 3,
+      "parent_key": null,
+      "section": "第二章 旅客运输 > 第十二节 退票 > 第四十五条",
+      "location": "第四十五条（原文段落 1-3）",
+      "content": "第四十五条 旅客要求退票时，须在车票载明的日期、车次开车时间前办理。已办理行李托运的车票退票时，应先办理取消行李托运业务。\n退票核收退票费，应退票款按购票时的支付方式退还。\n退票后如需退票费报销凭证的，可在办理之日起180日以内到车站售票窗口、自动售票机凭购票时使用的有效身份证件开具。",
+      "related_keys": [],
+      "table": null
+    },
+    {
+      "key": "article-46",
+      "position": 4,
+      "parent_key": null,
+      "section": "第二章 旅客运输 > 第十二节 退票 > 第四十六条",
+      "location": "第四十六条（原文段落 1-5）",
+      "content": "第四十六条 下列情况不办理退票。\n（一）车票发站开车后；\n（二）开车后改签的车票；\n（三）加收的票款；\n（四）车补车票（因未通过或未办理学生资质核验和丢失购票时使用的有效身份证件，而办理的补票除外）。",
+      "related_keys": [],
+      "table": null
+    },
+    {
+      "key": "article-50",
+      "position": 5,
+      "parent_key": null,
+      "section": "第二章 旅客运输 > 第十二节 退票 > 第五十条",
+      "location": "第五十条（引导句，原文段落 1）",
+      "content": "第五十条 因铁路运输企业责任或自然灾害等其他不能正常运输情形导致旅客退票时按下列规定办理，不收退票费：",
+      "related_keys": [],
+      "table": null
+    },
+    {
+      "key": "article-50-1",
+      "position": 6,
+      "parent_key": "article-50",
+      "section": "第二章 旅客运输 > 第十二节 退票 > 第五十条 > 第（一）项",
+      "location": "第五十条（一）（原文段落 2）",
+      "content": "（一）在车票发站，退还全部票款；",
+      "related_keys": [],
+      "table": null
+    },
+    {
+      "key": "article-50-2",
+      "position": 7,
+      "parent_key": "article-50",
+      "section": "第二章 旅客运输 > 第十二节 退票 > 第五十条 > 第（二）项",
+      "location": "第五十条（二）（原文段落 3）",
+      "content": "（二）在中途站，退还未乘区间票款；",
+      "related_keys": [],
+      "table": null
+    },
+    {
+      "key": "article-50-3",
+      "position": 8,
+      "parent_key": "article-50",
+      "section": "第二章 旅客运输 > 第十二节 退票 > 第五十条 > 第（三）项",
+      "location": "第五十条（三）（原文段落 4）",
+      "content": "（三）在到站，退还车票未使用部分票款；",
+      "related_keys": [],
+      "table": null
+    },
+    {
+      "key": "article-50-4",
+      "position": 9,
+      "parent_key": "article-50",
+      "section": "第二章 旅客运输 > 第十二节 退票 > 第五十条 > 第（四）项",
+      "location": "第五十条（四）（原文段落 5）",
+      "content": "（四）列车因空调设备故障在运行过程中不能修复时，应退还未使用区间的空调费用。",
+      "related_keys": [],
+      "table": null
+    },
+    {
+      "key": "article-51",
+      "position": 10,
+      "parent_key": null,
+      "section": "第二章 旅客运输 > 第十二节 退票 > 第五十一条",
+      "location": "第五十一条（原文段落 1-2）",
+      "content": "第五十一条 因列车晚点导致未乘车旅客退票时，应在车票发站列车实际开车前办理，退还全部票款，不收退票费。\n晚点列车晚点信息公布前购买的联程车票，可一并办理退票，不收退票费。旅客分别办理联程车票退票的，按本规程第四十五条和第四十六条相关规定处理。",
+      "related_keys": [
+        "article-45",
+        "article-46"
+      ],
+      "table": null
+    },
+    {
+      "key": "article-52",
+      "position": 11,
+      "parent_key": null,
+      "section": "第二章 旅客运输 > 第十二节 退票 > 第五十二条",
+      "location": "第五十二条（原文段落 1-2）",
+      "content": "第五十二条 因列车停运导致旅客退票时，旅客可自列车停运信息公布时起至车票乘车日期后30日以内办理退票手续，不收退票费。\n停运列车停运信息公布前购买的联程车票，可在联程车票开车前一并办理退票，不收退票费。旅客分别办理联程车票退票的，按本规程第四十五条和第四十六条相关规定处理。",
+      "related_keys": [
+        "article-45",
+        "article-46"
+      ],
+      "table": null
+    },
+    {
+      "key": "article-53",
+      "position": 12,
+      "parent_key": null,
+      "section": "第二章 旅客运输 > 第十二节 退票 > 第五十三条",
+      "location": "第五十三条（原文段落 1）",
+      "content": "第五十三条 必要时，铁路运输企业可临时调整退票办法。",
+      "related_keys": [],
+      "table": null
+    },
+    {
+      "key": "article-91",
+      "position": 13,
+      "parent_key": null,
+      "section": "第四章 特殊情况的处理 > 第一节 列车运行中断对旅客的安排 > 第九十一条",
+      "location": "第九十一条（原文段落 1）",
+      "content": "第九十一条 运行中断，列车不能继续运行时，应妥善安排被阻旅客，及时告知相关出行信息。",
+      "related_keys": [],
+      "table": null
+    },
+    {
+      "key": "article-92",
+      "position": 14,
+      "parent_key": null,
+      "section": "第四章 特殊情况的处理 > 第一节 列车运行中断对旅客的安排 > 第九十二条",
+      "location": "第九十二条（原文段落 1）",
+      "content": "第九十二条 运行中断，铁路运输企业可安排旅客返回发站、中途站退票或绕道旅行，退票按照本规程第五十条办理。",
+      "related_keys": [
+        "article-50"
+      ],
+      "table": null
+    },
+    {
+      "key": "article-93",
+      "position": 15,
+      "parent_key": null,
+      "section": "第四章 特殊情况的处理 > 第一节 列车运行中断对旅客的安排 > 第九十三条",
+      "location": "第九十三条（原文段落 1）",
+      "content": "第九十三条 铁路运输企业组织原列车绕道运输时，旅客原票不补不退，但中途下车铁路旅客运输合同即履行终止。",
+      "related_keys": [],
+      "table": null
+    },
+    {
+      "key": "article-94",
+      "position": 16,
+      "parent_key": null,
+      "section": "第四章 特殊情况的处理 > 第一节 列车运行中断对旅客的安排 > 第九十四条",
+      "location": "第九十四条（原文段落 1）",
+      "content": "第九十四条 由于运行中断影响旅行，旅客要求出具证明时，车站应开具文字证明。",
+      "related_keys": [],
+      "table": null
+    }
+  ]
+}

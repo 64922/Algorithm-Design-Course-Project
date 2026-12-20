@@ -74,3 +74,15 @@
  .sxList img{width:48px;height:48px}
  .sxAsk>svg.lucide{width:130px}
 }
+.sxTags{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
+.sxTag{font-size:12px;color:#13478c;background:#eff5ff;border-radius:999px;padding:3px 10px}
+.sxNotice{margin:0 0 14px;padding:12px 14px;border-radius:10px;background:#fff6e8;color:#8a4b00;line-height:1.7}
+.sxChunk{padding:10px 0 2px;border-top:1px dashed var(--line)}
+.sxChunk:first-child{border-top:none;padding-top:0}
+.sx .sxChunk h3{display:block;margin:0 0 6px;font-size:15px}
+.sx .sxChunk h3 small{display:inline;margin:0 0 0 8px;font-weight:400}
+.sxRead p.sxChunkContent{margin:0;white-space:pre-line}
+.sxRead p.sxRelated{margin:6px 0 0;font-size:12px;color:var(--muted);line-height:1.7}
+.sxVersions{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sx .sxRead .sxVersions button{display:inline-flex;align-items:center;min-height:30px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;background:#f5f8fd;color:#43546e;font-size:13px}
+.sx .sxRead .sxVersions button[aria-pressed=true]{background:#edf4ff;border-color:#c3d9ff;color:var(--blue);box-shadow:none}

@@ -33,6 +33,11 @@ Q80～Q83、Q86 已确认。下表是领域表基线，列出必要字段和约�
 - `simulated_services` 增加可空 JSON 列 `stops`，保存有序经停（站名、可空站码、相对业务日天数偏移与当地到发时刻）。写入前与读取时均用 Pydantic 校验；`NULL` 表示经停信息未知，不根据起终点或线路推导补齐。这是对既有二十张表契约的最小扩展（理由、风险与待用户知悉状态见[本地模拟铁路查询](local-simulated-railway.md)）。
 - 为查询添加 `ix_simulated_services_origin_departure` 与 `ix_simulated_services_departure_at` 索引；站码、车次实例与库存唯一性及外键语义不变。
 
+### 知识库实现补充（W03 #18，迁移 0004）
+
+- 上表 `knowledge_documents`（来源与版本联合唯一）与 `knowledge_chunks`（文档内位置唯一、`document_id` 外键级联、`parent_id` 可空自引用）按原契约实现。
+- 为满足分类浏览、关键词检索、内容哈希冲突检测、启用/不可用说明与原文位置，文档增加 `category`、`keywords`（JSON）、`content_hash`、`enabled`、`unavailable_reason`；片段增加 `location`。日期字段使用可空 `DATE`，未知为 `NULL`。这是对既有契约的最小扩展，理由、风险与待用户知悉状态见[官方铁路知识库](knowledge-base.md)。
+
 删除会话只清理其消息、状态、执行轨迹及未提交待办。已办理记录保留，解除失效会话关联；不能级联删除订单、车票及独立保存的计划。删除计划可级联删除段、区间和乘车人关联，不删除乘车人或历史订单。revision 只用于并发校验。
 
 ## 票据与事务
