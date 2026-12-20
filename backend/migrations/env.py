@@ -11,6 +11,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.agent import models as _agent_models  # noqa: E402,F401
 from app.core.config import Settings  # noqa: E402
 from app.conversation import models as _models  # noqa: E402,F401
 from app.rag import models as _rag_models  # noqa: E402,F401

@@ -156,6 +156,7 @@ def test_model_metadata_matches_created_contract_tables() -> None:
         "messages",
         "conversation_states",
         "agent_runs",
+        "tool_executions",
         "stations",
         "simulated_services",
         "simulated_inventory",

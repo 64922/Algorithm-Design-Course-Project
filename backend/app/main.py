@@ -12,8 +12,11 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.agent import models as _agent_models  # noqa: F401
 from app.agent.manager import RunManager
 from app.agent.model import ChatModel, DeepSeekChatModel
+from app.agent.tool_planner import TaskPlanner
+from app.agent.tool_registry import ToolRegistry
 from app.api.errors import error_response, http_exception_handler
 from app.api.frontend import register_frontend
 from app.api.router import api_router
@@ -38,15 +41,22 @@ def create_app(
     chat_model: ChatModel | None = None,
     semantic_service: SemanticService | None = None,
     speech_service: SpeechService | None = None,
+    tool_registry: ToolRegistry | None = None,
+    tool_planner: TaskPlanner | None = None,
+    max_read_concurrency: int = 4,
 ) -> FastAPI:
     resolved_settings = settings or Settings()
     resolved_database = database or Database(resolved_settings)
     resolved_semantic = semantic_service or SemanticService.from_settings(resolved_settings)
     resolved_speech = speech_service or SpeechService.from_settings(resolved_settings)
+    resolved_tools = tool_registry or ToolRegistry.create_default(resolved_database)
     run_manager = RunManager(
         resolved_database,
         chat_model or DeepSeekChatModel(resolved_settings),
         semantic_service=resolved_semantic,
+        tool_registry=resolved_tools,
+        tool_planner=tool_planner,
+        max_read_concurrency=max_read_concurrency,
     )
 
     def _ensure_passengers_seeded() -> None:
@@ -74,6 +84,7 @@ def create_app(
     app.state.run_manager = run_manager
     app.state.semantic_service = resolved_semantic
     app.state.speech_service = resolved_speech
+    app.state.tool_registry = resolved_tools
 
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next):  # type: ignore[no-untyped-def]
