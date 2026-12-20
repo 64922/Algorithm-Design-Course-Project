@@ -11,6 +11,12 @@ PROJECT_ROOT = BACKEND_DIR.parent
 DEFAULT_DATABASE_PATH = PROJECT_ROOT / "artifacts" / "database" / "railmind.db"
 DEFAULT_NLP_MODEL_DIR = PROJECT_ROOT / "artifacts" / "models" / "nlp"
 DEFAULT_KNOWLEDGE_INDEX_DIR = PROJECT_ROOT / "artifacts" / "indexes" / "knowledge"
+DEFAULT_KNOWLEDGE_EMBEDDING_MODEL_DIR = (
+    PROJECT_ROOT / "artifacts" / "models" / "bge-small-zh-v1.5"
+)
+DEFAULT_KNOWLEDGE_RERANKER_MODEL_DIR = (
+    PROJECT_ROOT / "artifacts" / "models" / "bge-reranker-base"
+)
 DEFAULT_SPEECH_MODEL_DIR = PROJECT_ROOT / "artifacts" / "models" / "speech"
 
 
@@ -33,6 +39,12 @@ class Settings(BaseSettings):
     frontend_dist: Path = Field(default=PROJECT_ROOT / "frontend" / "dist")
     nlp_model_dir: Path = Field(default=DEFAULT_NLP_MODEL_DIR)
     knowledge_index_dir: Path = Field(default=DEFAULT_KNOWLEDGE_INDEX_DIR)
+    knowledge_embedding_model_dir: Path = Field(
+        default=DEFAULT_KNOWLEDGE_EMBEDDING_MODEL_DIR
+    )
+    knowledge_reranker_model_dir: Path = Field(
+        default=DEFAULT_KNOWLEDGE_RERANKER_MODEL_DIR
+    )
     speech_model_dir: Path = Field(default=DEFAULT_SPEECH_MODEL_DIR)
     deepseek_api_key: SecretStr | None = Field(
         default=None,
