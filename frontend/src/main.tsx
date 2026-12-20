@@ -178,9 +178,11 @@ function App(){
  const [current,setCurrent]=useState<Route>()
  const [voice,setVoice]=useState(false)
  const [voiceNotice,setVoiceNotice]=useState('')
+ const pendingFocus=useRef(false)
  const sourceRef=useRef<MessageSource>('text')
  function updateSource(next:MessageSource){sourceRef.current=next}
  const [active,setActive]=useState(0)
+ useEffect(()=>{if(!voice&&pendingFocus.current){pendingFocus.current=false;field.current?.focus()}},[voice])
  useEffect(()=>{
    if(!layout){compare.clearSelection();compare.expand(false);compare.scores(false);compare.details(true)}
  },[active])
@@ -284,6 +286,7 @@ function App(){
  }
  function fill(value:string){
    I(value)
+   if(voice){pendingFocus.current=true;return}
    requestAnimationFrame(()=>field.current?.focus())
  }
  const links=(filter:string)=>hist.filter(x=>x.title.includes(filter)).map(e=>
