@@ -1,0 +1,311 @@
+// 正式对话流控制：真实事件驱动 Turn 状态、停止、重同步与失败诊断。
+import {
+  ApiError,
+  type ConversationMessage,
+  type MessageSubmission,
+} from './conversations'
+import type {Turn} from './demo'
+import {
+  cancelRun,
+  extractRunError,
+  getRun,
+  runErrorInfo,
+  streamRunEvents,
+  type RunEvent,
+  type RunSnapshot,
+} from './runs'
+
+export type ActiveRun = {
+  runId: string
+  entryKey: number
+  turnIndex: number
+  controller: AbortController
+  stopping: boolean
+  terminal: boolean
+  text: string
+  tasks: Map<string, number>
+  lastEventId?: string
+  needsReconcile: boolean
+  startedAt: number
+}
+
+export type FormalRunDeps = {
+  getCurrent: () => ActiveRun | null
+  setCurrent: (run: ActiveRun | null) => void
+  setTurns: (update: (turns: Turn[]) => Turn[]) => void
+  setStep: (value: number) => void
+  endRun: () => void
+  submitMessage: (entryKey: number, content: string) => Promise<MessageSubmission>
+  loadMessages: (entryKey: number) => Promise<ConversationMessage[]>
+  notify: (message: string) => void
+  activeKey: () => number
+}
+
+function terminalRunStatus(status: string): boolean {
+  return status === 'COMPLETED' || status === 'CANCELLED' || status === 'FAILED'
+}
+
+export function createActiveRun(entryKey: number, turnIndex: number): ActiveRun {
+  return {
+    runId: '',
+    entryKey,
+    turnIndex,
+    controller: new AbortController(),
+    stopping: false,
+    terminal: false,
+    text: '',
+    tasks: new Map(),
+    needsReconcile: false,
+    startedAt: performance.now(),
+  }
+}
+
+function updateTurnAt(
+  run: ActiveRun,
+  update: (turn: Turn) => Turn,
+  deps: FormalRunDeps,
+): void {
+  const index = run.turnIndex
+  deps.setTurns(old => old.map((turn, i) => (i === index ? update(turn) : turn)))
+}
+
+async function reconcilePersistedText(
+  run: ActiveRun,
+  deps: FormalRunDeps,
+  assistantId?: string,
+): Promise<void> {
+  if (!assistantId) return
+  try {
+    const messages = await deps.loadMessages(run.entryKey)
+    const message = messages.find(item => item.id === assistantId)
+    if (!message || deps.activeKey() !== run.entryKey) return
+    run.text = message.content
+    updateTurnAt(run, turn => ({...turn, a: message.content}), deps)
+  } catch {
+    // 快照重同步时保留已流式展示的文本。
+  }
+}
+
+export function finalizeRunTurn(
+  run: ActiveRun,
+  kind: 'completed' | 'cancelled' | 'failed',
+  deps: FormalRunDeps,
+  error?: {title: string; message: string},
+): void {
+  if (run.terminal) return
+  run.terminal = true
+  if (deps.getCurrent() === run) deps.setCurrent(null)
+  const elapsed = (performance.now() - run.startedAt) / 1000
+  updateTurnAt(
+    run,
+    turn => ({
+      ...turn,
+      a: turn.a || run.text,
+      pendingReply: false,
+      stopped: kind === 'cancelled' ? true : undefined,
+      error: kind === 'failed' ? error : undefined,
+      finished: turn.steps.length,
+      elapsed: Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : undefined,
+    }),
+    deps,
+  )
+  deps.endRun()
+}
+
+function finalizeFromSnapshot(
+  run: ActiveRun,
+  snapshot: RunSnapshot,
+  deps: FormalRunDeps,
+): void {
+  if (snapshot.status === 'COMPLETED') finalizeRunTurn(run, 'completed', deps)
+  else if (snapshot.status === 'CANCELLED') finalizeRunTurn(run, 'cancelled', deps)
+  else {
+    const info = runErrorInfo(snapshot.errorCode)
+    finalizeRunTurn(run, 'failed', deps, {title: info.title, message: info.message})
+  }
+}
+
+function handleRunEvent(run: ActiveRun, event: RunEvent, deps: FormalRunDeps): void {
+  if (deps.getCurrent() !== run || run.terminal) return
+  const payload = event.payload
+  if (event.type === 'task.started') {
+    const taskId = typeof payload.task_id === 'string' ? payload.task_id : ''
+    const display =
+      typeof payload.display_text === 'string' && payload.display_text
+        ? payload.display_text
+        : '生成回复'
+    if (taskId && !run.tasks.has(taskId)) {
+      const index = run.tasks.size
+      run.tasks.set(taskId, index)
+      updateTurnAt(run, turn => ({...turn, steps: [...turn.steps, display]}), deps)
+      deps.setStep(index)
+    } else if (taskId) {
+      const index = run.tasks.get(taskId)
+      if (index !== undefined) deps.setStep(index)
+    }
+    return
+  }
+  if (
+    event.type === 'task.completed' ||
+    event.type === 'task.cancelled' ||
+    event.type === 'task.failed'
+  ) {
+    const taskId = typeof payload.task_id === 'string' ? payload.task_id : ''
+    const index = run.tasks.get(taskId)
+    if (index !== undefined) deps.setStep(index + 1)
+    return
+  }
+  if (event.type === 'message.delta') {
+    const text = typeof payload.text === 'string' ? payload.text : ''
+    if (!text || run.stopping) return
+    run.text += text
+    updateTurnAt(run, turn => ({...turn, a: turn.a + text, pendingReply: false}), deps)
+    return
+  }
+  if (event.type === 'message.completed') {
+    updateTurnAt(run, turn => ({...turn, pendingReply: false}), deps)
+    return
+  }
+  if (event.type === 'run.completed') {
+    finalizeRunTurn(run, 'completed', deps)
+    return
+  }
+  if (event.type === 'run.cancelled') {
+    finalizeRunTurn(run, 'cancelled', deps)
+    return
+  }
+  if (event.type === 'run.failed') {
+    const info = extractRunError(payload)
+    finalizeRunTurn(run, 'failed', deps, {title: info.title, message: info.message})
+  }
+}
+
+export async function requestCancel(run: ActiveRun, deps: FormalRunDeps): Promise<void> {
+  if (!run.runId) return
+  try {
+    const result = await cancelRun(run.runId)
+    if (deps.getCurrent() !== run || run.terminal) return
+    if (result.status === 'CANCELLED') {
+      run.controller.abort()
+      finalizeRunTurn(run, 'cancelled', deps)
+    } else if (terminalRunStatus(result.status)) {
+      const snapshot = await getRun(run.runId)
+      if (deps.getCurrent() !== run || run.terminal) return
+      if (snapshot.assistantMessageId) {
+        await reconcilePersistedText(run, deps, snapshot.assistantMessageId)
+      }
+      if (deps.getCurrent() !== run || run.terminal) return
+      finalizeFromSnapshot(run, snapshot, deps)
+    }
+  } catch (error) {
+    if (deps.getCurrent() !== run || run.terminal) return
+    run.stopping = false
+    deps.notify(
+      '停止失败：' +
+        (error instanceof Error && error.message ? error.message : '请稍后重试'),
+    )
+  }
+}
+
+async function followFormalRun(run: ActiveRun, deps: FormalRunDeps): Promise<void> {
+  let cursor = run.lastEventId
+  let resyncs = 0
+  while (deps.getCurrent() === run && !run.terminal) {
+    let outcome
+    try {
+      outcome = await streamRunEvents(run.runId, {
+        lastEventId: cursor,
+        signal: run.controller.signal,
+        onEvent: event => handleRunEvent(run, event, deps),
+      })
+    } catch (error) {
+      if (
+        run.controller.signal.aborted ||
+        run.terminal ||
+        deps.getCurrent() !== run
+      ) {
+        return
+      }
+      throw error
+    }
+    cursor = outcome.lastEventId
+    run.lastEventId = cursor
+    if (outcome.type === 'terminal') {
+      if (run.needsReconcile) {
+        const snapshot = await getRun(run.runId).catch(() => null)
+        if (snapshot?.assistantMessageId) {
+          await reconcilePersistedText(run, deps, snapshot.assistantMessageId)
+        }
+      }
+      break
+    }
+    if (outcome.type === 'resync') {
+      resyncs += 1
+      if (resyncs > 3) {
+        throw new ApiError(
+          '事件流多次要求重新同步，请稍后重试',
+          0,
+          'STREAM_ERROR',
+          true,
+        )
+      }
+      const snapshot = await getRun(run.runId)
+      if (deps.getCurrent() !== run || run.terminal) return
+      if (snapshot.assistantMessageId) {
+        await reconcilePersistedText(run, deps, snapshot.assistantMessageId)
+      }
+      if (deps.getCurrent() !== run || run.terminal) return
+      if (terminalRunStatus(snapshot.status)) {
+        finalizeFromSnapshot(run, snapshot, deps)
+        break
+      }
+      run.needsReconcile = true
+      cursor = `${run.runId}:${snapshot.lastSequence}`
+      continue
+    }
+    if (run.controller.signal.aborted || run.terminal) break
+    const snapshot = await getRun(run.runId)
+    if (deps.getCurrent() !== run || run.terminal) return
+    if (snapshot.assistantMessageId) {
+      await reconcilePersistedText(run, deps, snapshot.assistantMessageId)
+    }
+    if (deps.getCurrent() !== run || run.terminal) return
+    if (terminalRunStatus(snapshot.status)) finalizeFromSnapshot(run, snapshot, deps)
+    else {
+      finalizeRunTurn(run, 'failed', deps, {
+        title: '连接中断',
+        message: '与本地服务的连接中断，请稍后重试',
+      })
+    }
+    break
+  }
+}
+
+export async function startFormalRun(
+  run: ActiveRun,
+  question: string,
+  deps: FormalRunDeps,
+): Promise<void> {
+  try {
+    const submission = await deps.submitMessage(run.entryKey, question)
+    if (deps.getCurrent() !== run || run.terminal) return
+    run.runId = submission.runId
+    if (run.stopping) {
+      await requestCancel(run, deps)
+      return
+    }
+    await followFormalRun(run, deps)
+  } catch (error) {
+    if (deps.getCurrent() !== run || run.terminal) return
+    if (error instanceof ApiError) {
+      const info = runErrorInfo(error.code, error.message, error.retryable)
+      finalizeRunTurn(run, 'failed', deps, {title: info.title, message: info.message})
+    } else {
+      const message =
+        error instanceof Error && error.message && /[\u4e00-\u9fff]/.test(error.message)
+          ? error.message
+          : '消息发送失败，请稍后重试'
+      finalizeRunTurn(run, 'failed', deps, {title: '发送失败', message})
+    }
+  }
+}

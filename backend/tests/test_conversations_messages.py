@@ -141,7 +141,13 @@ def test_client_message_id_is_idempotent_and_conflicts_on_different_content(
     monkeypatch.setattr(service, "utc_now", lambda: later)
     replay = client.post(f"/api/conversations/{conversation_id}/messages", json=payload)
     assert replay.status_code == 202
-    assert replay.json() == first_body
+    replay_body = replay.json()
+    # W03 起提交后异步开始执行，首次响应仍为创建时 PENDING；幂等重放复用原执行，
+    # 状态反映该执行当前进展（无密钥时后台失败，不新增助手消息）。
+    assert first_body["status"] == "PENDING"
+    assert replay_body["message_id"] == first_body["message_id"]
+    assert replay_body["run_id"] == first_body["run_id"]
+    assert replay_body["status"] in {"PENDING", "RUNNING", "FAILED"}
     detail_after_replay = client.get(f"/api/conversations/{conversation_id}").json()
     assert detail_after_replay == detail_after_first
     assert len(client.get(f"/api/conversations/{conversation_id}/messages").json()["items"]) == 1

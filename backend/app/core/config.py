@@ -42,6 +42,16 @@ class Settings(BaseSettings):
         default="deepseek-flash",
         validation_alias=AliasChoices("DEEPSEEK_MODEL"),
     )
+    deepseek_base_url: str = Field(
+        default="https://api.deepseek.com",
+        validation_alias=AliasChoices("DEEPSEEK_BASE_URL"),
+    )
+    deepseek_timeout_seconds: float = Field(
+        default=60.0,
+        gt=0,
+        allow_inf_nan=False,
+        validation_alias=AliasChoices("DEEPSEEK_TIMEOUT_SECONDS"),
+    )
     railway_api_key: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices("RAILWAY_API_KEY"),
@@ -73,6 +83,14 @@ class Settings(BaseSettings):
         normalized = value.strip()
         if not normalized:
             raise ValueError("DEEPSEEK_MODEL 不能为空")
+        return normalized
+
+    @field_validator("deepseek_base_url")
+    @classmethod
+    def _validate_deepseek_base_url(cls, value: str) -> str:
+        normalized = value.strip()
+        if not (normalized.startswith("http://") or normalized.startswith("https://")):
+            raise ValueError("DEEPSEEK_BASE_URL 必须以 http:// 或 https:// 开头")
         return normalized
 
     @field_validator("deepseek_api_key", "railway_api_key", mode="before")
