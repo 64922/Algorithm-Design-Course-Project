@@ -1,8 +1,9 @@
 """六类来源上下文构建、约 13000 Tokens 预算与滚动摘要。
 
 六类来源：系统指令、会话、任务、行程、工具结果/候选、知识证据。
-近期原文超过 12 轮或超出预算时仅摘要移出窗口的早期消息；摘要失败保留原文；
-裁剪时优先保护当前输入、有效约束、必要证据与待确认信息。
+近期原文超过 12 轮或超出预算时仅摘要新移出窗口的早期消息；摘要失败保留原文并
+不推进游标；裁剪时优先裁剪无关历史与低相关项，保护当前输入、有效约束、必要证据
+与待确认信息，保护项仍超预算时明确标记 degraded/over_budget，不破坏保护内容。
 """
 
 from __future__ import annotations
@@ -20,15 +21,16 @@ from app.conversation.context_sections import (
     SOURCE_NAMES,
     SUMMARY_MAX_CHARS,
     SYSTEM_SECTION,
-    _assemble_sections,
-    _deterministic_summary,
-    _select_knowledge,
-    _split_turns,
-    _total_tokens,
+    assemble_sections,
+    bound_summary_text,
+    deterministic_summary,
     estimate_tokens,
     render_sections_dict,
+    select_knowledge,
+    split_turns,
+    total_tokens,
 )
-from app.conversation.state_tracker import SessionMemory, WorkingMemory
+from app.conversation.state_models import SessionMemory, WorkingMemory
 
 Summarizer = Callable[[str | None, list["ContextMessage"]], str]
 
@@ -91,11 +93,25 @@ class ContextBundle(BaseModel):
     budget_tokens: int = MAX_CONTEXT_TOKENS
     recent_turn_count: int = 0
     omitted_message_count: int = 0
+    summary_cursor: int = 0
+    over_budget: bool = False
     trimmed: list[str] = Field(default_factory=list)
 
 
 def render_context_sections(bundle: ContextBundle) -> str:
     return render_sections_dict(bundle.sections)
+
+
+def _make_summary(
+    summarizer: Summarizer | None,
+    previous: str | None,
+    messages: list[ContextMessage],
+) -> str:
+    make_summary = summarizer or deterministic_summary
+    candidate = make_summary(previous, messages)
+    if not isinstance(candidate, str) or not candidate.strip():
+        raise ValueError("empty summary")
+    return bound_summary_text(candidate.strip(), max_chars=SUMMARY_MAX_CHARS)
 
 
 def build_context(
@@ -105,32 +121,35 @@ def build_context(
     now: datetime | None = None,
 ) -> ContextBundle:
     current_now = now or datetime.now(UTC)
-    messages = list(request.messages)
+    original_messages = list(request.messages)
+    cursor = min(
+        max(0, request.session_memory.summarized_message_count),
+        len(original_messages),
+    )
+    active_messages = original_messages[cursor:]
+    messages = active_messages
     trimmed: list[str] = []
     summary = request.summary.strip() if isinstance(request.summary, str) else request.summary
     summary_updated = False
     summary_failed = False
-    omitted = 0
 
-    turns = _split_turns(messages)
+    turns = split_turns(messages)
     recent_limit = request.recent_turn_limit
     if len(turns) > recent_limit:
         old_messages = [item for turn in turns[:-recent_limit] for item in turn]
         kept_messages = [item for turn in turns[-recent_limit:] for item in turn]
         try:
-            make_summary = summarizer or _deterministic_summary
-            candidate = make_summary(summary, old_messages)
-            if not isinstance(candidate, str) or not candidate.strip():
-                raise ValueError("empty summary")
-            summary = candidate.strip()
+            candidate = _make_summary(summarizer, summary, old_messages)
+            summary = candidate
             summary_updated = True
+            cursor += len(old_messages)
             messages = kept_messages
-            omitted = len(old_messages)
         except Exception:
             summary_failed = True
+            messages = list(original_messages)
             trimmed.append("summary_failed_keep_original")
 
-    knowledge = _select_knowledge(
+    knowledge = select_knowledge(
         request.knowledge_items,
         intents=request.intents,
         input_text=request.input_text,
@@ -140,7 +159,7 @@ def build_context(
     compact_tool = False
 
     def assemble() -> dict[str, str]:
-        return _assemble_sections(
+        return assemble_sections(
             request,
             working=working,
             summary=summary,
@@ -152,95 +171,75 @@ def build_context(
         )
 
     sections = assemble()
-    total = _total_tokens(sections, messages)
+    total = total_tokens(sections, messages)
 
-    while total > request.budget_tokens and len(knowledge) > 1:
-        knowledge = knowledge[:1]
-        trimmed.append("knowledge_trimmed_to_top_evidence")
-        sections = assemble()
-        total = _total_tokens(sections, messages)
-
-    if total > request.budget_tokens and tool_limit > 1:
-        tool_limit = 1
-        compact_tool = True
-        trimmed.append("tool_candidates_trimmed")
-        sections = assemble()
-        total = _total_tokens(sections, messages)
-
-    if total > request.budget_tokens and len(messages) > 1:
+    # 1. 超出预算时优先裁剪无关历史；先尝试把移出部分并入摘要，失败则完整恢复。
+    if total > request.budget_tokens and len(messages) > 1 and not summary_failed:
         overflow: list[ContextMessage] = []
         while total > request.budget_tokens and len(messages) > 1:
             overflow.append(messages.pop(0))
             sections = assemble()
-            total = _total_tokens(sections, messages)
+            total = total_tokens(sections, messages)
         if overflow:
             try:
-                make_summary = summarizer or _deterministic_summary
-                candidate = make_summary(summary, overflow)
-                if not isinstance(candidate, str) or not candidate.strip():
-                    raise ValueError("empty summary")
-                summary = candidate.strip()
+                summary = _make_summary(summarizer, summary, overflow)
+                cursor += len(overflow)
                 summary_updated = True
                 trimmed.append("history_summarized_over_budget")
             except Exception:
                 summary_failed = True
-                trimmed.append("history_trimmed_over_budget")
+                messages = overflow + messages
+                trimmed.append("summary_failed_keep_original")
             sections = assemble()
-            total = _total_tokens(sections, messages)
+            total = total_tokens(sections, messages)
 
-    if total > request.budget_tokens and summary:
+    # 2. 压缩重复/冗长工具候选（保留稳定标识与位置映射）。
+    if total > request.budget_tokens and (tool_limit > 1 or not compact_tool):
+        tool_limit = 1
+        compact_tool = True
+        trimmed.append("tool_candidates_trimmed")
+        sections = assemble()
+        total = total_tokens(sections, messages)
+
+    # 3. 低相关证据裁剪，只保留最高相关证据且不压缩其正文。
+    if total > request.budget_tokens and len(knowledge) > 1:
+        knowledge = knowledge[:1]
+        trimmed.append("knowledge_trimmed_to_top_evidence")
+        sections = assemble()
+        total = total_tokens(sections, messages)
+
+    # 4. 摘要仅作辅助，可在预算紧张时压缩；保留最新摘要内容并降级标记。
+    if total > request.budget_tokens and summary and not summary_failed:
         while total > request.budget_tokens and summary:
             keep = max(0, len(summary) // 2)
-            summary = summary[:keep] if keep >= 8 else None
+            summary = summary[-keep:] if keep >= 8 else None
             sections = assemble()
-            total = _total_tokens(sections, messages)
+            total = total_tokens(sections, messages)
         trimmed.append("summary_compacted_to_budget")
 
-    if total > request.budget_tokens and knowledge:
-        for cap in (240, 120, 60, 24):
-            knowledge = [
-                item.model_copy(
-                    update={
-                        "content": item.content[:cap]
-                        + ("…" if len(item.content) > cap else "")
-                    }
-                )
-                for item in knowledge
-            ]
-            sections = assemble()
-            total = _total_tokens(sections, messages)
-            if total <= request.budget_tokens:
-                break
-        trimmed.append("evidence_content_compacted")
+    # 5. 保护项（当前输入、约束/待确认、最高相关证据）不截断；仍超预算时如实标记。
+    over_budget = total > request.budget_tokens
+    if over_budget:
+        trimmed.append("protected_over_budget")
+    sections = assemble()
+    total = total_tokens(sections, messages)
 
-    # 最后兜底：优先保护当前输入、约束、证据与待确认信息；仅裁剪超长输入尾部。
-    if total > request.budget_tokens and messages:
-        last = messages[-1]
-        if len(last.content) > 20:
-            allowed = max(10, len(last.content) // 2)
-            while total > request.budget_tokens and allowed >= 10:
-                shortened = last.content[:allowed] + "…"
-                messages[-1] = ContextMessage(role=last.role, content=shortened)
-                request = request.model_copy(update={"input_text": shortened})
-                sections = assemble()
-                total = _total_tokens(sections, messages)
-                allowed //= 2
-            trimmed.append("input_truncated_last_resort")
-            total = _total_tokens(sections, messages)
-
-    recent_turns = len(_split_turns(messages))
+    recent_turns = len(split_turns(messages))
+    unique_trimmed = list(dict.fromkeys(trimmed))
     return ContextBundle(
         sections=sections,
         messages=messages,
         summary=summary,
         summary_updated=summary_updated,
         summary_failed=summary_failed,
-        degraded=summary_failed or bool(trimmed),
+        degraded=summary_failed or bool(unique_trimmed) or over_budget,
         estimated_tokens=total,
         budget_tokens=request.budget_tokens,
         recent_turn_count=recent_turns,
-        omitted_message_count=omitted,
-        trimmed=list(dict.fromkeys(trimmed)),
+        omitted_message_count=len(original_messages) - len(messages),
+        summary_cursor=cursor,
+        over_budget=over_budget,
+        trimmed=unique_trimmed,
     )
 
 

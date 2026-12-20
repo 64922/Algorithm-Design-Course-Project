@@ -8,14 +8,16 @@ from pydantic import JsonValue
 
 from app.conversation.state_models import (
     AppliedChange,
+    ClarificationRequest,
     TrackedSlot,
     TrackingSource,
     WorkingMemory,
+    json_value,
     object_key_for,
 )
 from app.nlp.schemas import StateUpdate, UpdateTarget
 
-_PRIORITY: dict[str, int] = {
+SOURCE_PRIORITY: dict[str, int] = {
     "USER_EXPLICIT": 50,
     "CONFIRMED_PLAN": 40,
     "SESSION_REQUIREMENT": 30,
@@ -24,12 +26,12 @@ _PRIORITY: dict[str, int] = {
     "CONTEXT": 10,
     "SUMMARY": 5,
 }
-_PARSE_SOURCE: dict[str, TrackingSource] = {
+PARSE_SOURCE: dict[str, TrackingSource] = {
     "USER_EXPLICIT": "USER_EXPLICIT",
-    "CONTEXT": "SESSION_REQUIREMENT",
-    "SYSTEM_DEFAULT": "EXPLICIT_DEFAULT",
+    "CONTEXT": "CONTEXT",
+    "SYSTEM_DEFAULT": "SYSTEM_DEFAULT",
 }
-_PURE_INTENTS = frozenset(
+PURE_INTENTS = frozenset(
     {
         "QUERY_POLICY",
         "GENERAL_CHAT",
@@ -39,9 +41,9 @@ _PURE_INTENTS = frozenset(
         "ESTIMATE_FEE",
     }
 )
-_QUERY_INTENTS = frozenset({"SEARCH_TRAIN", "QUERY_TRAIN_DETAIL"})
+QUERY_INTENTS = frozenset({"SEARCH_TRAIN", "QUERY_TRAIN_DETAIL"})
 # 这些字段会建立或改变当前出行焦点；只有属性问询时视为单纯咨询。
-_FOCUS_CHANGING_FIELDS = frozenset(
+FOCUS_CHANGING_FIELDS = frozenset(
     {
         "origin",
         "destination",
@@ -60,10 +62,10 @@ _FOCUS_CHANGING_FIELDS = frozenset(
         "trip_title",
     }
 )
-_NON_FOCUS_FIELDS = frozenset(
+NON_FOCUS_FIELDS = frozenset(
     {"policy_topic", "fee_action", "requested_attributes", "order_reference"}
 )
-_MIRROR_FIELDS = frozenset(
+MIRROR_FIELDS = frozenset(
     {
         "origin",
         "destination",
@@ -80,22 +82,24 @@ _MIRROR_FIELDS = frozenset(
         "budget",
     }
 )
-_PAUSE_CUES = ("等等", "暂停", "先不", "别办")
+PAUSE_CUES = ("等等", "暂停", "先不", "别办")
 
 
-def _effective_priority(slot: TrackedSlot, current_turn: int) -> int:
-    if slot.source == "USER_EXPLICIT" and slot.turn < current_turn:
-        return _PRIORITY["SESSION_REQUIREMENT"]
-    return _PRIORITY[slot.source]
+def priority_for_source(source: TrackingSource) -> int:
+    """槽位优先级唯一来源：存储值与比较均使用同一优先级表。"""
+    return SOURCE_PRIORITY[source]
 
 
-def _source_priority(source: TrackingSource, turn: int, current_turn: int) -> int:
-    if source == "USER_EXPLICIT" and turn < current_turn:
-        return _PRIORITY["SESSION_REQUIREMENT"]
-    return _PRIORITY[source]
+def downgrade_previous_explicit(working: WorkingMemory) -> None:
+    """新轮次开始时，上一轮明示降为本会话有效要求，并同步存储优先级。"""
+    for fields in working.slots.values():
+        for slot in fields.values():
+            if slot.source == "USER_EXPLICIT":
+                slot.source = "SESSION_REQUIREMENT"
+                slot.priority = priority_for_source("SESSION_REQUIREMENT")
 
 
-def _apply_one(
+def apply_one(
     working: WorkingMemory,
     *,
     object_key: str,
@@ -108,14 +112,14 @@ def _apply_one(
     revision: int = 1,
     applied: list[AppliedChange],
 ) -> None:
-    if object_key == "GLOBAL" or field in _NON_FOCUS_FIELDS or field == "policy_topic":
+    if object_key == "GLOBAL" or field in NON_FOCUS_FIELDS or field == "policy_topic":
         return
     bucket = working.slots.setdefault(object_key, {})
     existing = bucket.get(field)
-    priority = _source_priority(source, turn, working.turn)
+    priority = priority_for_source(source)
     if source == "SUMMARY" and existing is not None:
         return
-    if existing is not None and _effective_priority(existing, working.turn) > priority:
+    if existing is not None and existing.priority > priority:
         return
     if op == "KEEP":
         applied.append(
@@ -182,13 +186,13 @@ def _apply_one(
     )
 
 
-def _effective_object_key(
+def effective_object_key(
     target: UpdateTarget, field: str, active_focus: dict[str, JsonValue]
 ) -> str:
     key = object_key_for(target)
     if (
         key == "GLOBAL"
-        and field in _FOCUS_CHANGING_FIELDS
+        and field in FOCUS_CHANGING_FIELDS
         and active_focus.get("kind") in {"PLAN", "SEARCH"}
     ):
         # 短答补槽（如“九点以后”）可能被语义解析标为 GLOBAL，按当前焦点归回计划。
@@ -196,7 +200,7 @@ def _effective_object_key(
     return key
 
 
-def _is_consultation(
+def is_consultation(
     intents: set[str],
     updates: list[StateUpdate],
     had_reference: bool,
@@ -204,20 +208,22 @@ def _is_consultation(
 ) -> bool:
     if not intents:
         return True
-    if intents <= _PURE_INTENTS:
+    if intents <= PURE_INTENTS:
         has_focus = active_focus.get("kind") in {"PLAN", "SEARCH"}
         fills_slot = has_focus and any(
-            item.field in _FOCUS_CHANGING_FIELDS for item in updates
+            item.field in FOCUS_CHANGING_FIELDS for item in updates
         )
         return not fills_slot
     if had_reference:
         return False
-    if intents <= _QUERY_INTENTS | {"QUERY_POLICY"}:
-        return not any(item.field in _FOCUS_CHANGING_FIELDS for item in updates)
+    if intents <= QUERY_INTENTS | {"QUERY_POLICY"}:
+        return not any(item.field in FOCUS_CHANGING_FIELDS for item in updates)
     return False
 
 
-def _active_focus_update(current: dict[str, JsonValue], intents: set[str]) -> dict[str, JsonValue]:
+def active_focus_update(
+    current: dict[str, JsonValue], intents: set[str]
+) -> dict[str, JsonValue]:
     if intents & {
         "PLAN_TRIP", "MODIFY_TRIP", "COMPARE_OPTIONS", "RECOMMEND_OPTION",
         "SAVE_TRIP", "COPY_TRIP", "RENAME_TRIP", "DELETE_TRIP", "LOAD_TRIP",
@@ -238,7 +244,7 @@ def _active_focus_update(current: dict[str, JsonValue], intents: set[str]) -> di
     return current
 
 
-def _parse_expiry(expires_at: str | None) -> datetime | None:
+def parse_expiry(expires_at: str | None) -> datetime | None:
     if not expires_at:
         return None
     try:
@@ -246,3 +252,89 @@ def _parse_expiry(expires_at: str | None) -> datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _op_values(update: StateUpdate) -> list[JsonValue]:
+    value = json_value(update.value)
+    return list(value) if isinstance(value, list) else [value]
+
+
+def find_same_turn_conflicts(
+    updates: list[StateUpdate],
+    active_focus: dict[str, JsonValue],
+) -> tuple[set[tuple[str, str]], list[ClarificationRequest]]:
+    """检测同一轮同一对象同一字段的 SET/ADD/REMOVE 冲突，不静默取舍。"""
+    grouped: dict[tuple[str, str], list[StateUpdate]] = {}
+    for update in updates:
+        if update.op == "KEEP":
+            continue
+        key = (effective_object_key(update.target, update.field, active_focus), update.field)
+        grouped.setdefault(key, []).append(update)
+
+    conflicted: set[tuple[str, str]] = set()
+    clarifications: list[ClarificationRequest] = []
+    for key, items in grouped.items():
+        field = key[1]
+        set_items = [item for item in items if item.op == "SET"]
+        set_values = {repr(json_value(item.value)) for item in set_items}
+        set_value: JsonValue | None = (
+            json_value(set_items[0].value) if set_items else None
+        )
+        add_values: list[JsonValue] = []
+        remove_values: list[JsonValue] = []
+        for item in items:
+            if item.op == "ADD":
+                add_values.extend(_op_values(item))
+            elif item.op == "REMOVE":
+                remove_values.extend(_op_values(item))
+        conflict: str | None = None
+        if len(set_values) > 1:
+            conflict = f"同一轮对 {field} 出现多个不同取值，请确认目标值。"
+        elif add_values and remove_values and any(
+            item in remove_values for item in add_values
+        ):
+            conflict = f"同一轮对 {field} 同时要求增加和移除同一取值，请确认目标值。"
+        elif set_items and add_values and (
+            not isinstance(set_value, list)
+            or any(item in set_value for item in add_values)
+        ):
+            conflict = f"同一轮对 {field} 同时出现设置与增加操作，请确认目标值。"
+        elif set_items and remove_values:
+            consistent_list_sequence = (
+                isinstance(set_value, list)
+                and bool(add_values)
+                and all(item in set_value for item in remove_values)
+                and any(item not in remove_values for item in add_values)
+            )
+            if not consistent_list_sequence:
+                conflict = f"同一轮对 {field} 同时出现设置与移除操作，请确认目标值。"
+        if conflict is not None:
+            conflicted.add(key)
+            clarifications.append(
+                ClarificationRequest(
+                    code="UPDATE_CONFLICT",
+                    message=conflict,
+                    fields=[field],
+                )
+            )
+    return conflicted, clarifications
+
+
+__all__ = [
+    "FOCUS_CHANGING_FIELDS",
+    "MIRROR_FIELDS",
+    "NON_FOCUS_FIELDS",
+    "PARSE_SOURCE",
+    "PAUSE_CUES",
+    "PURE_INTENTS",
+    "QUERY_INTENTS",
+    "SOURCE_PRIORITY",
+    "active_focus_update",
+    "apply_one",
+    "downgrade_previous_explicit",
+    "effective_object_key",
+    "find_same_turn_conflicts",
+    "is_consultation",
+    "parse_expiry",
+    "priority_for_source",
+]

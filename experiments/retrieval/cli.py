@@ -102,6 +102,26 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _sanitized_failure(error: BaseException) -> str:
+    """仅输出脱敏中文原因与错误码/异常类名，不暴露路径、堆栈或密钥。"""
+    if isinstance(error, QuestionValidationError):
+        return "检索实验失败：题集文件校验失败（QUESTION_VALIDATION_FAILED）"
+    if isinstance(error, KnowledgeIndexError):
+        return "检索实验失败：知识索引不可用或校验失败（KNOWLEDGE_INDEX_ERROR）"
+    if isinstance(error, RetrievalExperimentError):
+        return "检索实验失败：检索实验运行失败（RETRIEVAL_EXPERIMENT_ERROR）"
+    if isinstance(error, SQLAlchemyError):
+        return "检索实验失败：数据库访问失败（DATABASE_ERROR）"
+    if isinstance(error, OSError):
+        return "检索实验失败：所需文件或目录不可用（FILE_UNAVAILABLE）"
+    if isinstance(error, ValueError):
+        return "检索实验失败：输入参数或数据无效（INVALID_ARGUMENT）"
+    type_name = "".join(
+        char for char in type(error).__name__ if char.isalnum() or char == "_"
+    )[:64] or "UNKNOWN"
+    return f"检索实验失败：运行失败（ERROR_{type_name}）"
+
+
 def _print_summary(output_dir: Path, metrics: dict[str, Any]) -> None:
     print(
         f"检索实验完成：{metrics['question_count']} 题"
@@ -154,8 +174,8 @@ def main(
         return 1
     try:
         question_set = load_questions(args.questions)
-    except QuestionValidationError as error:
-        print(f"检索实验失败：{error}", file=sys.stderr)
+    except Exception as error:
+        print(_sanitized_failure(error), file=sys.stderr)
         return 1
     try:
         if encoder is None or reranker is None:
@@ -184,14 +204,8 @@ def main(
             results=payload["results"],
             artifact_path=args.artifact_path,
         )
-    except (
-        RetrievalExperimentError,
-        KnowledgeIndexError,
-        QuestionValidationError,
-        SQLAlchemyError,
-        ValueError,
-    ) as error:
-        print(f"检索实验失败：{error}", file=sys.stderr)
+    except Exception as error:
+        print(_sanitized_failure(error), file=sys.stderr)
         return 1
     _print_summary(args.output_dir, payload["metrics"])
     return 0

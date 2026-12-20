@@ -39,6 +39,7 @@ from app.agent.tool_planner import DeterministicToolPlanner, TaskPlanner
 from app.agent.tool_registry import ToolRegistry, create_tool_registry
 from app.agent.tool_scheduler import ToolScheduler
 from app.agent.tool_stage import execute_tool_stage
+from app.agent.tool_state_records import ToolStateRecords
 from app.conversation.context_builder import render_context_sections
 from app.database.session import Database
 from app.nlp.schemas import ParseResult
@@ -236,6 +237,8 @@ class RunManager:
         usage: TokenUsage | None = None
         semantic_result: ParseResult | None = None
         summary_update: str | None = None
+        summary_cursor: int | None = None
+        tool_records: ToolStateRecords | None = None
         try:
             context = repository.load_context(self.database, run_id)
             if context is None:
@@ -284,14 +287,24 @@ class RunManager:
                     if tool_stage.cancelled or state.cancel_event.is_set():
                         cancelled = True
                     else:
+                        if (
+                            tool_stage.display_collections
+                            or tool_stage.pending_operations
+                        ):
+                            tool_records = ToolStateRecords(
+                                display_collections=tool_stage.display_collections,
+                                pending_operations=tool_stage.pending_operations,
+                            )
                         bundle = build_context_bundle(
                             self.database,
                             context,
                             semantic_result,
                             tool_stage.knowledge_items,
+                            tool_records=tool_records,
                         )
                         if bundle.summary_updated:
                             summary_update = bundle.summary
+                        summary_cursor = bundle.summary_cursor
                         context_prefix = render_context_sections(bundle)
                         messages = [
                             ChatMessage(
@@ -378,6 +391,8 @@ class RunManager:
                     status="COMPLETED",
                     semantic_result=semantic_result,
                     summary_update=summary_update,
+                    tool_records=tool_records,
+                    summary_cursor=summary_cursor,
                 )
                 payload = {"status": "COMPLETED"}
                 if assistant_final_id is not None:
@@ -442,6 +457,8 @@ class RunManager:
         status: str,
         semantic_result: ParseResult | None = None,
         summary_update: str | None = None,
+        tool_records: ToolStateRecords | None = None,
+        summary_cursor: int | None = None,
     ) -> str | None:
         if not content.strip():
             return None
@@ -460,6 +477,8 @@ class RunManager:
             parse_result=semantic_result,
             track_state=status == "COMPLETED",
             summary_update=summary_update if status == "COMPLETED" else None,
+            tool_records=tool_records if status == "COMPLETED" else None,
+            summary_cursor=summary_cursor if status == "COMPLETED" else None,
         )
         if persisted_id is None:
             raise RunGone()

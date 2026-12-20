@@ -364,12 +364,37 @@ def test_over_12_turns_rolls_early_messages_into_persisted_summary(
         state = _detail_state(client, conversation_id)
         assert state["summary"] is not None
         assert "之前问题1" in state["summary"]
+        assert (
+            SessionMemory.model_validate(state["focus"]["session_memory"])
+            .summarized_message_count
+            == 4
+        )
         sent = model.calls[0]
         assert "会话滚动摘要" in sent[0].content
         chat_messages = [(item.role, item.content) for item in sent[1:]]
         assert len(chat_messages) == 23
         assert chat_messages[0][1] == "之前问题3"
         assert chat_messages[-1] == ("user", "第14轮新问题")
+
+        follow = post_message(
+            client, conversation_id, "第15轮新问题", client_message_id="m15"
+        )
+        assert wait_for_run(client, follow["run_id"])["status"] == "COMPLETED"
+        state15 = _detail_state(client, conversation_id)
+        assert state15["summary"] is not None
+        assert state15["summary"].count("之前问题1") == 1
+        assert state15["summary"].count("之前问题2") == 1
+        assert "之前问题3" in state15["summary"]
+        assert (
+            SessionMemory.model_validate(state15["focus"]["session_memory"])
+            .summarized_message_count
+            == 6
+        )
+        sent15 = model.calls[1]
+        chat_messages15 = [(item.role, item.content) for item in sent15[1:]]
+        assert len(chat_messages15) == 23
+        assert chat_messages15[0][1] == "之前问题4"
+        assert chat_messages15[-1] == ("user", "第15轮新问题")
 
 
 def test_bound_saved_plan_populates_trip_source_and_confirms_plan_facts(

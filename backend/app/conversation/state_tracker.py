@@ -26,21 +26,23 @@ from app.conversation.state_models import (
     TrackedSlot,
     TrackingOutcome,
     WorkingMemory,
+    json_value,
     object_key_for,
     parse_session_memory,
     parse_working_memory,
 )
-from app.conversation.state_models import json_value as _json_value
 from app.conversation.state_updates import (
-    _MIRROR_FIELDS,
-    _PARSE_SOURCE,
-    _PAUSE_CUES,
-    _PURE_INTENTS,
-    _active_focus_update,
-    _apply_one,
-    _effective_object_key,
-    _is_consultation,
-    _parse_expiry,
+    MIRROR_FIELDS,
+    PARSE_SOURCE,
+    PAUSE_CUES,
+    PURE_INTENTS,
+    active_focus_update,
+    apply_one,
+    downgrade_previous_explicit,
+    effective_object_key,
+    find_same_turn_conflicts,
+    is_consultation,
+    parse_expiry,
 )
 from app.nlp.schemas import ParseResult
 
@@ -87,7 +89,7 @@ def evolve_conversation_state(
         if (
             item.op == "REFERENCE"
             and item.field == "trip_reference"
-            and str(_json_value(item.value)).strip().upper() == "CURRENT"
+            and str(json_value(item.value)).strip().upper() == "CURRENT"
         ):
             reference = working.active_focus.get("reference")
             target_plan = (
@@ -103,7 +105,7 @@ def evolve_conversation_state(
     reference_updates = [item for item in raw_updates if item.op == "REFERENCE"]
     other_updates = [item for item in raw_updates if item.op != "REFERENCE"]
 
-    consultations = _is_consultation(
+    consultations = is_consultation(
         intents, raw_updates, bool(reference_updates), working.active_focus
     )
     if consultations:
@@ -146,30 +148,14 @@ def evolve_conversation_state(
     new_working.pending_clarifications = []
     new_working.turn = working.turn + 1
     turn = new_working.turn
+    downgrade_previous_explicit(new_working)
     applied: list[AppliedChange] = []
 
-    # 检测同一轮同一对象同一字段的冲突 SET，不静默取舍。
-    set_values: dict[tuple[str, str], JsonValue] = {}
-    conflicted: set[tuple[str, str]] = set()
-    for update in other_updates:
-        if update.op != "SET":
-            continue
-        key = (
-            _effective_object_key(update.target, update.field, working.active_focus),
-            update.field,
-        )
-        value = _json_value(update.value)
-        if key in set_values and set_values[key] != value:
-            conflicted.add(key)
-            clarifications.append(
-                ClarificationRequest(
-                    code="UPDATE_CONFLICT",
-                    message=f"同一轮对 {update.field} 出现多个不同取值，请确认目标值。",
-                    fields=[update.field],
-                )
-            )
-        else:
-            set_values[key] = value
+    # 检测同一轮同一对象同一字段的 SET/ADD/REMOVE 冲突，不静默取舍。
+    conflicted, conflict_clarifications = find_same_turn_conflicts(
+        other_updates, new_working.active_focus
+    )
+    clarifications.extend(conflict_clarifications)
     if clarifications:
         clarified = working.model_copy(deep=True)
         clarified.pending_clarifications = list(clarifications)
@@ -188,38 +174,38 @@ def evolve_conversation_state(
 
     # 结构化来源：确认计划、明示默认、摘要（最低，永不覆盖事实）。
     for field, value in (confirmed_plan or {}).items():
-        _apply_one(
+        apply_one(
             new_working, object_key="PLAN", field=field, op="SET",
-            value=_json_value(value), source="CONFIRMED_PLAN", turn=turn,
+            value=json_value(value), source="CONFIRMED_PLAN", turn=turn,
             applied=applied,
         )
     for field, value in (explicit_defaults or {}).items():
-        _apply_one(
+        apply_one(
             new_working, object_key="PLAN", field=field, op="SET",
-            value=_json_value(value), source="EXPLICIT_DEFAULT", turn=turn,
+            value=json_value(value), source="EXPLICIT_DEFAULT", turn=turn,
             applied=applied,
         )
     for field, value in (summary_facts or {}).items():
-        _apply_one(
+        apply_one(
             new_working, object_key="PLAN", field=field, op="SET",
-            value=_json_value(value), source="SUMMARY", turn=turn,
+            value=json_value(value), source="SUMMARY", turn=turn,
             applied=applied,
         )
 
     for update in other_updates:
         key = (
-            _effective_object_key(update.target, update.field, working.active_focus),
+            effective_object_key(update.target, update.field, new_working.active_focus),
             update.field,
         )
         if key in conflicted:
             continue
-        source = _PARSE_SOURCE.get(update.source, "USER_EXPLICIT")
-        _apply_one(
+        source = PARSE_SOURCE.get(update.source, "USER_EXPLICIT")
+        apply_one(
             new_working,
             object_key=key[0],
             field=update.field,
             op=update.op,
-            value=_json_value(update.value),
+            value=json_value(update.value),
             source=source,
             turn=turn,
             raw_text=update.raw_text,
@@ -232,7 +218,7 @@ def evolve_conversation_state(
         new_working.reference_bindings.append(binding)
         if len(new_working.reference_bindings) > 32:
             new_working.reference_bindings = new_working.reference_bindings[-32:]
-        _apply_one(
+        apply_one(
             new_working, object_key=binding.object_key, field=binding.field,
             op="REFERENCE", value=binding.stable_id, source="USER_EXPLICIT",
             turn=turn, applied=applied,
@@ -245,9 +231,9 @@ def evolve_conversation_state(
             new_working.revalidation_required.append(binding)
     stale_bindings = [item for item in resolved_bindings if item.stale]
 
-    new_working.active_focus = _active_focus_update(new_working.active_focus, intents)
+    new_working.active_focus = active_focus_update(new_working.active_focus, intents)
     if parse_result.applied:
-        if intents <= _PURE_INTENTS and other_updates:
+        if intents <= PURE_INTENTS and other_updates:
             updated_fields = {item.field for item in other_updates}
             new_working.missing_fields = [
                 field for field in working.missing_fields if field not in updated_fields
@@ -263,11 +249,11 @@ def evolve_conversation_state(
 
     if new_working.pending_operation is not None:
         pending = new_working.pending_operation
-        expiry = _parse_expiry(pending.expires_at)
+        expiry = parse_expiry(pending.expires_at)
         if pending.status == "PENDING" and expiry is not None and current_now > expiry:
             pending.status = "EXPIRED"
         if "CANCEL" in intents and pending.status in {"PENDING", "PAUSED"}:
-            is_pause = any(cue in parse_result.raw_text for cue in _PAUSE_CUES)
+            is_pause = any(cue in parse_result.raw_text for cue in PAUSE_CUES)
             pending.status = "PAUSED" if is_pause else "CANCELLED"
         # CONFIRM / RESUME_TASK 只记录意图，绝不自动确认或重放写操作。
         pending.confirmed = False
@@ -279,7 +265,7 @@ def evolve_conversation_state(
 
     new_slots = dict(slots)
     for field, slot in new_working.slots.get("PLAN", {}).items():
-        if field in _MIRROR_FIELDS:
+        if field in MIRROR_FIELDS:
             new_slots[field] = slot.value
     for change in applied:
         if change.op == "REMOVE" and change.object_key == "PLAN" and change.field in new_slots:

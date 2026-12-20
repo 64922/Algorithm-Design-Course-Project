@@ -7,6 +7,7 @@ import logging
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent import repository
+from app.agent.tool_state_records import ToolStateRecords, apply_tool_records
 from app.conversation.context_builder import (
     ContextBundle,
     ContextMessage,
@@ -26,6 +27,7 @@ def build_context_bundle(
     context: repository.RunContext,
     semantic_result: ParseResult | None,
     knowledge_items: tuple[KnowledgeEvidence, ...],
+    tool_records: ToolStateRecords | None = None,
 ) -> ContextBundle:
     try:
         snapshot = repository.load_state_snapshot(
@@ -49,6 +51,10 @@ def build_context_bundle(
         parse_result=semantic_result,
         confirmed_plan=confirmed_facts or None,
     )
+    working = evolution.outcome.working_memory
+    session = evolution.outcome.session_memory
+    if tool_records is not None:
+        working, session = apply_tool_records(working, session, tool_records)
     intents = (
         [item.value for item in semantic_result.business_intents]
         if semantic_result is not None
@@ -62,8 +68,8 @@ def build_context_bundle(
     request = ContextRequest(
         input_text=context.messages[-1].content if context.messages else "",
         messages=messages,
-        working_memory=evolution.outcome.working_memory,
-        session_memory=evolution.outcome.session_memory,
+        working_memory=working,
+        session_memory=session,
         summary=snapshot.summary,
         intents=intents,
         requested_attributes=(

@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from experiments.planning import recommendation_experiment  # noqa: E402
 from experiments.planning.experiment import run_experiment  # noqa: E402
 from experiments.planning.recommendation_experiment import (  # noqa: E402
     build_recommendation_scenarios,
@@ -126,3 +127,28 @@ def test_recommendation_fixed_samples_cover_acceptance_numbers_and_boundaries() 
         ensure_ascii=False,
         sort_keys=True,
     )
+
+
+def test_recommendation_experiment_without_cases_does_not_report_fake_full_agreement(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(recommendation_experiment, "build_scenarios", lambda: [])
+    monkeypatch.setattr(
+        recommendation_experiment, "build_recommendation_scenarios", lambda: []
+    )
+    result = recommendation_experiment.run_recommendation_experiment()
+    agreement = result["agreement"]
+    assert agreement["case_count"] == 0
+    assert agreement["scenario_count"] == 0
+    assert agreement["fixed_count"] == 0
+    assert agreement["primary_agreement_rate"] is None
+    assert agreement["recommended_set_agreement_rate"] is None
+    assert agreement["status_agreement_rate"] is None
+    assert agreement["score_agreement_rate"] is None
+    assert agreement["mismatch_scenarios"] == []
+    assert result["validation"] == {
+        "p2_primary_matches_p0": False,
+        "p2_recommended_set_matches_p0": False,
+        "p2_status_matches_p0": False,
+        "p2_scores_match_p0": False,
+    }

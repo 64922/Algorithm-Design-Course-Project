@@ -1,9 +1,13 @@
 from __future__ import annotations
 
-from datetime import timedelta
 from fractions import Fraction
 
 from app.core.time import SHANGHAI_TZ
+from app.planning.checks import (
+    violates_arrival_before,
+    violates_departure_after,
+    violates_min_stay,
+)
 from app.planning.enums import ConditionKind
 from app.planning.schemas import (
     ConditionMatch,
@@ -45,7 +49,7 @@ def time_match_detail(
         last = option_segment.legs[-1].service_snapshot
         constraints = plan_segment.constraints
         if constraints.departure_after is not None:
-            matched = first.departure_at >= constraints.departure_after
+            matched = not violates_departure_after(first.departure_at, constraints)
             actual = first.departure_at.astimezone(SHANGHAI_TZ).isoformat()
             requirement = constraints.departure_after.astimezone(SHANGHAI_TZ).isoformat()
             detail = f"段 {plan_segment.position} 出发 {actual}，要求不早于 {requirement}"
@@ -60,7 +64,7 @@ def time_match_detail(
                 )
             )
         if constraints.arrival_before is not None:
-            matched = last.arrival_at <= constraints.arrival_before
+            matched = not violates_arrival_before(last.arrival_at, constraints)
             actual = last.arrival_at.astimezone(SHANGHAI_TZ).isoformat()
             requirement = constraints.arrival_before.astimezone(SHANGHAI_TZ).isoformat()
             detail = f"段 {plan_segment.position} 到达 {actual}，要求不晚于 {requirement}"
@@ -82,8 +86,8 @@ def time_match_detail(
             stay_minutes = int(
                 (first.departure_at - previous_arrival).total_seconds() // 60
             )
-            matched = first.departure_at >= (
-                previous_arrival + timedelta(minutes=previous_min_stay)
+            matched = not violates_min_stay(
+                previous_arrival, first.departure_at, previous_min_stay
             )
             detail = (
                 f"段 {previous_position} 后停留 {stay_minutes} 分钟，"

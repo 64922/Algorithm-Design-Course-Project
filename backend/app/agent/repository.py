@@ -10,10 +10,11 @@ from sqlalchemy import literal_column, select
 from sqlalchemy.orm import Session
 
 from app.agent.model import ChatMessage
+from app.agent.tool_state_records import ToolStateRecords, apply_tool_records_to_focus
 from app.conversation.context_builder import TripContext
 from app.conversation.models import AgentRun, Conversation, ConversationState, Message
 from app.conversation.state import update_conversation_state
-from app.conversation.state_models import json_value
+from app.conversation.state_models import json_value, parse_session_memory
 from app.conversation.state_tracker import evolve_conversation_state
 from app.core.time import to_utc, utc_now
 from app.database.session import Database
@@ -279,13 +280,15 @@ def _save_semantic_focus(
     parse_result: ParseResult | None = None,
     track_state: bool = True,
     summary_update: str | None = None,
+    tool_records: ToolStateRecords | None = None,
+    summary_cursor: int | None = None,
 ) -> None:
     row = session.scalar(
         select(ConversationState).where(ConversationState.conversation_id == conversation_id)
     )
     if row is None:
         return
-    focus = dict(row.focus or {})
+    focus: dict[str, object] = dict(row.focus or {})
     slots = dict(row.slots or {})
     summary = row.summary
     result_refs = [
@@ -310,11 +313,25 @@ def _save_semantic_focus(
         result_refs = list(evolution.result_refs)
     elif summary_update is not None:
         summary = summary_update
-    focus["last_semantic_parse"] = semantic_snapshot
+    focus_raw: dict[str, object] = focus
+    if tool_records is not None:
+        focus_raw = apply_tool_records_to_focus(focus_raw, tool_records)
+    if summary_cursor is not None:
+        current_session = parse_session_memory(focus_raw)
+        if (
+            current_session.summarized_message_count != summary_cursor
+            or summary_cursor > 0
+            or "session_memory" in focus_raw
+        ):
+            updated_session = current_session.model_copy(
+                update={"summarized_message_count": max(0, summary_cursor)}
+            )
+            focus_raw["session_memory"] = updated_session.model_dump(mode="json")
+    focus_raw["last_semantic_parse"] = semantic_snapshot
     update_conversation_state(
         session,
         conversation_id,
-        focus=focus,
+        focus=focus_raw,
         slots=slots,
         summary=summary,
         result_refs=result_refs,
@@ -332,6 +349,8 @@ def persist_assistant_message(
     parse_result: ParseResult | None = None,
     track_state: bool = True,
     summary_update: str | None = None,
+    tool_records: ToolStateRecords | None = None,
+    summary_cursor: int | None = None,
 ) -> uuid.UUID | None:
     if not content.strip():
         return None
@@ -359,6 +378,8 @@ def persist_assistant_message(
                     parse_result=parse_result,
                     track_state=track_state,
                     summary_update=summary_update,
+                    tool_records=tool_records,
+                    summary_cursor=summary_cursor,
                 )
             return existing.id
         message = Message(
@@ -385,6 +406,8 @@ def persist_assistant_message(
                 parse_result=parse_result,
                 track_state=track_state,
                 summary_update=summary_update,
+                tool_records=tool_records,
+                summary_cursor=summary_cursor,
             )
         return message.id
 

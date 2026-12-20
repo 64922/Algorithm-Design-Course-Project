@@ -78,29 +78,48 @@ def resolve_reference_update(
 ) -> tuple[ReferenceBinding | None, ClarificationRequest | None]:
     raw_value = str(json_value(update.value)).strip()
     object_key = object_key_for(update.target)
+    if update.field == "trip_reference":
+        # 计划引用绝不绑定候选展示：无已绑定计划/焦点时先澄清，不写入猜测绑定。
+        return None, ClarificationRequest(
+            code="REFERENCE_NOT_FOUND",
+            message="当前没有可引用的已绑定计划，请先选择或规划行程。",
+            fields=[update.field],
+        )
     if raw_value.upper() == "CURRENT":
-        pool = collections
-        if session.active_collection_id is not None:
-            active = [
-                item for item in collections if item.result_set_id == session.active_collection_id
-            ]
-            if active:
-                pool = active
-        if not pool:
+        kind = _kind_filter(update.field, collections)
+        current_resolution = resolve_display_reference(
+            collections,
+            position=1,
+            kind=kind,
+            active_collection_id=session.active_collection_id,
+            now=now,
+        )
+        if (
+            current_resolution.status != "RESOLVED"
+            or current_resolution.reference is None
+        ):
+            code = (
+                "REFERENCE_AMBIGUOUS"
+                if current_resolution.status == "AMBIGUOUS" or not collections
+                else "REFERENCE_NOT_FOUND"
+            )
             return None, ClarificationRequest(
-                code="REFERENCE_AMBIGUOUS",
-                message="当前没有可引用的候选展示，请先查询候选方案。",
+                code=code,
+                message=current_resolution.message or "无法唯一确定当前候选展示。",
                 fields=[update.field],
             )
-        latest = max(pool, key=lambda item: item.display_version)
+        current_ref = current_resolution.reference
         binding = ReferenceBinding(
             field=update.field,
             object_key=object_key,
-            collection_id=latest.result_set_id,
-            display_version=latest.display_version,
-            position=1,
-            stable_id=latest.items[0].stable_id,
-            kind=latest.kind,
+            collection_id=current_ref.collection_id,
+            display_version=current_ref.display_version,
+            position=current_ref.position,
+            stable_id=current_ref.stable_id,
+            kind=current_ref.kind,
+            stale=current_resolution.stale,
+            requires_revalidation=current_resolution.requires_revalidation,
+            revalidation_tool=current_resolution.revalidation_tool,
         )
         return binding, None
     try:
