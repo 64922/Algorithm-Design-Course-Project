@@ -114,3 +114,59 @@ GPU 或外部网络；覆盖标签索引冻结、动作映射、未知动作单�
 
 模型输入只通过 `build_model_input(record)` 取当前 `utterance` 与此前可见 `history`；
 不包含当前轮系统回复、未来消息、`belief_state`、目标描述、原始动作或任何标签。
+
+## E0 传统 NLP 基线（Issue #8）
+
+E0 仅使用当前句 `utterance`（通过 `build_model_input(record)["utterance"]`）：意图采用
+字符级 TF-IDF + 8 个独立二分类逻辑回归（one-vs-rest，逐标签概率与阈值）；槽位采用受控
+基础领域词表 + 训练集实体观测词 + 日期正则的词典/规则抽取（最长匹配、不重叠、原文半开
+区间 `[start, end)`），再编码为冻结 11 类字符 BIO。仅 train 拟合，dev 选择候选与阈值，
+test 在模型/词典/阈值冻结后加载并一次性评估；全程离线，不调用 DeepSeek 或外部 API。
+
+### E0 运行命令
+
+```powershell
+# 先准备 railmind 环境与 data/processed/risawoz（见上文 #7 复现命令），再在仓库根运行：
+python experiments/nlp/run_e0.py `
+  --processed-dir data/processed/risawoz `
+  --output-dir artifacts/experiments/nlp/e0 `
+  --seed 20261220 `
+  --report docs/nlp-e0-baseline.md
+```
+
+不传 `--report` 时只写产物；`--project-root` 用于计算统一记录中的相对 `artifact_path`
+（默认仓库根）。真实结果报告见 `docs/nlp-e0-baseline.md`。
+
+### E0 产物结构（默认 `artifacts/experiments/nlp/e0/`，已被 `.gitignore` 忽略）
+
+| 文件 | 内容 |
+| --- | --- |
+| `experiment_run.json` | 统一实验记录，字段与 `docs/database.md` 的 `experiment_runs` 对齐：`experiment_group`、`config`、`metrics`、`artifact_path`（相对路径）、`created_at`，以及 `experiment_id`、`name`、`schema_version`、`artifact_files`、`status` |
+| `config.json` | 完整配置：固定种子、模型/词典版本、候选网格、选中超参与阈值、输入纪律、分组规则、延迟口径、数据版本/哈希、环境信息 |
+| `dev_selection.json` | dev 候选比较、每标签阈值选择过程与依据（不读取 test） |
+| `model.joblib` | 冻结的意图模型（TF-IDF + 逐标签逻辑回归 + 阈值）与槽位抽取器/词典 |
+| `lexicon.json` | 槽位词典版本、基础词表、训练集观测词、编译词表、日期正则与哈希 |
+| `metrics.json` | 测试集主指标（意图宏 F1、集合完全匹配率、严格实体 micro/macro F1、延迟、样本数、分组、错误摘要） |
+| `dev_metrics.json` | dev 指标与 dev 错误摘要（辅助复核选参依据） |
+| `predictions_dev.jsonl` / `predictions_test.jsonl` | 逐样本 gold/predicted 意图、8 类概率与阈值、实体半开区间、BIO 序列、分组、`intent_loss_mask` 标记 |
+| `error_cases.jsonl` / `error_cases_dev.jsonl` | 逐样本失败案例：意图漏标/多标、槽位类别/边界/漏提/多提及配对详情 |
+
+统一读取/校验接口在 `experiments/experiment_artifacts.py`：
+`validate_experiment_run(record)`、`read_experiment_run(path_or_dir)`、
+`read_experiment_runs(root)`、`write_experiment_run(directory, record)`；
+后续实验室（#32）可按该 schema 读取产物，不启动训练。
+
+### E0 错误指标口径要点
+
+- 意图：只评估未屏蔽样本（`intent_loss_mask=false`）；宏平均 F1 对冻结 8 类取均值，集合
+  完全匹配要求 8 维预测与 gold 全等。报告单列因屏蔽排除的样本数。
+- 槽位：类别与原文半开区间 `[start, end)` 同时完全一致才算命中；主口径为 micro F1，
+  同时给出 5 类 macro F1、逐类型与 TP/FP/FN 分解；全 O 为合法序列。
+- 分组：`short_answer`（去空白后字符数 ≤ 6）、`multi_attribute`（同轮至少两个不同火车
+  Request 属性，来源为当前轮原始 `user_actions`）、`reference`（当前句命中固定指示/代词
+  线索列表）；规则固定且可复现，不根据测试结果反选样本。预测路径只接收当前句文本
+  （`predict_utterances`），不读取标签、用户动作或分组元数据；分组仅在冻结预测完成后的
+  评估元数据装配与报告阶段计算，不参与特征、训练、选模、阈值或样本筛选，也不删选样本。
+  自动化测试验证修改测试标签或分组真值后模型、阈值、预测与分组外指标不变。
+- 延迟：预热后单样本推理计时（TF-IDF 变换 + 8 个逻辑回归 + 阈值 + 槽位抽取），不含模型
+  加载、数据读取、指标计算与产物写出；报告给出均值/P50/P95/总耗时及测量边界。

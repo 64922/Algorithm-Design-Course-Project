@@ -25,7 +25,10 @@ import {routes,type Route} from './services/routes'
 import {History,seeds,type Entry} from './History'
 import {Voice} from './Voice'
 import {Inspiration} from './Inspiration'
+import {isFormalRuntime} from './services/conversations'
+import {useConversationHistory} from './services/conversationHistory'
 
+const formal=isFormalRuntime()
 const studio=Number(location.pathname.match(/Studio-([234])[.]html$/)?.[1]??0)
 const nav=['智能出行','我的行程','订单中心','铁路知识','算法实验室']
 const icons=[MessagesSquare,MapPinned,Tickets,BookOpen,FlaskConical]
@@ -104,7 +107,7 @@ function App(){
    I(n===1?'好，帮我比较武汉到上海的三套方案。':n===6&&reason===5?'周末去重庆':'')
    if(n===2||n===4)begin(n===2)
  }
- useEffect(()=>{if(studio)P(studio);if(entry)launchLibrary(0);if(layout)launchCompare(0,0);if(initialScene)launch(initialScene);if(planScene)launchPlan(sample(planScene-1))},[])
+ useEffect(()=>{if(studio)P(studio);if(entry)launchLibrary(0);if(layout)launchCompare(0,0);if(initialScene)launch(initialScene);if(planScene)launchPlan(sample(planScene-1));if(formal)void loadHistory()},[])
  function revise(index:number,q:string,action:'edit'|'retry'|'regenerate'){
    if(running)return
    const old=turns[index]
@@ -130,8 +133,37 @@ function App(){
    if(!layout){compare.clearSelection();compare.expand(false);compare.scores(false);compare.details(true)}
  },[active])
  const [editing,setEditing]=useState<Entry>()
- const [hist,Y]=useState<Entry[]>(seeds)
  const sequence=useRef(0)
+ const {hist,setHist:Y,histStatus,searchHits,setSearchHits,loadHistory,persistMessage,runSearch,openServerConversation,serverIdFor,entryForSearch,deleteServerEntry,renameServerEntry}=useConversationHistory(formal,sequence,{
+   notify:message=>F(message),
+   rememberCurrent:()=>remember(),
+   onOpenRestored:(entry,restored)=>{
+     setActive(entry.key)
+     show({turns:restored,context:empty})
+     P(0);D('');Q('');I('');C(-1)
+   },
+ })
+ async function confirmEdit(){
+   if(!editing)return
+   const name=search.trim()
+   if(dialog==='删除'){
+     if(formal&&serverIdFor(editing)){
+       if(await deleteServerEntry(editing,active,fresh))D('')
+     }else{
+       if(active===editing.key)fresh()
+       Y(old=>old.filter(x=>x.key!==editing.key))
+       D('')
+     }
+     return
+   }
+   if(!name)return
+   if(formal&&serverIdFor(editing)){
+     if(await renameServerEntry(editing,name))D('')
+   }else{
+     Y(old=>old.map(x=>x.key===editing.key?{...x,title:name}:x))
+     D('')
+   }
+ }
  const route=current??routes[0],{from,to,stations,options,back}=route
  const first=stations[0],final=stations.at(-1)!
  const isSaved=saved.some(p=>p.route===route&&p.id===id&&p.num===num)
@@ -150,6 +182,7 @@ function App(){
  function openEntry(e:Entry){
    pendingOrder.current=undefined;readSource(0);setScene(0)
    if(e.key===active){P(0);if(current||trip)H(1);D('');return}
+   if(formal&&!e.turns){void openServerConversation(e);return}
    if(!e.turns){send(e.q,true,undefined,undefined,e.key);return}
    remember();setActive(e.key);setTrip(e.trip);setCurrent(e.route);setVoice(false)
    T(e.turns);S(e.id??0);N(e.num??2);H(e.mode??0);P(0);D('');C(-1);I(e.draft??'')
@@ -175,7 +208,13 @@ function App(){
      const next=key??++sequence.current
      setActive(next)
      const r=b.context.route
-     if(!key)Y(old=>[{key:next,title:r?r.from+'至'+r.to+'周末旅行':q,group:'今天',q},...old])
+     if(formal){
+       const entryKey=key??next
+       if(!key)Y(old=>[{key:next,title:'新对话',group:'今天',q,updatedAt:new Date().toISOString()},...old])
+       persistMessage(entryKey,q)
+     }else if(!key)Y(old=>[{key:next,title:r?r.from+'至'+r.to+'周末旅行':q,group:'今天',q},...old])
+   }else if(formal){
+     persistMessage(active,q)
    }
    // 只有当前输入框直接提交的确认可以生成订单，历史分支和重新生成只恢复视图。
    const reply=b.turns.at(-1)!
@@ -273,10 +312,10 @@ function App(){
  <nav>
  <div className="brand"><button aria-label="切换侧栏" onClick={()=>reading?readSource(0):mode?H(0):M(!mini)}><Mark/><strong>RailMind</strong></button><button aria-label="折叠侧栏" onClick={()=>M(true)}><PanelLeft/></button></div>
  <button className="new" title="新建对话" onClick={fresh}><SquarePen/><span>新建对话</span></button>
- <button title="搜索会话" onClick={()=>{Q('');D('搜索会话')}}><Search/><span>搜索会话</span></button>
+ <button title="搜索会话" onClick={()=>{Q('');if(formal){setSearchHits(null);void runSearch('')}D('搜索会话')}}><Search/><span>搜索会话</span></button>
  <hr/>
  {nav.map((n,i)=>{const Icon=icons[i];return <button key={n} title={n} className={(page===i?'active ':'')+(i===4?'lab':'')} onClick={()=>{P(i);H(0);setVoice(false);readSource(0);setScene(0)}}><Icon/><span>{n}</span></button>})}
- <History entries={hist} active={active} open={openEntry} edit={(e,a)=>{setEditing(e);Q(e.title);D(a)}}/>
+ <History entries={hist} active={active} open={openEntry} edit={(e,a)=>{setEditing(e);Q(e.title);D(a)}} status={formal?histStatus:undefined}/>
  <button className="info" title="关于 RailMind" onClick={()=>D('关于 RailMind')}><Info/><span>关于 RailMind</span></button>
  </nav>
  <main>
@@ -315,16 +354,15 @@ function App(){
  {library.edit&&<LibraryDialog key={library.edit.kind} l={library} active={active} notice={F}/>}
  {toast&&<div role="status">{toast}</div>}
  <Dialog.Root open={!!dialog} onOpenChange={open=>{if(!open)D('')}}><Dialog.Portal><Dialog.Overlay className="overlay"/><Dialog.Content className="modal" aria-describedby={undefined}><Dialog.Title>{dialog}</Dialog.Title><Dialog.Close aria-label="关闭"><X/></Dialog.Close>
- {dialog==='搜索会话'?<><input autoFocus placeholder="搜索最近对话" value={search} onChange={e=>Q(e.target.value)}/>{links(search).length?links(search):'没有匹配的对话'}</>:editing&&(dialog==='重命名'||dialog==='删除')?<form onSubmit={e=>{
+ {dialog==='搜索会话'?<><input autoFocus placeholder="搜索最近对话" value={search} onChange={e=>{const value=e.target.value;Q(value);if(formal)void runSearch(value)}}/>{formal?(searchHits===null?'搜索中…':searchHits.length?searchHits.map(item=>{
+   const hit=entryForSearch(item)
+   return <button key={item.id} className="history" onClick={()=>openEntry(hit)}>{hit.title}</button>
+ }):'没有匹配的对话'):(links(search).length?links(search):'没有匹配的对话')}</>:editing&&(dialog==='重命名'||dialog==='删除')?<form onSubmit={e=>{
    e.preventDefault()
-   if(dialog==='删除'){
-     if(active===editing.key)fresh()
-     Y(old=>old.filter(x=>x.key!==editing.key))
-   }else if(search.trim())Y(old=>old.map(x=>x.key===editing.key?{...x,title:search.trim()}:x))
-   D('')
+   if(dialog==='删除'||search.trim())void confirmEdit()
  }}>
- {dialog==='重命名'?<input autoFocus aria-label="会话名称" maxLength={60} value={search} onChange={e=>Q(e.target.value)}/>:<p>删除「{editing.title}」？本次打开期间无法恢复。</p>}
- <button className="primary" disabled={!search.trim()}>确认{dialog}</button></form>:<><p>线路手册 · 在「我的行程」查看城市影集。点击新建对话回到首页。</p><p>可试用六条精选路线往返、对比方案、修改人数、学生票咨询。数据仅保留在当前页面，尚未连接后端。</p></>}
+ {dialog==='重命名'?<input autoFocus aria-label="会话名称" maxLength={60} value={search} onChange={e=>Q(e.target.value)}/>:<p>{formal?`删除「${editing.title}」？删除后无法恢复，会话消息与执行记录将一并清理。`:`删除「${editing.title}」？本次打开期间无法恢复。`}</p>}
+ <button className="primary" disabled={!search.trim()}>确认{dialog}</button></form>:<><p>线路手册 · 在「我的行程」查看城市影集。点击新建对话回到首页。</p><p>{formal?'会话历史已保存到本机数据库；对话回复、行程与订单仍为本地演示数据。':'可试用六条精选路线往返、对比方案、修改人数、学生票咨询。数据仅保留在当前页面，尚未连接后端。'}</p></>}
  </Dialog.Content></Dialog.Portal></Dialog.Root>
  </div>
 }

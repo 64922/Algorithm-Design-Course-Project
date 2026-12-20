@@ -128,7 +128,8 @@ $visualChecks = @(
     @{ Name = 'Playwright 规划工作台（planner.py）'; Script = 'frontend/tests/planner.py' },
     @{ Name = 'Playwright 方案对比（comparison.py）'; Script = 'frontend/tests/comparison.py' },
     @{ Name = 'Playwright 我的行程（trips.py）'; Script = 'frontend/tests/trips.py' },
-    @{ Name = 'Playwright 订单、知识与实验室（studio.py）'; Script = 'frontend/tests/studio.py' }
+    @{ Name = 'Playwright 订单、知识与实验室（studio.py）'; Script = 'frontend/tests/studio.py' },
+    @{ Name = 'Playwright 会话持久化与历史管理（conversations.py）'; Script = 'frontend/tests/conversations.py' }
 )
 
 if ($SkipE2E) {
