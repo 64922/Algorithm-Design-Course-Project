@@ -14,17 +14,15 @@ from sqlalchemy.orm import Session
 from app.core.time import to_utc
 from app.database.session import Database
 from app.railway.models import SimulatedInventory
-from app.ticketing.booking_confirm import (
-    _non_pending_result,
-    _success_result,
-    _terminal_outcome,
-)
 from app.ticketing.booking_review import (
     ConcurrentRace,
     ConditionsChanged,
     ConfirmationFailure,
 )
 from app.ticketing.common import TerminalStatus
+from app.ticketing.confirmation_common import non_pending_result as _non_pending_result
+from app.ticketing.confirmation_common import success_result as _success_result
+from app.ticketing.confirmation_common import terminal_outcome as _terminal_outcome
 from app.ticketing.errors import OrderDataError, QuoteConditionError
 from app.ticketing.models import Order, OrderEvent, PendingOperationRecord, Ticket
 from app.ticketing.orders import compute_order_status
@@ -41,15 +39,30 @@ from app.ticketing.refund_support import (
     money_text,
     order_status_label,
 )
-from app.ticketing.revalidation import OnlineReviewFn
 from app.ticketing.schemas import ConfirmationResult, PendingResult
 
 logger = logging.getLogger("railmind")
 
 
+def _targets_match(raw_targets: Any, quote: RefundQuote) -> bool:
+    if not isinstance(raw_targets, list) or len(raw_targets) != len(quote.tickets):
+        return False
+    parsed: list[uuid.UUID] = []
+    for item in raw_targets:
+        if not isinstance(item, str):
+            return False
+        try:
+            parsed.append(uuid.UUID(item))
+        except ValueError:
+            return False
+    expected = [item.ticket_id for item in quote.tickets]
+    return parsed == expected and len(set(parsed)) == len(parsed)
+
+
 def _snapshot_matches(row: Ticket, snapshot: Any, quoted: RefundQuoteTicket) -> bool:
     return (
-        row.price_fen == quoted.price_fen
+        row.passenger_id == quoted.passenger_id
+        and row.price_fen == quoted.price_fen
         and snapshot.price_fen == quoted.price_fen
         and snapshot.passenger_id == quoted.passenger_id
         and snapshot.passenger_name == quoted.passenger_name
@@ -166,6 +179,8 @@ def review_refund_before_write(
             return ("FAILED", "QUOTE_CORRUPT", "退票报价数据损坏，无法执行，请重新报价")
         if row.order_id is not None and row.order_id != quote.order_id:
             return ("FAILED", "QUOTE_CORRUPT", "退票报价订单归属不一致，无法执行")
+        if not _targets_match(row.targets, quote):
+            return ("FAILED", "QUOTE_CORRUPT", "退票报价目标票与待办不一致，无法执行")
         try:
             _validate_refund_conditions(session, quote, now)
         except ConditionsChanged as error:
@@ -295,6 +310,8 @@ def _execute_refund_short_transaction(
             raise ConfirmationFailure("QUOTE_CORRUPT", "退票报价数据损坏，无法执行") from error
         if row.order_id is not None and row.order_id != quote.order_id:
             raise ConfirmationFailure("QUOTE_CORRUPT", "退票报价订单归属不一致，无法执行")
+        if not _targets_match(row.targets, quote):
+            raise ConfirmationFailure("QUOTE_CORRUPT", "退票报价目标票与待办不一致，无法执行")
         claim = session.execute(
             update(PendingOperationRecord)
             .where(
@@ -356,9 +373,8 @@ def confirm_refund(
     operation_id: uuid.UUID,
     *,
     now: datetime,
-    online_review: OnlineReviewFn | None = None,
 ) -> ConfirmationResult:
-    del online_review  # 在线来源票据仅作快照，退票不发起在线调用也不写任何库存
+    # 在线来源票据仅作快照，退票不发起在线调用也不写任何库存。
     now_utc = to_utc(now)
     with database.session() as session:
         row = session.get(PendingOperationRecord, operation_id)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
 from datetime import datetime
 
 from sqlalchemy.orm import Session
@@ -32,14 +31,4 @@ def estimate_fee(
     )
 
 
-def estimate_refund_by_ids(
-    session: Session,
-    *,
-    order_id: uuid.UUID,
-    ticket_ids: list[uuid.UUID],
-    now: datetime,
-) -> EstimateFeeData:
-    return estimate_refund(session, order_id=order_id, ticket_ids=ticket_ids, now=now)
-
-
-__all__ = ["estimate_fee", "estimate_refund_by_ids"]
+__all__ = ["estimate_fee"]

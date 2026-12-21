@@ -97,6 +97,7 @@ class SemanticService:
         *,
         session_time: datetime,
         revision: int = 1,
+        allow_assist: bool = True,
     ) -> ParseResult:
         local_time = (
             session_time.replace(tzinfo=SHANGHAI_TZ)
@@ -115,7 +116,9 @@ class SemanticService:
         degraded_reasons = list(outcome.degraded_reasons)
         assistant = AssistantInfo()
 
-        if self._needs_assist(text, outcome.local_model, outcome.supervisor, rules):
+        if allow_assist and self._needs_assist(
+            text, outcome.local_model, outcome.supervisor, rules
+        ):
             assistant, intents, updates, conflicts, missing, clarification = (
                 await self._apply_assist(
                     text=text,

@@ -26,13 +26,14 @@ from app.ticketing.common import (
     _order_number,
     _unique_legs,
 )
+from app.ticketing.confirmation_common import non_pending_result as _non_pending_result
+from app.ticketing.confirmation_common import success_result as _success_result
+from app.ticketing.confirmation_common import terminal_outcome as _terminal_outcome
 from app.ticketing.models import Order, OrderEvent, PendingOperationRecord, Ticket
-from app.ticketing.orders import get_order_details
 from app.ticketing.revalidation import OnlineReviewFn
 from app.ticketing.schemas import (
     BookingQuote,
     ConfirmationResult,
-    GetOrderDetailsData,
     PendingResult,
     TicketSnapshot,
 )
@@ -41,150 +42,6 @@ from app.trips.errors import TripNotFound, TripValidationError
 
 logger = logging.getLogger("railmind")
 
-
-def _parse_result(row: PendingOperationRecord) -> PendingResult | None:
-    if not isinstance(row.result, dict):
-        return None
-    try:
-        return PendingResult.model_validate(row.result)
-    except ValidationError:
-        return None
-
-
-def _order_detail(database: Database, order_id: uuid.UUID) -> GetOrderDetailsData | None:
-    with database.session() as session:
-        return get_order_details(session, order_id)
-
-
-def _success_result(
-    database: Database,
-    operation_id: uuid.UUID,
-    row: PendingOperationRecord,
-    *,
-    already: bool,
-) -> ConfirmationResult:
-    payload = _parse_result(row)
-    order: GetOrderDetailsData | None = None
-    if payload is not None and payload.order_id is not None:
-        order = _order_detail(database, payload.order_id)
-    message = (
-        payload.message
-        if payload is not None
-        else "该操作已办理成功，请通过订单查询核对结果"
-    )
-    if payload is None or payload.order_id is None or order is None:
-        return ConfirmationResult(
-            operation_id=operation_id,
-            status="SUCCEEDED",
-            succeeded=False,
-            already_succeeded=already,
-            order=None,
-            reason_code="RESULT_CORRUPT",
-            message="操作结果记录不一致，请通过订单查询核对，不会重复办理",
-        )
-    return ConfirmationResult(
-        operation_id=operation_id,
-        status="SUCCEEDED",
-        succeeded=True,
-        already_succeeded=already,
-        order=order,
-        reason_code=None,
-        message=message,
-    )
-
-
-def _non_pending_result(row: PendingOperationRecord) -> ConfirmationResult:
-    payload = _parse_result(row)
-    status = row.status
-    if status not in {"PENDING", "CONFIRMED", "SUCCEEDED", "FAILED",
-                      "CANCELLED", "EXPIRED", "INVALIDATED"}:
-        status = "FAILED"
-    message = payload.message if payload is not None else f"当前操作状态为 {status}，未执行"
-    reason = payload.reason_code if payload is not None else f"STATUS_{status}"
-    return ConfirmationResult(
-        operation_id=row.id,
-        status=status,
-        succeeded=False,
-        already_succeeded=False,
-        order=None,
-        reason_code=reason,
-        message=message,
-        retryable=status == "EXPIRED",
-    )
-
-
-def _mark_terminal(
-    database: Database,
-    operation_id: uuid.UUID,
-    target: TerminalStatus,
-    *,
-    reason_code: str,
-    message: str,
-    now: datetime,
-    allowed_from: tuple[str, ...] = ("PENDING",),
-) -> PendingOperationRecord | None:
-    payload = PendingResult(
-        operation_id=operation_id,
-        status=target,
-        reason_code=reason_code,
-        message=message,
-        recorded_at=to_utc(now),
-    ).model_dump(mode="json")
-    with database.session() as session:
-        result = session.execute(
-            update(PendingOperationRecord)
-            .where(
-                PendingOperationRecord.id == operation_id,
-                PendingOperationRecord.status.in_(allowed_from),
-            )
-            .values(status=target, result=payload)
-            .execution_options(synchronize_session=False)
-        )
-        if cast(CursorResult[Any], result).rowcount != 1:
-            return None
-        return session.get(PendingOperationRecord, operation_id, populate_existing=True)
-
-
-def _terminal_outcome(
-    database: Database,
-    operation_id: uuid.UUID,
-    target: TerminalStatus,
-    *,
-    reason_code: str,
-    message: str,
-    now: datetime,
-    retryable: bool,
-) -> ConfirmationResult:
-    marked = _mark_terminal(
-        database,
-        operation_id,
-        target,
-        reason_code=reason_code,
-        message=message,
-        now=now,
-    )
-    if marked is not None:
-        return ConfirmationResult(
-            operation_id=operation_id,
-            status=target,
-            succeeded=False,
-            reason_code=reason_code,
-            message=message,
-            retryable=retryable,
-        )
-    with database.session() as session:
-        row = session.get(PendingOperationRecord, operation_id)
-        if row is None:
-            return ConfirmationResult(
-                operation_id=operation_id,
-                status="FAILED",
-                succeeded=False,
-                reason_code="OPERATION_NOT_FOUND",
-                message="待确认操作不存在",
-            )
-        if row.status == "SUCCEEDED":
-            return _success_result(database, operation_id, row, already=True)
-        return _non_pending_result(row)
 
 def _execute_short_transaction(
     database: Database,

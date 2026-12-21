@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from app.laboratory.paths import safe_child
 from app.laboratory.schemas import CounterexampleItem, CounterexamplePage
 
 _RAG_FAILURE_TITLES = {
@@ -21,14 +22,6 @@ _MAX_EXCERPT = 240
 _MAX_SUMMARY = 400
 _MAX_CASES = 5000
 
-
-def _safe_child(root: Path, path: Path) -> Path | None:
-    try:
-        resolved = path.resolve()
-        resolved.relative_to(root.resolve())
-    except (OSError, ValueError):
-        return None
-    return resolved
 
 def _clip(value: str | None, limit: int) -> str | None:
     if value is None:
@@ -86,7 +79,7 @@ def _nlp_case(item: dict[str, Any]) -> CounterexampleItem:
 
 
 def _read_error_cases(directory: Path, root: Path) -> list[CounterexampleItem] | None:
-    path = _safe_child(root, directory / "error_cases.jsonl")
+    path = safe_child(root, directory / "error_cases.jsonl")
     if path is None or not path.is_file():
         return None
     items: list[CounterexampleItem] = []
@@ -141,7 +134,7 @@ def _read_rag_failures(
         return None
     entries = _rag_failure_entries(metrics)
     questions: dict[str, dict[str, Any]] = {}
-    candidate = _safe_child(root, path.parent / "results.json")
+    candidate = safe_child(root, path.parent / "results.json")
     if candidate is not None and candidate.is_file():
         try:
             results = json.loads(candidate.read_text(encoding="utf-8"))

@@ -88,6 +88,25 @@ def _explicit_tickets(
     return next(iter(order_ids)), tokens
 
 
+def _segment_endpoints(
+    items: list[TicketScopeItem], position: int
+) -> tuple[set[str], set[str]]:
+    segment_items = [item for item in items if item.segment_position == position]
+    origins = {
+        value
+        for item in segment_items
+        for value in (item.origin_city, item.origin_station_name)
+        if value
+    }
+    destinations = {
+        value
+        for item in segment_items
+        for value in (item.destination_city, item.destination_station_name)
+        if value
+    }
+    return origins, destinations
+
+
 def _segment_filter(
     raw_text: str, items: list[TicketScopeItem]
 ) -> list[int] | None:
@@ -112,43 +131,17 @@ def _segment_filter(
         wanted.add(value)
     if wanted:
         constraints.append(wanted)
+    segment_endpoints = {
+        position: _segment_endpoints(items, position) for position in positions
+    }
     od_matches: set[int] = set()
     for position in positions:
-        segment_items = [item for item in items if item.segment_position == position]
-        origins = {
-            value
-            for item in segment_items
-            for value in (item.origin_city, item.origin_station_name)
-            if value
-        }
-        destinations = {
-            value
-            for item in segment_items
-            for value in (item.destination_city, item.destination_station_name)
-            if value
-        }
+        origins, destinations = segment_endpoints[position]
         for origin in origins:
             for destination in destinations:
                 for connector in ("到", "至", "去", "-", "→"):
                     if f"{origin}{connector}{destination}" in raw_text:
                         od_matches.add(position)
-    segment_endpoints: dict[int, tuple[set[str], set[str]]] = {}
-    for position in positions:
-        segment_items = [item for item in items if item.segment_position == position]
-        segment_endpoints[position] = (
-            {
-                value
-                for item in segment_items
-                for value in (item.origin_city, item.origin_station_name)
-                if value
-            },
-            {
-                value
-                for item in segment_items
-                for value in (item.destination_city, item.destination_station_name)
-                if value
-            },
-        )
     for origin_text in _KNOWN_LOCATIONS:
         for destination_text in _KNOWN_LOCATIONS:
             if origin_text == destination_text:

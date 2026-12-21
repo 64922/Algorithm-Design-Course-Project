@@ -19,6 +19,7 @@ from app.agent.execution_store import (
     finish_task_execution,
     start_task_execution,
 )
+from app.agent.pending_quote import pending_summary_from_snapshot
 from app.agent.primitives import parse_uuid
 from app.agent.task_graph import TaskDefinition
 from app.agent.tool_context import TOOL_CONTEXT_HEADER, _bound
@@ -60,54 +61,7 @@ def _now(registry: ToolRegistry) -> datetime:
 
 
 def _quote_summary(snapshot: ticketing_service.PendingSnapshot) -> dict[str, Any]:
-    quote = snapshot.quote
-    tickets = quote.get("tickets")
-    passengers = quote.get("passengers")
-    impact = quote.get("impact")
-    sources: list[str] = []
-    if isinstance(tickets, list):
-        for item in tickets:
-            if isinstance(item, dict) and isinstance(item.get("source"), str):
-                if item["source"] not in sources:
-                    sources.append(item["source"])
-    if snapshot.type == "REFUND":
-        segment_positions: list[Any] = []
-        impact_summary: Any = None
-        if isinstance(impact, dict):
-            raw_positions = impact.get("segment_positions")
-            if isinstance(raw_positions, list):
-                segment_positions = list(raw_positions)
-            impact_summary = impact.get("summary")
-        return {
-            "quote_type": "REFUND",
-            "fee_fen": quote.get("total_fee_fen"),
-            "total_amount_fen": quote.get("total_refund_fen"),
-            "difference_fen": None,
-            "status": snapshot.status,
-            "order_id": quote.get("order_id"),
-            "order_number": quote.get("order_number"),
-            "fee_rule_version": quote.get("rule_version"),
-            "fee_rule_source": quote.get("rule_source"),
-            "ticket_count": len(tickets) if isinstance(tickets, list) else None,
-            "passenger_count": len(passengers) if isinstance(passengers, list) else None,
-            "sources": sources,
-            "segment_positions": segment_positions,
-            "impact_summary": impact_summary,
-        }
-    return {
-        "quote_type": "BOOKING",
-        "fee_fen": quote.get("total_amount_fen"),
-        "total_amount_fen": quote.get("total_amount_fen"),
-        "difference_fen": None,
-        "status": snapshot.status,
-        "plan_id": quote.get("plan_id"),
-        "revision": quote.get("revision"),
-        "option_id": quote.get("option_id"),
-        "ticket_count": len(tickets) if isinstance(tickets, list) else None,
-        "passenger_count": len(passengers) if isinstance(passengers, list) else None,
-        "sources": sources,
-        "impact_summary": impact.get("summary") if isinstance(impact, dict) else None,
-    }
+    return pending_summary_from_snapshot(snapshot)
 
 
 def pending_view(snapshot: ticketing_service.PendingSnapshot) -> PendingOperation:
@@ -258,7 +212,7 @@ async def execute_confirmation_stage(
             "depends_on": [],
             "usage": None,
         }
-        if not start_task_execution(database, run_id, task):
+        if not start_task_execution(database, run_id, task, display_text=display_text):
             error = {
                 "code": "TOOL_EXECUTION_FAILED",
                 "message": "确认任务记录冲突，已拒绝重复执行",
@@ -288,6 +242,7 @@ async def execute_confirmation_stage(
                 return ticketing_service.confirm_refund(
                     database, snapshot.operation_id, now=_now(registry)
                 )
+            # 在线来源仅购票确认需要只读复核；退票仅作票据快照处理。
             return ticketing_service.confirm_booking(
                 database,
                 snapshot.operation_id,
@@ -304,7 +259,11 @@ async def execute_confirmation_stage(
                     database,
                     run_id,
                     CONFIRM_TASK_ID,
-                    RedactedSummary(status="CANCELLED", duration_ms=duration_ms),
+                    RedactedSummary(
+                        status="CANCELLED",
+                        duration_ms=duration_ms,
+                        display_text=display_text,
+                    ),
                 )
                 return ConfirmationStageOutcome(cancelled=True)
             result = outcome
@@ -360,6 +319,7 @@ async def execute_confirmation_stage(
                     duration_ms=duration_ms,
                     result_status="SUCCESS",
                     item_count=len(result.order.tickets),
+                    display_text=display_text,
                 ),
             )
             order_refs = ({"kind": "order", "id": str(result.order.order_id)},)
@@ -382,6 +342,7 @@ async def execute_confirmation_stage(
                     duration_ms=duration_ms,
                     result_status=result.status,
                     error_code=result.reason_code or "CONFIRMATION_FAILED",
+                    display_text=display_text,
                 ),
             )
         return ConfirmationStageOutcome(

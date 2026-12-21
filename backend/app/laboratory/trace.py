@@ -62,6 +62,16 @@ def _strings(value: Any) -> list[str]:
     return [str(item) for item in value if isinstance(item, str)]
 
 
+def _display_text(record: TaskExecutionRecord, summary: dict[str, Any]) -> str:
+    raw = summary.get("display_text")
+    if isinstance(raw, str) and raw.strip():
+        return raw
+    if record.tool_name == "confirm_pending_operation":
+        # 旧数据的确认任务未持久化 display_text，按历史购票确认默认文案回退。
+        return "确认模拟购票"
+    return display_text_for_tool(record.tool_name)
+
+
 def _task_view(record: TaskExecutionRecord) -> TraceTaskView:
     summary = record.redacted_summary or {}
     duration = _summary_duration(record.redacted_summary)
@@ -71,7 +81,7 @@ def _task_view(record: TaskExecutionRecord) -> TraceTaskView:
     return TraceTaskView(
         task_id=record.task_id,
         tool=record.tool_name,
-        display_text=display_text_for_tool(record.tool_name),
+        display_text=_display_text(record, summary),
         depends_on=list(record.depends_on),
         status=record.status,
         started_at=record.started_at.isoformat() if record.started_at is not None else None,

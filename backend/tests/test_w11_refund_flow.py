@@ -16,6 +16,7 @@ from test_w10_ticketing_flow import (
 )
 from w11_refund_support import seed_knowledge
 
+from app.agent.models import ToolExecution
 from app.conversation.state_models import parse_working_memory
 from app.core.config import Settings
 from app.ticketing.models import PendingOperationRecord
@@ -54,8 +55,59 @@ def test_dialogue_refund_estimate_prepare_confirm_cancel_repeat_and_write_guard(
         plan_id = state0["focus"]["active_plan"]["trip_id"]
         prepare = _send(client, conversation_id, "按这个方案买往返车票", "rf-buy-1")
         assert "prepare_booking" in _tools(read_all_events(client, prepare["run_id"]))
+        booking_pending_before = parse_working_memory(
+            _state(client, conversation_id)["focus"]
+        ).pending_operation
+        assert booking_pending_before is not None
+        assert booking_pending_before.operation_type == "BOOKING"
+        booking_quote_keys = set(booking_pending_before.quote)
+        assert {
+            "plan_id", "revision", "option_id", "segment_positions",
+            "impact_summary", "sources", "order_id", "fee_rule_version",
+        } <= booking_quote_keys
         confirm = _send(client, conversation_id, "确认模拟购票", "rf-buy-2")
-        assert "confirm_pending_operation" in _tools(read_all_events(client, confirm["run_id"]))
+        confirm_events = read_all_events(client, confirm["run_id"])
+        assert "confirm_pending_operation" in _tools(confirm_events)
+        booking_pending_after = parse_working_memory(
+            _state(client, conversation_id)["focus"]
+        ).pending_operation
+        assert booking_pending_after is not None
+        assert booking_pending_after.status == "SUCCEEDED"
+        assert set(booking_pending_after.quote) == booking_quote_keys
+        booking_completed = _task_event(confirm_events, "task.completed")
+        assert booking_completed
+        assert booking_completed[0]["payload"]["display_text"] == "确认模拟购票"
+        booking_trace = client.get(
+            f"/api/lab/conversations/{conversation_id}/trace",
+            params={"run_id": confirm["run_id"]},
+        ).json()
+        booking_trace_task = next(
+            item
+            for item in booking_trace["run"]["tasks"]
+            if item["tool"] == "confirm_pending_operation"
+        )
+        assert booking_trace_task["display_text"] == "确认模拟购票"
+        # 旧数据未持久化 display_text 时回退到历史购票确认文案。
+        with database.session() as session:
+            execution = session.scalar(
+                select(ToolExecution).where(
+                    ToolExecution.run_id == uuid.UUID(confirm["run_id"]),
+                    ToolExecution.tool_name == "confirm_pending_operation",
+                )
+            )
+            assert execution is not None
+            legacy_summary = dict(execution.redacted_summary or {})
+            legacy_summary.pop("display_text", None)
+            execution.redacted_summary = legacy_summary
+        legacy_trace = client.get(
+            f"/api/lab/conversations/{conversation_id}/trace",
+            params={"run_id": confirm["run_id"]},
+        ).json()
+        assert next(
+            item
+            for item in legacy_trace["run"]["tasks"]
+            if item["tool"] == "confirm_pending_operation"
+        )["display_text"] == "确认模拟购票"
         orders = client.get("/api/orders").json()["items"]
         assert len(orders) == 1 and orders[0]["ticket_count"] == 4
         order_id = orders[0]["order_id"]
@@ -110,6 +162,12 @@ def test_dialogue_refund_estimate_prepare_confirm_cancel_repeat_and_write_guard(
         assert pending.quote["ticket_count"] == 1
         assert pending.quote["fee_rule_version"] == "12306-window-refund@2026-12-20#qa-5"
         assert pending.quote["impact_summary"]
+        refund_quote_keys = set(pending.quote)
+        assert {
+            "order_id", "order_number", "fee_rule_version", "fee_rule_source",
+            "segment_positions", "impact_summary", "sources", "plan_id",
+            "revision", "option_id",
+        } <= refund_quote_keys
         with database.session() as session:
             row = session.get(PendingOperationRecord, uuid.UUID(pending.operation_id))
             assert row is not None
@@ -146,6 +204,25 @@ def test_dialogue_refund_estimate_prepare_confirm_cancel_repeat_and_write_guard(
         done = parse_working_memory(state_done["focus"]).pending_operation
         assert done is not None and done.status == "SUCCEEDED" and done.confirmed is True
         assert done.operation_type == "REFUND"
+        assert set(done.quote) == refund_quote_keys
+        assert done.quote["order_id"] == pending.quote["order_id"]
+        assert done.quote["order_number"] == pending.quote["order_number"]
+        assert done.quote["fee_rule_version"] == pending.quote["fee_rule_version"]
+        assert done.quote["fee_rule_source"] == pending.quote["fee_rule_source"]
+        assert done.quote["segment_positions"] == pending.quote["segment_positions"]
+        assert done.quote["impact_summary"] == pending.quote["impact_summary"]
+        assert done.quote["sources"] == pending.quote["sources"]
+        refund_trace = client.get(
+            f"/api/lab/conversations/{conversation_id}/trace",
+            params={"run_id": confirm_post["run_id"]},
+        ).json()
+        refund_trace_task = next(
+            item
+            for item in refund_trace["run"]["tasks"]
+            if item["tool"] == "confirm_pending_operation"
+        )
+        assert refund_trace_task["display_text"] == "确认模拟退票"
+        assert refund_trace_task["display_text"] == completed[0]["payload"]["display_text"]
         assert any(
             ref.get("kind") == "order" and ref.get("id") == order_id
             for ref in state_done["result_refs"]

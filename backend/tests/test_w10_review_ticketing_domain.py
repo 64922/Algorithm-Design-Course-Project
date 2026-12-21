@@ -170,6 +170,8 @@ def test_segment_positions_validation_and_missing_plan_segment(settings: Setting
 def test_mark_terminal_conditional_update_is_single_winner_and_preserves_terminal(
     settings: Settings,
 ) -> None:
+    from app.ticketing import confirmation_common
+
     env = build_ticketing_env(settings, mode="one_way", passenger_count=1)
     try:
         quote, _ = make_quote(env)
@@ -178,7 +180,7 @@ def test_mark_terminal_conditional_update_is_single_winner_and_preserves_termina
         def mark(index: int):  # type: ignore[no-untyped-def]
             barrier.wait(timeout=5)
             target = ("FAILED", "CANCELLED", "EXPIRED", "INVALIDATED")[index]
-            return booking_module._mark_terminal(
+            return confirmation_common.mark_terminal(
                 env.database,
                 quote.operation_id,
                 target,  # type: ignore[arg-type]
@@ -197,7 +199,7 @@ def test_mark_terminal_conditional_update_is_single_winner_and_preserves_termina
             assert row.status in {"FAILED", "CANCELLED", "EXPIRED", "INVALIDATED"}
             assert row.result["status"] == row.status
             assert row.result["reason_code"] == "RACE"
-        again = booking_module._mark_terminal(
+        again = confirmation_common.mark_terminal(
             env.database,
             quote.operation_id,
             "FAILED",

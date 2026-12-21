@@ -113,6 +113,7 @@ Q80～Q83、Q86 已确认。下表是领域表基线，列出必要字段和约�
 ### 算法实验室检索分析快照（W11 #32，无迁移，待用户知悉）
 
 - **无新增表/列/迁移**：迁移 head 继续为 `0007_orders_ticketing`。实验结果、解析预览与执行追踪均不从数据库新建表：实验只读扫描 `artifacts/experiments`（或 `RAILMIND_EXPERIMENTS_DIR`）下的 `experiment_run.json`；执行追踪只读复用既有 `agent_runs` 与 `tool_executions` 脱敏记录；NLP 预览只在内存中调用既有语义服务与纯状态追踪函数，不写会话。
+- **`tool_executions.redacted_summary.display_text`（可选脱敏字段，无新增列/迁移，待用户知悉）**：`RedactedSummary` 新增可选字段 `display_text`（默认 `None`，仅在需要时写入，为 `None` 时保持既有摘要结构不新增键）；确认内部任务 `confirm_pending_operation` 在开始与 `COMPLETED`/`FAILED`/`CANCELLED` 收尾时写入与聊天 SSE 一致的 `确认模拟购票`/`确认模拟退票`，实验室追踪优先读取该字段并在旧数据缺失时回退既有工具中文名（`confirm_pending_operation` 旧数据回退 `确认模拟购票`）。不新增数据库列或迁移。
 - **`conversation_states.focus["retrieval_analyses"]`（新增保留键，待用户知悉）**：JSON 对象，键为 run ID 字符串，值为严格 `RetrievalAnalysisSnapshot`（字段见 `docs/api.md` W11 #32 补充：补全问题/条件、BM25/BGE/RRF/重排轨迹前 10/6、最终证据脱敏摘录、充分性、耗时、降级与错误、`mode`、`run_id` 等，`extra="forbid"`）。仅在执行成功完成时，由既有 `persist_assistant_message` 同一事务从本轮真实 `search_railway_knowledge` 工具输出（成功/无结果/需澄清）或失败结果（不可用/失败）构建并写入；同一 run 重写时替换旧项，最多保留最近 8 个 run（按写入顺序淘汰最旧），不覆盖 `last_semantic_parse`/`last_knowledge_qa`/`working_memory`/`session_memory`/`conversation_branches`/`planning_result_sets`/`last_canvas` 等既有键。失败且无正文或取消的执行不提交该快照；失败/取消轮次的任务状态仍由既有 `agent_runs`/`tool_executions` 保留。写入前与读取时均用 Pydantic 严格校验，损坏快照在读取接口返回 `INVALID_SNAPSHOT` 而不暴露原始内容。该保留键为对既有 `focus` JSON 的最小实现扩展，**待用户知悉**；如用户不同意，可仅移除该观察快照键与 `/api/lab/conversations/{id}/retrieval` 读取，不影响对话执行、消息、任务轨迹或知识引用校验。
 
 ### W11 #29 实现补充（退票交易、待办与事件，无新增迁移，待用户知悉）

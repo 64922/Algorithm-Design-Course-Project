@@ -12,6 +12,7 @@ from typing import Any, cast
 from pydantic import JsonValue
 
 from app.laboratory.experiment_counterexamples import build_counterexample_page
+from app.laboratory.paths import safe_child
 from app.laboratory.schemas import (
     ExperimentDetail,
     ExperimentDiagnostic,
@@ -44,7 +45,13 @@ _EXPECTED_IDS: tuple[tuple[str, str], ...] = (
 _LABELS = dict(_EXPECTED_IDS)
 _DRIVE_PATTERN = re.compile(r"^[A-Za-z]:")
 _ABSOLUTE_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|/|\\\\)")
+_EMBEDDED_ABSOLUTE_PATH = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(?:[A-Za-z]:[\\/]|\\\\[^\s\\/]+\\[^\s\\/]+)"
+    r"[^\s\"'<>|，。；：、）)\]]*"
+)
 _SENSITIVE_KEY = re.compile(r"(api_?key|secret|password|authorization|credential)", re.I)
+_PATH_REDACTION = "[绝对路径已隐藏]"
 
 
 class ExperimentArtifactInvalid(ValueError):
@@ -96,8 +103,11 @@ def _sanitize(value: Any, depth: int = 0) -> JsonValue:
     if depth > 10:
         return None
     if value is None or isinstance(value, (str, bool, int)):
-        if isinstance(value, str) and _ABSOLUTE_PATH.match(value):
-            return "[绝对路径已隐藏]"
+        if isinstance(value, str):
+            if _ABSOLUTE_PATH.match(value):
+                return _PATH_REDACTION
+            if _EMBEDDED_ABSOLUTE_PATH.search(value):
+                return _EMBEDDED_ABSOLUTE_PATH.sub(_PATH_REDACTION, value)
         return cast(JsonValue, value)
     if isinstance(value, float):
         return value if math.isfinite(value) else None
@@ -222,15 +232,6 @@ def _summary(record: dict[str, Any]) -> ExperimentSummary:
     )
 
 
-def _safe_child(root: Path, path: Path) -> Path | None:
-    try:
-        resolved = path.resolve()
-        resolved.relative_to(root.resolve())
-    except (OSError, ValueError):
-        return None
-    return resolved
-
-
 def _discover(
     root: Path,
 ) -> tuple[list[tuple[dict[str, Any], Path]], list[ExperimentDiagnostic], dict[str, Path]]:
@@ -247,7 +248,7 @@ def _discover(
     corrupt_ids: dict[str, Path] = {}
     seen: set[str] = set()
     for path in sorted(root.rglob("experiment_run.json")):
-        resolved = _safe_child(root, path)
+        resolved = safe_child(root, path)
         if resolved is None or not resolved.is_file():
             diagnostics.append(
                 ExperimentDiagnostic(

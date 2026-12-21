@@ -322,3 +322,48 @@ def test_experiments_reads_are_read_only(settings: Settings, tmp_path: Path) -> 
         if path.is_file()
     }
     assert after == before
+
+
+def test_experiments_sanitize_embedded_windows_and_unc_absolute_paths(
+    settings: Settings, tmp_path: Path
+) -> None:
+    root = tmp_path / "experiments"
+    record = _nlp_record(0, "2026-12-20T07:36:04+00:00")
+    record["config"]["environment"] = {
+        "python": r"解释器 C:\Users\demo\envs\python.exe 已加载",
+        "cache": [r"模型缓存 D:\models\e1\weights.bin", r"共享 \\fileserver\share\runs\e0"],
+        "source_url": "https://kyfw.12306.cn/otn/gonggao/windowRefund.html",
+        "artifact_hint": "artifacts/experiments/nlp/e0",
+    }
+    record["metrics"]["latency"] = {
+        "p95_ms": 4.2,
+        "detail": "P95 4.2 ms（采样 C:/models/e1/trace.jsonl）",
+    }
+    record["metrics"]["memory"] = {"note": "加载失败：\\\\nas\\share\\blob"}
+    _write_record(root, "nlp/e0", record)
+    with _app(settings, root) as client:
+        response = client.get("/api/experiments")
+        detail = client.get("/api/experiments/nlp-e0")
+    assert response.status_code == 200, response.text
+    assert detail.status_code == 200, detail.text
+    body = response.json()
+    item = body["items"][0]
+    environment = item["config"]["environment"]
+    assert environment["python"] == "解释器 [绝对路径已隐藏] 已加载"
+    assert environment["cache"] == [
+        "模型缓存 [绝对路径已隐藏]",
+        "共享 [绝对路径已隐藏]",
+    ]
+    assert environment["source_url"] == (
+        "https://kyfw.12306.cn/otn/gonggao/windowRefund.html"
+    )
+    assert environment["artifact_hint"] == "artifacts/experiments/nlp/e0"
+    assert item["metrics"]["latency"]["p95_ms"] == 4.2
+    assert item["metrics"]["latency"]["detail"] == "P95 4.2 ms（采样 [绝对路径已隐藏]）"
+    assert item["metrics"]["memory"]["note"] == "加载失败：[绝对路径已隐藏]"
+    serialized = json.dumps(body, ensure_ascii=False)
+    for leaked in (
+        "C:", "D:", "C:/", "\\\\fileserver", "\\\\nas", "demo",
+        "weights.bin", "trace.jsonl", "share", "blob",
+    ):
+        assert leaked not in serialized
