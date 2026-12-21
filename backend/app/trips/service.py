@@ -1,46 +1,41 @@
+"""出行计划与乘车人领域服务（保存/查询/管理共用单一事务路径）。"""
+
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, cast
 
-from pydantic import ValidationError
 from sqlalchemy import CursorResult, delete, select, update
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.time import to_utc
-from app.railway.enums import DataSource, SeatType
-from app.trips.enums import BudgetMode, BudgetScope, TripStatus, TripType
 from app.trips.errors import (
     PassengerNotFound,
     PassengerValidationError,
     TripNotFound,
     TripRevisionConflict,
-    TripValidationError,
 )
-from app.trips.models import Passenger, Trip, TripLeg, TripPassenger, TripSegment
+from app.trips.management import (
+    copy_trip,
+    delete_trip,
+    list_trip_summaries,
+    mark_trip_saved,
+    rename_trip,
+)
+from app.trips.models import Passenger, Trip, TripPassenger, TripSegment
+from app.trips.plan_mapping import build_segment_rows as _build_segment_rows
+from app.trips.plan_mapping import load_trip_plan
+from app.trips.plan_mapping import passenger_record as _passenger_record
+from app.trips.plan_mapping import plan_from_trip as _plan_from_trip
+from app.trips.plan_mapping import preferences_json as _preferences_json
+from app.trips.plan_mapping import resolve_passengers as _resolve_passengers
+from app.trips.plan_mapping import timestamp as _timestamp
 from app.trips.schemas import (
-    BudgetSpec,
     PassengerRecord,
-    PlanConstraints,
-    PlanLeg,
-    PlanPreferences,
-    PlanSegment,
-    SegmentConstraints,
-    SegmentLocation,
-    ServiceSnapshot,
     TripDraft,
     TripPlan,
     validate_display_name,
 )
-
-
-def _passenger_record(passenger: Passenger) -> PassengerRecord:
-    return PassengerRecord(
-        id=passenger.id,
-        display_name=passenger.display_name,
-        position=passenger.position,
-    )
 
 
 def list_passengers(session: Session) -> list[PassengerRecord]:
@@ -63,107 +58,6 @@ def rename_passenger(
     passenger.display_name = normalized
     session.flush()
     return _passenger_record(passenger)
-
-
-def _resolve_passengers(session: Session, passenger_ids: list[uuid.UUID]) -> list[Passenger]:
-    rows = list(session.scalars(select(Passenger).where(Passenger.id.in_(passenger_ids))))
-    by_id = {row.id: row for row in rows}
-    missing = [passenger_id for passenger_id in passenger_ids if passenger_id not in by_id]
-    if missing:
-        raise TripValidationError("乘车人不存在或已被删除")
-    return sorted(rows, key=lambda row: row.position)
-
-
-def _preferences_json(preferred_budget: BudgetSpec | None) -> dict[str, object]:
-    if preferred_budget is None:
-        return {}
-    preferences = PlanPreferences(preferred_budget=preferred_budget)
-    return preferences.model_dump(mode="json", exclude_none=True)
-
-
-def _build_segment_rows(segments: list[PlanSegment]) -> list[TripSegment]:
-    rows: list[TripSegment] = []
-    for segment in segments:
-        segment_row = TripSegment(
-            id=uuid.uuid4(),
-            position=segment.position,
-            origin=segment.origin.model_dump(mode="json"),
-            destination=segment.destination.model_dump(mode="json"),
-            constraints=segment.constraints.model_dump(mode="json"),
-        )
-        segment_row.legs = [
-            TripLeg(
-                id=uuid.uuid4(),
-                position=leg.position,
-                service_snapshot=leg.service_snapshot.model_dump(mode="json"),
-                seat_type=leg.seat_type.value,
-                price_fen=leg.price_fen,
-                source=leg.source.value,
-            )
-            for leg in segment.legs
-        ]
-        rows.append(segment_row)
-    return rows
-
-
-def _plan_from_trip(trip: Trip, passengers: list[Passenger]) -> TripPlan:
-    try:
-        constraints = PlanConstraints.model_validate(trip.constraints)
-        preferences = PlanPreferences.model_validate(trip.preferences or {})
-        if trip.budget_amount_fen is not None and trip.budget_scope is not None:
-            hard_budget: BudgetSpec | None = BudgetSpec(
-                amount_fen=trip.budget_amount_fen,
-                scope=BudgetScope(trip.budget_scope),
-                mode=BudgetMode.HARD,
-            )
-        else:
-            hard_budget = None
-        segments = [
-            PlanSegment(
-                id=segment.id,
-                position=segment.position,
-                origin=SegmentLocation.model_validate(segment.origin),
-                destination=SegmentLocation.model_validate(segment.destination),
-                constraints=SegmentConstraints.model_validate(segment.constraints),
-                legs=[
-                    PlanLeg(
-                        id=leg.id,
-                        position=leg.position,
-                        service_snapshot=ServiceSnapshot.model_validate(leg.service_snapshot),
-                        seat_type=SeatType(leg.seat_type),
-                        price_fen=leg.price_fen,
-                        source=DataSource(leg.source),
-                    )
-                    for leg in sorted(segment.legs, key=lambda item: item.position)
-                ],
-            )
-            for segment in sorted(trip.segments, key=lambda item: item.position)
-        ]
-        return TripPlan(
-            id=trip.id,
-            title=trip.title,
-            trip_type=TripType(trip.trip_type),
-            status=TripStatus(trip.status),
-            passengers=[
-                _passenger_record(passenger)
-                for passenger in sorted(passengers, key=lambda item: item.position)
-            ],
-            segments=segments,
-            hard_budget=hard_budget,
-            preferred_budget=preferences.preferred_budget,
-            constraints=constraints,
-            revision=trip.revision,
-            created_at=to_utc(trip.created_at),
-            updated_at=to_utc(trip.updated_at),
-        )
-    except (ValidationError, ValueError) as error:
-        raise TripValidationError("行程计划结构化数据校验失败") from error
-
-
-def _timestamp(now: datetime | None) -> datetime:
-    if now is None:
-        return datetime.now(UTC)
-    return to_utc(now)
 
 
 def create_trip(
@@ -197,18 +91,7 @@ def create_trip(
 
 
 def get_trip(session: Session, trip_id: uuid.UUID) -> TripPlan:
-    trip = session.scalar(
-        select(Trip)
-        .options(
-            selectinload(Trip.segments).selectinload(TripSegment.legs),
-            selectinload(Trip.passenger_links).selectinload(TripPassenger.passenger),
-        )
-        .where(Trip.id == trip_id)
-    )
-    if trip is None:
-        raise TripNotFound("行程计划不存在或已被删除")
-    passengers = [link.passenger for link in trip.passenger_links]
-    return _plan_from_trip(trip, passengers)
+    return load_trip_plan(session, trip_id)
 
 
 def save_trip(
@@ -267,9 +150,14 @@ def save_trip(
 
 
 __all__ = [
+    "copy_trip",
     "create_trip",
+    "delete_trip",
     "get_trip",
     "list_passengers",
+    "list_trip_summaries",
+    "mark_trip_saved",
     "rename_passenger",
+    "rename_trip",
     "save_trip",
 ]

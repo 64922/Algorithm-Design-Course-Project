@@ -30,6 +30,7 @@ from app.agent.tool_schemas import (
     SearchTrainsInput,
     SearchTrainsOutput,
 )
+from app.agent.trip_management_handlers import build_trip_management_handlers
 from app.agent.trip_tool_handlers import build_trip_handlers
 from app.core.config import Settings
 from app.core.time import utc_now
@@ -289,6 +290,7 @@ class ToolRegistry:
             "get_knowledge_source": _railway_handler(knowledge.get_knowledge_source),
         }
         handlers.update(build_trip_handlers(database, railway, planning, clock))
+        handlers.update(build_trip_management_handlers(database, railway, clock))
         handlers.update(build_comparison_handlers(database, clock))
         for item in _TOOL_CATALOG:
             handler = handlers.get(item.name)

@@ -109,11 +109,14 @@ def main() -> None:
                         loc(".stubRail").first.get_by_role("button").click()
                         expect(loc(".prStops").first).to_contain_text("经停信息不可用")
 
-                        # 保存与交易按钮保持后续票接入约定，不伪造已保存/订单。
+                        # 保存计划接入真实持久化：DRAFT→SAVED、revision+1 且按钮更新。
                         loc(".prDock .prPrimary").click()
-                        expect(loc("[role='status']")).to_contain_text("保存与交易由后续票接入")
-                        expect(loc(".prDock .prPrimary")).to_have_text("保存计划")
-                        assert api.get(f"/api/trips/{plan_id}").json()["plan"]["status"] == "DRAFT"
+                        expect(loc("[role='status']")).to_contain_text("已保存到我的行程")
+                        expect(loc(".prDock .prPrimary")).to_have_text("已保存")
+                        saved_after_save = api.get(f"/api/trips/{plan_id}").json()
+                        assert saved_after_save["plan"]["status"] == "SAVED"
+                        assert saved_after_save["revision"] == 2
+                        expect(planner).to_contain_text("版本 2")
 
                         # 2. 画布编辑：本地暂估 + 放弃不调后端 + 应用 PATCH 带 revision。
                         patch_requests: list[dict] = []
@@ -144,7 +147,7 @@ def main() -> None:
                         ) as request_info:
                             page.get_by_text("应用修改", exact=True).click()
                         body = request_info.value.post_data_json
-                        assert body["expected_revision"] == 1, body
+                        assert body["expected_revision"] == 2, body
                         assert body["changes"]["passenger_count"] == 2, body
                         assert body["changes"]["budget"] == {
                             "amount_fen": 210000,
@@ -153,34 +156,34 @@ def main() -> None:
                         expect(dialog).to_have_count(0)
                         expect(loc(".prDock b")).to_have_text("¥1484")
                         expect(loc(".prCosts .prBudget")).to_contain_text("剩余 ¥616")
-                        expect(planner).to_contain_text("版本 2")
-                        assert api.get(f"/api/trips/{plan_id}").json()["revision"] == 2
+                        expect(planner).to_contain_text("版本 3")
+                        assert api.get(f"/api/trips/{plan_id}").json()["revision"] == 3
 
                         # 3. 409 冲突保留原计划与草稿，加载最新版本后刷新标识。
                         external = api.patch(
                             f"/api/trips/{plan_id}",
-                            json={"expected_revision": 2, "changes": {"passenger_count": 3}},
+                            json={"expected_revision": 3, "changes": {"passenger_count": 3}},
                         )
                         assert external.status_code == 200, external.text
-                        assert external.json()["revision"] == 3
+                        assert external.json()["revision"] == 4
                         label("编辑条件").click()
                         dialog = page.get_by_role("dialog")
                         label("预算（元）").fill("2500")
                         page.get_by_text("应用修改", exact=True).click()
                         conflict = loc(".prConflict[role='alert']")
-                        expect(conflict).to_contain_text("最新版本 3")
+                        expect(conflict).to_contain_text("最新版本 4")
                         expect(conflict).to_contain_text("原计划已保留")
                         expect(loc(".prDock b")).to_have_text("¥1484")
-                        expect(planner).to_contain_text("版本 2")
+                        expect(planner).to_contain_text("版本 3")
                         conflict.get_by_role("button", name="加载最新版本").click()
                         expect(conflict).to_have_count(0)
                         expect(loc(".prDock b")).to_have_text(yuan(total_fen))
-                        expect(planner).to_contain_text("版本 3")
+                        expect(planner).to_contain_text("版本 4")
                         expect(dialog).to_contain_text("3 / 5")
                         page.get_by_text("放弃修改", exact=True).click()
                         expect(dialog).to_have_count(0)
                         expect(loc(".prCosts .prBudget")).to_contain_text("超出 ¥126")
-                        assert api.get(f"/api/trips/{plan_id}").json()["revision"] == 3
+                        assert api.get(f"/api/trips/{plan_id}").json()["revision"] == 4
 
                         # 4. 文字修改共用同一用例：SSE 更新画布且历史消息不变。
                         messages_before = api.get(
@@ -188,7 +191,7 @@ def main() -> None:
                         ).json()["items"]
                         send("改成两个人")
                         expect(loc(".prDock b")).to_have_text("¥1484")
-                        expect(planner).to_contain_text("版本 4")
+                        expect(planner).to_contain_text("版本 5")
                         expect(loc(".prAlert")).to_have_count(0)
                         messages_after = api.get(
                             f"/api/conversations/{conversation_id}/messages"
@@ -198,7 +201,7 @@ def main() -> None:
                         saved_state = _conversation_state(api)[1]["state"]
                         assert saved_state["focus"]["active_plan"] == {
                             "trip_id": plan_id,
-                            "revision": 4,
+                            "revision": 5,
                         }
                         assert saved_state["focus"]["last_canvas"]["total_price_fen"] == 148400
                         triprefs = [
@@ -206,8 +209,8 @@ def main() -> None:
                             for ref in saved_state["result_refs"]
                             if ref.get("kind") == "trip" and ref.get("id") == plan_id
                         ]
-                        assert triprefs[-1]["revision"] == 4
-                        assert api.get(f"/api/trips/{plan_id}").json()["revision"] == 4
+                        assert triprefs[-1]["revision"] == 5
+                        assert api.get(f"/api/trips/{plan_id}").json()["revision"] == 5
 
                         # 5. 刷新/重连带版本快照恢复，并从会话 last_canvas/GET 恢复最新版本。
                         page.reload(wait_until="networkidle")
@@ -217,7 +220,7 @@ def main() -> None:
                         expect(loc(".thread .question")).to_have_count(2)
                         expect(planner).to_be_visible()
                         expect(loc(".prDock b")).to_have_text("¥1484")
-                        expect(planner).to_contain_text("版本 4")
+                        expect(planner).to_contain_text("版本 5")
                         expect(loc(".prCosts .prBudget")).to_contain_text("剩余 ¥616")
                         assert not errors, errors
 

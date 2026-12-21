@@ -306,6 +306,11 @@ export function useConversationHistory(
     return entry.serverId??entryServers.current.get(entry.key)
   }
 
+  function registerServerConversation(key:number,conversation:Conversation){
+    serverKeys.current.set(conversation.id,key)
+    entryServers.current.set(key,conversation.id)
+  }
+
   function entryForSearch(item:Conversation):Entry{
     const existing=hist.find(entry=>entry.serverId===item.id)
     return existing?{
@@ -373,6 +378,7 @@ export function useConversationHistory(
     runSearch,
     openServerConversation,
     serverIdFor,
+    registerServerConversation,
     entryForSearch,
     removeEntry,
     deleteServerEntry,

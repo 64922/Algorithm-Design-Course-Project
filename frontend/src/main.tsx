@@ -10,6 +10,7 @@ import {Lab} from './studio/Lab'
 import './studio/studio.css'
 import {Trips,TripReview,LibraryDialog} from './trips/Trips'
 import {entry,useLibrary,type RecordTrip} from './trips/library'
+import {ServerTrips} from './trips/ServerTrips';import {useResumedTrip} from './trips/useResumedTrip'
 import {Review} from './compare/Compare'
 import {useCompare} from './compare/useCompare'
 import {layout,explain} from './compare/rank'
@@ -245,7 +246,7 @@ function App(){
  function interrupted(){
    return turns.map(t=>t===last?{...t,stopped:true,a:t.a.slice(0,count),finished:Math.min(step,t.steps.length)}:t)
  }
- const running=count>=0,compact=mini||!!mode||!!reading||!!citationReader, home=!page&&!turns.length
+ const running=count>=0,compact=mini||!!mode||!!reading||!!citationReader, home=!page&&!turns.length&&!mode
  type Plan={route:Route,id:number,num:number}
  const [saved,B]=useState<Plan[]>([{route:routes[0],id:0,num:2}])
  const [current,setCurrent]=useState<Route>()
@@ -266,7 +267,7 @@ function App(){
  const activeKeyRef=useRef(active)
  useEffect(()=>{activeKeyRef.current=active},[active])
  useEffect(()=>()=>{activeRunRef.current?.controller.abort()},[])
- const {hist,setHist:Y,histStatus,searchHits,setSearchHits,loadHistory,submitMessage,submitVersion,loadMessages,loadBranchView,selectBranch,saveFeedback,runSearch,openServerConversation,serverIdFor,entryForSearch,deleteServerEntry,renameServerEntry}=useConversationHistory(formal,sequence,{
+ const {hist,setHist:Y,histStatus,searchHits,setSearchHits,loadHistory,submitMessage,submitVersion,loadMessages,loadBranchView,selectBranch,saveFeedback,runSearch,openServerConversation,serverIdFor,registerServerConversation,entryForSearch,deleteServerEntry,renameServerEntry}=useConversationHistory(formal,sequence,{
    notify:message=>F(message),
    rememberCurrent:()=>remember(),
    onOpenRestored:(entry,restored)=>{
@@ -278,6 +279,7 @@ function App(){
      P(0);D('');Q('');I('');C(-1)
    },
  })
+ const serverTripsHook=useResumedTrip({sequence,serverCanvas,notice:F,reset:fresh,setActive,setHist:Y,setMode:H,setPage:P,registerServer:registerServerConversation})
  async function confirmEdit(){
    if(!editing)return
    const name=search.trim()
@@ -467,7 +469,7 @@ function App(){
  <span className="flag">模拟数据</span>
  {!page&&(current||trip||(formal&&serverCanvas.canvas))&&!reading&&!citationReader&&!mode&&<button aria-label="打开画布" onClick={()=>H(1)}><PanelRight/></button>}
  </header>
- {page===1&&!review?<Trips l={library} resume={resume} start={fresh} orders={()=>{tickets.pick(library.items.find(p=>p.id===library.detail)?.order??'');P(2)}}/>:page===2?<Orders state={tickets} added={orders}/>:page===3?<Knowledge/>:page===4?<Lab last={last}/>:page?<div className="scroll"><div className="records"><button onClick={()=>P(0)}><ChevronLeft/> 返回对话</button><h2>{nav[page]}</h2>{records}</div></div>:home?<div className="home">{intro}</div>:
+ {page===1&&!review?(formal?<ServerTrips onResume={id=>serverTripsHook.resume(id)} onStart={fresh} notice={F}/>:<Trips l={library} resume={resume} start={fresh} orders={()=>{tickets.pick(library.items.find(p=>p.id===library.detail)?.order??'');P(2)}}/>):page===2?<Orders state={tickets} added={orders}/>:page===3?<Knowledge/>:page===4?<Lab last={last}/>:page?<div className="scroll"><div className="records"><button onClick={()=>P(0)}><ChevronLeft/> 返回对话</button><h2>{nav[page]}</h2>{records}</div></div>:home?<div className="home">{intro}</div>:
  <div className={(formal?serverCompare.wide:compare.wide)&&(formal?!!serverCanvas.canvas:!!trip)&&mode===2&&!reading&&!citationReader?"work cpFull":"work"}>
  <Chat key={active} turns={turns} count={count} step={step} composer={composer}
   open={openSource} notice={F} change={revise} switchTo={(i,v)=>formal?void switchFormalBranch(i,v):show(branch(snapshot(),i,v))}
@@ -486,7 +488,7 @@ function App(){
     }
     T(old=>old.map((t,j)=>j===i?{...t,vote:nextVote}:t));F(nextVote?'反馈已记录在本次会话':'已撤销反馈')
   }}/>
- <WorkspacePanel citationReader={citationReader} setCitationReader={setCitationReader} reading={reading} readSource={readSource} mode={mode} setMode={H} formal={formal} serverCanvas={serverCanvas} serverCompare={serverCompare} notice={F} retryServerCompare={()=>{const sid=hist.find(e=>e.key===active)?.serverId;if(sid)void serverCanvas.resyncCanvas(sid,{allowNewPlan:true})}} width={width} setWidth={W} trip={trip} querying={querying} compare={compare} active={active} adopt={adopt} updateTrip={updateTrip} library={library} storeTrip={storeTrip} panel={panel}/>
+ <WorkspacePanel citationReader={citationReader} setCitationReader={setCitationReader} reading={reading} readSource={readSource} mode={mode} setMode={H} formal={formal} serverCanvas={serverCanvas} serverCompare={serverCompare} notice={F} retryServerCompare={()=>{const sid=hist.find(e=>e.key===active)?.serverId;if(sid)void serverCanvas.resyncCanvas(sid,{allowNewPlan:true})}} width={width} setWidth={W} trip={trip} querying={querying} compare={compare} active={active} adopt={adopt} updateTrip={updateTrip} library={library} storeTrip={storeTrip} conversationId={hist.find(e=>e.key===active)?.serverId??null} resumedTripId={serverTripsHook.resumedTripId(active)} panel={panel}/>
  </div>}
  {!page&&<footer>{home?'RailMind · 智能铁路出行助手　 /　 仅供原型体验，不产生真实订单':trip?'仅供交互体验 · 车次、时刻、价格与余票均为模拟数据':scene?scenes[scene-1][1]+'　·　模拟数据':'RailMind 可能出错，车次和政策请以铁路官方信息为准。'}</footer>}
  </main>

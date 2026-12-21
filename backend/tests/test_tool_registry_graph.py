@@ -115,6 +115,11 @@ def test_registry_marks_only_delivered_capabilities_available_and_never_fakes_su
             "get_trip",
             "compare_trips",
             "recommend_trips",
+            "list_trips",
+            "save_trip",
+            "rename_trip",
+            "copy_trip",
+            "delete_trip",
         ):
             spec = registry.spec(name)
             assert spec is not None
@@ -123,11 +128,6 @@ def test_registry_marks_only_delivered_capabilities_available_and_never_fakes_su
             assert spec.unavailable_reason is None
 
         for name in (
-            "list_trips",
-            "save_trip",
-            "rename_trip",
-            "copy_trip",
-            "delete_trip",
             "list_orders",
             "get_order_details",
             "estimate_fee",
@@ -240,12 +240,8 @@ def test_graph_validation_rejects_unknown_fields_tools_unavailable_duplicates_de
                 _graph(
                     TaskDefinition(
                         task_id="t1",
-                        tool="save_trip",
-                        params={
-                            "trip_id": str(uuid.uuid4()),
-                            "revision": 1,
-                            "title": "x",
-                        },
+                        tool="list_orders",
+                        params={},
                     )
                 ),
                 registry,

@@ -15,6 +15,7 @@ from app.railway.locations import resolve_location_matches
 from app.railway.models import Station
 from app.railway.queries import station_info
 from app.railway.schemas import LocationMatch
+from app.trips.enums import TripStatus
 from app.trips.errors import TripValidationError
 from app.trips.models import Passenger
 from app.trips.schemas import (
@@ -310,7 +311,14 @@ def prepare_plan_modification(
         if segment.position in affected:
             segment = segment.model_copy(update={"legs": []})
         candidate_segments.append(segment)
-    candidate = updated.model_copy(update={"segments": candidate_segments})
+    # 修改出行内容后回到规划中（仅改标题仍保留原保存状态）。
+    content_changed = bool(changes.model_fields_set - {"title"})
+    candidate = updated.model_copy(
+        update={
+            "segments": candidate_segments,
+            "status": TripStatus.DRAFT if content_changed else updated.status,
+        }
+    )
     try:
         candidate = TripPlan.model_validate(candidate.model_dump(mode="python"))
     except (ValidationError, ValueError) as error:

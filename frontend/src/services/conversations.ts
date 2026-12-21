@@ -223,6 +223,21 @@ export async function createConversation(
   return toConversation(data)
 }
 
+export async function createConversationForTrip(
+  tripId: string,
+  title?: string,
+  fetchImpl?: FetchLike,
+): Promise<Conversation> {
+  const body: Record<string, unknown> = {trip_id: tripId}
+  if (title !== undefined) body.title = title
+  const data = await requestApi<unknown>(
+    '/conversations',
+    {method: 'POST', body},
+    fetchImpl,
+  )
+  return toConversation(data)
+}
+
 export async function getConversation(
   id: string,
   fetchImpl?: FetchLike,
