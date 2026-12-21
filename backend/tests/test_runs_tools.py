@@ -434,6 +434,9 @@ def test_rejected_plan_does_not_dispatch_or_fake_tool_success(
         assert calls["count"] == 0
         assert list_tool_executions(database, uuid.UUID(run_id)) == []
         system = model.calls[0][0].content
-        assert "TOOL_NOT_AVAILABLE" in system or "TOOL_PLAN_REJECTED" in system
+        assert (
+            "UNAUTHORIZED_OBJECT" in system
+            or "TOOL_PLAN_REJECTED" in system
+        )
         assert "C:" not in system and "D:" not in system
         assert semantic_payload(system)["authorized"] is False

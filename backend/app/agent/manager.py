@@ -189,6 +189,8 @@ class RunManager(ManagerRuntimeMixin):
                             or tool_stage.canvas is not None
                             or tool_stage.focus_updates
                             or tool_stage.planning_sets
+                            or tool_stage.pending_operation_update is not None
+                            or tool_stage.order_refs
                         ):
                             tool_records = ToolStateRecords(
                                 display_collections=tool_stage.display_collections,
@@ -196,6 +198,8 @@ class RunManager(ManagerRuntimeMixin):
                                 canvas=tool_stage.canvas,
                                 focus_updates=tool_stage.focus_updates,
                                 planning_sets=tool_stage.planning_sets,
+                                pending_operation_update=tool_stage.pending_operation_update,
+                                order_refs=tool_stage.order_refs,
                             )
                         if tool_stage.canvas is not None:
                             canvas = tool_stage.canvas

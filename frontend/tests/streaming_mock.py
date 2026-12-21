@@ -21,6 +21,7 @@ if str(ROOT / "backend") not in sys.path:
 
 from app.database.migrate import upgrade_database  # noqa: E402
 from conversations import _free_port, _kill_tree, _wait_health  # noqa: E402
+from ticketing_mock import ticketing_reply  # noqa: E402
 
 MODEL = "deepseek-e2e-mock"
 TEST_KEY = "sk-e2e-test-key-not-real"
@@ -291,6 +292,10 @@ class _MockHandler(BaseHTTPRequestHandler):
             knowledge = knowledge_reply(system, last_user)
             if knowledge is not None:
                 self._stream_text([knowledge], include_usage)
+                return
+            ticketing = ticketing_reply(system, last_user)
+            if ticketing is not None:
+                self._stream_text([ticketing], include_usage)
                 return
             self._stream_text([f"模拟回复：{last_user}"], include_usage)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):

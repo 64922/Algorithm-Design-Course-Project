@@ -25,7 +25,7 @@ def test_railway_migration_creates_contract_tables_constraints_and_indexes(
         tables = set(inspector.get_table_names())
         assert {"stations", "simulated_services", "simulated_inventory"} <= tables
         assert current_revision(database.engine) == head_revision()
-        assert head_revision() == "0006_tool_executions"
+        assert head_revision() == "0007_orders_ticketing"
 
         station_columns = {column["name"] for column in inspector.get_columns("stations")}
         assert {"id", "station_code", "name", "city"} <= station_columns

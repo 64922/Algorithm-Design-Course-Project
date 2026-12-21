@@ -10,6 +10,7 @@ from app.agent.task_graph import TaskDefinition, TaskGraph, TaskGraphError, vali
 from app.agent.tool_registry import (
     ALL_TOOL_NAMES,
     AgentContext,
+    ToolMode,
     ToolRegistry,
     create_tool_registry,
 )
@@ -120,6 +121,9 @@ def test_registry_marks_only_delivered_capabilities_available_and_never_fakes_su
             "rename_trip",
             "copy_trip",
             "delete_trip",
+            "list_orders",
+            "get_order_details",
+            "prepare_booking",
         ):
             spec = registry.spec(name)
             assert spec is not None
@@ -127,11 +131,10 @@ def test_registry_marks_only_delivered_capabilities_available_and_never_fakes_su
             assert spec.handler is not None
             assert spec.unavailable_reason is None
 
+        assert registry.spec("prepare_booking").mode is ToolMode.WRITE
+
         for name in (
-            "list_orders",
-            "get_order_details",
             "estimate_fee",
-            "prepare_booking",
             "prepare_refund",
             "prepare_change",
         ):
@@ -240,7 +243,7 @@ def test_graph_validation_rejects_unknown_fields_tools_unavailable_duplicates_de
                 _graph(
                     TaskDefinition(
                         task_id="t1",
-                        tool="list_orders",
+                        tool="prepare_refund",
                         params={},
                     )
                 ),

@@ -28,6 +28,7 @@ from app.nlp.service import SemanticService
 from app.rag import models as _rag_models  # noqa: F401
 from app.railway import models as _railway_models  # noqa: F401
 from app.speech.service import SpeechService
+from app.ticketing import models as _ticketing_models  # noqa: F401
 from app.trips import models as _trips_models  # noqa: F401
 from app.trips.seed import seed_passengers
 
