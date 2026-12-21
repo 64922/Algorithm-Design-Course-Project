@@ -376,6 +376,9 @@ def _verify_page(base: str, historical_id: uuid.UUID) -> None:
         expect(loc(".sxRead")).to_contain_text("生效日期：未标注")
         expect(loc(".sxRead")).to_contain_text("核验日期：2026-12-20")
         assert any("/api/knowledge?q=" in url for url in requests)
+        assert any(url.endswith("/api/knowledge/ask") for url in requests), (
+            "知识页提问统一走共享问答接口，不再由前端正则决定是否调用"
+        )
 
         versions = loc(".sxVersions button")
         expect(versions).to_have_count(2)

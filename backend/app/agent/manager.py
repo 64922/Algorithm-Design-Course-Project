@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent import repository
+from app.agent.answer_stage import is_pure_knowledge_turn, run_answer_stage
 from app.agent.context_stage import build_context_bundle
 from app.agent.errors import ErrorInfo, error_for
 from app.agent.events import RunEvent, make_event
@@ -16,22 +17,22 @@ from app.agent.execution_store import (
     TaskExecutionRecord,
     list_tool_executions,
 )
+from app.agent.knowledge_stage import provided_from_knowledge_items
 from app.agent.manager_lifecycle import (
     cancel_run,
     shutdown_runs,
     subscribe_run,
     unsubscribe_run,
 )
+from app.agent.manager_persist import finish_cancelled, persist_and_complete
 from app.agent.model import SYSTEM_INSTRUCTION, ChatMessage, ChatModel, TokenUsage
 from app.agent.semantic_stage import (
     SemanticStageOutcome,
     execute_semantic_stage,
-    semantic_focus_snapshot,
 )
 from app.agent.state import RunGone, RunState, Subscription
 from app.agent.streaming import (
     StreamOutcome,
-    consume_answer_stream,
     task_payload,
     token_usage_payload,
 )
@@ -44,6 +45,8 @@ from app.conversation.context_builder import render_context_sections
 from app.database.session import Database
 from app.nlp.schemas import ParseResult
 from app.nlp.service import SemanticService
+from app.rag.qa_contracts import MAX_PROVIDED_EVIDENCE
+from app.rag.qa_prompt import render_knowledge_instruction
 
 logger = logging.getLogger("railmind")
 
@@ -210,25 +213,6 @@ class RunManager:
         state.append(event)
         return event
 
-    async def _finish_cancelled(
-        self,
-        run_id: uuid.UUID,
-        content: str,
-        token_usage: dict[str, object] | None,
-        semantic_result: ParseResult | None = None,
-    ) -> None:
-        self._emit(run_id, "task.cancelled", task_payload())
-        assistant_id = await self._persist_and_complete(
-            run_id, content, status="CANCELLED", semantic_result=semantic_result
-        )
-        payload: dict[str, Any] = {"status": "CANCELLED"}
-        if assistant_id is not None:
-            payload["assistant_message_id"] = assistant_id
-        self._emit_terminal(
-            run_id, "run.cancelled", payload, status="CANCELLED",
-            error_code=None, token_usage=token_usage,
-        )
-
     async def _execute(self, run_id: uuid.UUID) -> None:
         state = self._state(run_id)
         assistant_message_id = repository.assistant_message_id(run_id)
@@ -239,6 +223,10 @@ class RunManager:
         summary_update: str | None = None
         summary_cursor: int | None = None
         tool_records: ToolStateRecords | None = None
+        strict_content: str | None = None
+        citations: list[object] = []
+        knowledge_snapshot: dict[str, Any] | None = None
+        stream_outcome: StreamOutcome | None = None
         try:
             context = repository.load_context(self.database, run_id)
             if context is None:
@@ -295,12 +283,23 @@ class RunManager:
                                 display_collections=tool_stage.display_collections,
                                 pending_operations=tool_stage.pending_operations,
                             )
+                        qa_context = tool_stage.knowledge_qa
                         bundle = build_context_bundle(
                             self.database,
                             context,
                             semantic_result,
                             tool_stage.knowledge_items,
                             tool_records=tool_records,
+                            knowledge_instruction=(
+                                render_knowledge_instruction(qa_context.resolution)
+                                if qa_context is not None
+                                else ""
+                            ),
+                            max_knowledge_items=(
+                                MAX_PROVIDED_EVIDENCE
+                                if qa_context is not None
+                                else None
+                            ),
                         )
                         if bundle.summary_updated:
                             summary_update = bundle.summary
@@ -322,39 +321,66 @@ class RunManager:
                                 for item in bundle.messages
                             ],
                         ]
-                        outcome = StreamOutcome()
-                        try:
-                            await consume_answer_stream(
-                                self._model,
-                                messages,
-                                run_id=run_id,
-                                cancel_event=state.cancel_event,
-                                emit_delta=lambda text: self._emit(
-                                    run_id,
-                                    "message.delta",
-                                    {
-                                        "message_id": str(assistant_message_id),
-                                        "text": text,
-                                    },
-                                ),
-                                outcome=outcome,
+                        strict_context = (
+                            qa_context
+                            if is_pure_knowledge_turn(
+                                qa_context,
+                                knowledge_only=tool_stage.knowledge_only,
                             )
-                        finally:
-                            accumulated = outcome.accumulated
-                            model_name = outcome.model_name
-                            usage = outcome.usage
-                        if outcome.cancelled:
+                            else None
+                        )
+                        provided = (
+                            provided_from_knowledge_items(
+                                bundle.knowledge_items, strict_context
+                            )
+                            if strict_context is not None
+                            else []
+                        )
+                        stream_outcome = StreamOutcome()
+                        stage_result = await run_answer_stage(
+                            model=self._model,
+                            messages=messages,
+                            run_id=run_id,
+                            cancel_event=state.cancel_event,
+                            emit_delta=lambda text: self._emit(
+                                run_id,
+                                "message.delta",
+                                {
+                                    "message_id": str(assistant_message_id),
+                                    "text": text,
+                                },
+                            ),
+                            strict_context=strict_context,
+                            provided=provided,
+                            outcome=stream_outcome,
+                        )
+                        accumulated = stage_result.accumulated
+                        model_name = stage_result.model_name
+                        usage = stage_result.usage
+                        if stage_result.cancelled:
                             cancelled = True
-                        failure = outcome.failure
+                        failure = stage_result.failure
+                        strict_content = stage_result.final_content
+                        citations = list(stage_result.citations)
+                        knowledge_snapshot = stage_result.knowledge_snapshot
 
             if state.cancel_event.is_set() and failure is None:
                 cancelled = True
-            content = "".join(accumulated)
+            content = (
+                strict_content
+                if strict_content is not None
+                else "".join(accumulated)
+            )
             token_usage = token_usage_payload(usage, model_name)
 
             if cancelled:
-                await self._finish_cancelled(
-                    run_id, content, token_usage, semantic_result=semantic_result
+                await finish_cancelled(
+                    self,
+                    run_id,
+                    content,
+                    token_usage,
+                    semantic_result=semantic_result,
+                    citations=citations if strict_content is not None else None,
                 )
             elif failure is not None:
                 logger.warning(
@@ -364,7 +390,8 @@ class RunManager:
                 )
                 failed_payload = {**task_payload(), "error": failure.to_payload()}
                 self._emit(run_id, "task.failed", failed_payload)
-                assistant_final_id = await self._persist_and_complete(
+                assistant_final_id = await persist_and_complete(
+                    self,
                     run_id,
                     content,
                     status="FAILED",
@@ -385,7 +412,8 @@ class RunManager:
                 )
             else:
                 self._emit(run_id, "task.completed", task_payload())
-                assistant_final_id = await self._persist_and_complete(
+                assistant_final_id = await persist_and_complete(
+                    self,
                     run_id,
                     content,
                     status="COMPLETED",
@@ -393,6 +421,8 @@ class RunManager:
                     summary_update=summary_update,
                     tool_records=tool_records,
                     summary_cursor=summary_cursor,
+                    citations=citations,
+                    knowledge_snapshot=knowledge_snapshot,
                 )
                 payload = {"status": "COMPLETED"}
                 if assistant_final_id is not None:
@@ -412,9 +442,15 @@ class RunManager:
                 self._abandon(state)
             else:
                 try:
-                    await self._finish_cancelled(
+                    cancel_text = (
+                        "".join(stream_outcome.accumulated)
+                        if stream_outcome is not None
+                        else "".join(accumulated)
+                    )
+                    await finish_cancelled(
+                        self,
                         run_id,
-                        "".join(accumulated),
+                        cancel_text,
                         token_usage_payload(usage, model_name),
                         semantic_result=semantic_result,
                     )
@@ -448,44 +484,3 @@ class RunManager:
                     break
                 if stale.done and stale.task is None and not stale.subscribers:
                     del self._states[stale_id]
-
-    async def _persist_and_complete(
-        self,
-        run_id: uuid.UUID,
-        content: str,
-        *,
-        status: str,
-        semantic_result: ParseResult | None = None,
-        summary_update: str | None = None,
-        tool_records: ToolStateRecords | None = None,
-        summary_cursor: int | None = None,
-    ) -> str | None:
-        if not content.strip():
-            return None
-        snapshot: dict[str, object] | None = None
-        if semantic_result is not None and status in {"COMPLETED", "CANCELLED"}:
-            snapshot = semantic_focus_snapshot(
-                run_id, repository.assistant_message_id(run_id), semantic_result
-            )
-        persisted_id = repository.persist_assistant_message(
-            self.database,
-            run_id,
-            content=content,
-            status=status,
-            citations=[],
-            semantic_snapshot=snapshot,
-            parse_result=semantic_result,
-            track_state=status == "COMPLETED",
-            summary_update=summary_update if status == "COMPLETED" else None,
-            tool_records=tool_records if status == "COMPLETED" else None,
-            summary_cursor=summary_cursor if status == "COMPLETED" else None,
-        )
-        if persisted_id is None:
-            raise RunGone()
-        payload: dict[str, Any] = {
-            "message_id": str(persisted_id),
-            "citations": [],
-            "status": status,
-        }
-        self._emit(run_id, "message.completed", payload)
-        return str(persisted_id)

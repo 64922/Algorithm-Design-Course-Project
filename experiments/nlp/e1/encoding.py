@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import torch
@@ -35,6 +35,8 @@ class TokenizedText:
     special_tokens_mask: list[int]
     token_length: int
     max_length: int
+    utterance_token_mask: list[int] = field(default_factory=list)
+    context_offsets: list[tuple[int, int]] = field(default_factory=list)
 
     @property
     def overlong(self) -> bool:
@@ -61,6 +63,40 @@ def _flatten_single(value: Any) -> list[Any]:
     return value
 
 
+def _parse_encoded(
+    encoded: dict[str, Any], tokenizer: Any, input_ids: list[int]
+) -> tuple[list[tuple[int, int]], list[int], list[int], list[int]]:
+    """提取 offsets、原始特殊符号掩码、attention_mask 与 token_type_ids。"""
+    offsets_raw = encoded.get("offset_mapping")
+    if offsets_raw is None:
+        offsets_raw = encoded.get("offsets_mapping")
+    if offsets_raw is None:
+        raise RuntimeError("tokenizer did not return offset mapping")
+    offsets = [
+        (int(pair[0]), int(pair[1]))
+        for pair in _flatten_single(list(offsets_raw))
+    ]
+    special_raw = encoded.get("special_tokens_mask")
+    if special_raw is None:
+        special_raw = tokenizer.get_special_tokens_mask(
+            input_ids, already_has_special_tokens=True
+        )
+    raw_special = [int(value) for value in _flatten_single(list(special_raw))]
+    attention_raw = encoded.get("attention_mask")
+    attention = (
+        [1] * len(input_ids)
+        if attention_raw is None
+        else [int(value) for value in _flatten_single(list(attention_raw))]
+    )
+    token_type_raw = encoded.get("token_type_ids")
+    token_type_ids = (
+        [0] * len(input_ids)
+        if token_type_raw is None
+        else [int(value) for value in _flatten_single(list(token_type_raw))]
+    )
+    return offsets, raw_special, attention, token_type_ids
+
+
 def tokenize_text(text: str, tokenizer: Any, max_length: int) -> TokenizedText:
     """对单条当前句进行分词，返回偏移且不截断、不补齐。"""
     encoded = tokenizer(
@@ -72,37 +108,64 @@ def tokenize_text(text: str, tokenizer: Any, max_length: int) -> TokenizedText:
         return_attention_mask=True,
     )
     input_ids = [int(value) for value in _flatten_single(encoded["input_ids"])]
-    offsets_raw = encoded.get("offset_mapping")
-    if offsets_raw is None:
-        offsets_raw = encoded.get("offsets_mapping")
-    if offsets_raw is None:
-        raise RuntimeError("tokenizer did not return offset mapping")
-    offsets_flat = _flatten_single(list(offsets_raw))
-    offsets = [(int(pair[0]), int(pair[1])) for pair in offsets_flat]
-    special_raw = encoded.get("special_tokens_mask")
-    if special_raw is None:
-        special_raw = tokenizer.get_special_tokens_mask(
-            input_ids, already_has_special_tokens=True
-        )
-    special = [int(value) for value in _flatten_single(list(special_raw))]
-    attention_raw = encoded.get("attention_mask")
-    if attention_raw is None:
-        attention = [1] * len(input_ids)
-    else:
-        attention = [int(value) for value in _flatten_single(list(attention_raw))]
-    token_type_raw = encoded.get("token_type_ids")
-    if token_type_raw is None:
-        token_type_ids = [0] * len(input_ids)
-    else:
-        token_type_ids = [int(value) for value in _flatten_single(list(token_type_raw))]
+    offsets, raw_special, attention, token_type_ids = _parse_encoded(
+        encoded, tokenizer, input_ids
+    )
     return TokenizedText(
         input_ids=input_ids,
         token_type_ids=token_type_ids,
         attention_mask=attention,
         offsets=offsets,
-        special_tokens_mask=special,
+        special_tokens_mask=raw_special,
         token_length=len(input_ids),
         max_length=int(max_length),
+        utterance_token_mask=[0 if value else 1 for value in raw_special],
+        context_offsets=[],
+    )
+
+
+def tokenize_pair_text(
+    context_text: str, utterance: str, tokenizer: Any, max_length: int
+) -> TokenizedText:
+    """对（上下文，当前句）句对分词；上下文与特殊符号标记为槽位忽略。
+
+    当前句 token offsets 相对当前句原文，上下文 token offsets 相对上下文原文。
+    `special_tokens_mask` 返回槽位/解码忽略掩码（特殊符号与上下文 token 为 1），
+    使 align_token_labels 与 decode_slot_predictions 可直接复用而不监督历史。
+    """
+    encoded = tokenizer(
+        context_text,
+        utterance,
+        add_special_tokens=True,
+        truncation=False,
+        return_offsets_mapping=True,
+        return_special_tokens_mask=True,
+        return_attention_mask=True,
+    )
+    input_ids = [int(value) for value in _flatten_single(encoded["input_ids"])]
+    offsets, raw_special, attention, token_type_ids = _parse_encoded(
+        encoded, tokenizer, input_ids
+    )
+    utterance_token_mask = [
+        1 if token_type_ids[index] == 1 and raw_special[index] == 0 else 0
+        for index in range(len(input_ids))
+    ]
+    slot_ignore_mask = [0 if mask else 1 for mask in utterance_token_mask]
+    context_offsets = [
+        offsets[index]
+        for index in range(len(input_ids))
+        if token_type_ids[index] == 0 and raw_special[index] == 0
+    ]
+    return TokenizedText(
+        input_ids=input_ids,
+        token_type_ids=token_type_ids,
+        attention_mask=attention,
+        offsets=offsets,
+        special_tokens_mask=slot_ignore_mask,
+        token_length=len(input_ids),
+        max_length=int(max_length),
+        utterance_token_mask=utterance_token_mask,
+        context_offsets=context_offsets,
     )
 
 

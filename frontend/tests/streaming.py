@@ -247,7 +247,9 @@ def main() -> None:
                         expect(loc(".thread")).to_contain_text("第二问回答：已收到上下文。")
                         expect(loc(".thread")).to_contain_text("认证恢复后的回答")
                         expect(loc(".thread .halt")).to_have_count(1)
-                        expect(loc(".thread .pendingReply")).to_have_count(1)
+                        expect(loc(".thread .pendingReply")).to_have_count(0)
+                        expect(loc(".thread .fault")).to_have_count(1)
+                        expect(loc(".thread .fault")).to_contain_text("模型凭据异常")
                         assert loc(".thread .reply strong").filter(
                             has_text="粗体回答"
                         ).count() >= 1

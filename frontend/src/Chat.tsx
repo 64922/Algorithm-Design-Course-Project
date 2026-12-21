@@ -1,14 +1,14 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
-import Markdown from 'react-markdown'
-import gfm from 'remark-gfm'
 import {ArrowDown,ArrowUpRight,BookOpen,ChevronDown,ChevronLeft,ChevronRight,Copy,Ellipsis,FileText,RotateCcw,SquarePen,ThumbsDown,ThumbsUp,TriangleAlert,X} from 'lucide-react'
 import {Mark} from './Art'
+import {CitationMarkdown,type CitationHandler} from './CitationView'
 import {clauses,source,type Turn} from './services/demo'
 import {failures} from './services/dialogue'
+import type {KnowledgeCitation} from './services/citations'
 
 type Props={
  turns:Turn[],count:number,step:number,composer:ReactNode,
- open:(n:number)=>void,notice:(s:string)=>void,
+ open:CitationHandler,notice:(s:string)=>void,
  change:(index:number,q:string,action:'edit'|'retry'|'regenerate')=>void,
  switchTo:(index:number,version:number)=>void,
  vote:(index:number,value:number)=>void
@@ -31,21 +31,11 @@ function Progress({turn,step}:{turn:Turn,step:number}){
  </div>
 }
 
-function Reply({text,open}:{text:string,open:Props['open']}){
- return <Markdown remarkPlugins={[gfm]} skipHtml components={{
-   img:()=>null,
-   a:({href,children})=>{
-     const n=Number(href?.match(/^#ref([12])$/)?.[1])
-     if(!n)return <>{children}</>
-     const clause=clauses[n-1]
-     return <button className="ref" aria-label={'引用 '+n} onClick={()=>open(n)}>
-       {n}<span role="tooltip"><b>12306 · {clause.title}</b>“{clause.quote}”</span>
-     </button>
-   }
- }}>{text}</Markdown>
+function Reply({text,citations,open}:{text:string,citations?:KnowledgeCitation[],open:Props['open']}){
+ return <CitationMarkdown text={text} citations={citations} fallback={clauses} open={open}/>
 }
 
-export function Reader({selected,close,select}:{selected:number,close:()=>void,select:Props['open']}){
+export function Reader({selected,close,select}:{selected:number,close:()=>void,select:(n:number)=>void}){
  const button=useRef<HTMLButtonElement>(null)
  useEffect(()=>{
    button.current?.focus({preventScroll:true})
@@ -115,19 +105,19 @@ export function Chat({turns,count,step,composer,open,notice,change,switchTo,vote
          <strong><TriangleAlert/> {failures[t.failure][0]}</strong><p>{failures[t.failure][1]}</p>
          <button disabled={running} onClick={()=>change(i,t.q,'retry')}><RotateCcw/>{t.failure===3?'放宽时间重新查询':'重新尝试'}</button>
        </div>:<>
-         {!pending&&<div className="reply">{t.pendingReply&&!body&&<p className="pendingReply">暂无助手回复，可重新发送问题。</p>}<Reply text={body} open={open}/>{live&&<i/>}</div>}
+         {!pending&&<div className="reply">{t.pendingReply&&!body&&<p className="pendingReply">暂无助手回复，可重新发送问题。</p>}<Reply text={body} citations={t.citations} open={open}/>{live&&<i/>}</div>}
          {t.stopped&&<div className="halt">已停止生成</div>}
          {t.error&&<div className="fault" role="alert">
            <strong><TriangleAlert/> {t.error.title}</strong><p>{t.error.message}</p>
            <button disabled={running} onClick={()=>change(i,t.q,'retry')}><RotateCcw/>重新尝试</button>
          </div>}
-         {t.citation&&!live&&!t.stopped&&<button className="source" onClick={()=>open(1)}><FileText/>中国铁路 12306 · 2 处引用<ChevronRight/></button>}
+         {(t.citation||!!t.citations?.length)&&!live&&!t.stopped&&<button className="source" onClick={()=>open(1,t.citations)}><FileText/>{t.citations?.length?`铁路知识来源 · ${t.citations.length} 处引用`:'中国铁路 12306 · 2 处引用'}<ChevronRight/></button>}
          {!live&&!t.error&&<div className="actions">
            <button title="复制回答" onClick={()=>copy(t.a)}><Copy/></button>
            {[1,-1].map(v=><button key={v} title={v===1?'有帮助':'不满意'} aria-pressed={t.vote===v} onClick={()=>vote(i,t.vote===v?0:v)}>{v===1?<ThumbsUp/>:<ThumbsDown/>}</button>)}
            <button title="重新生成" disabled={running} onClick={()=>change(i,t.q,'regenerate')}><RotateCcw/></button>
            <button title="更多" aria-expanded={more===i} onClick={()=>setMore(more===i?-1:i)}><Ellipsis/></button>
-           {more===i&&<button className="extra" onClick={()=>{setMore(-1);if(t.citation)open(1);else copy(t.q+'\n\n'+t.a)}}>{t.citation?'查看来源':'复制问答'}</button>}
+           {more===i&&<button className="extra" onClick={()=>{setMore(-1);if(t.citation||t.citations?.length)open(1,t.citations);else copy(t.q+'\n\n'+t.a)}}>{t.citation||t.citations?.length?'查看来源':'复制问答'}</button>}
          </div>}
        </>}
        {t.versions&&!live&&<div className="versions">

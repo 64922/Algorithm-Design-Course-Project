@@ -6,12 +6,14 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from pydantic import JsonValue
-from sqlalchemy import literal_column, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.agent.model import ChatMessage
+from app.agent.context_loader import RunContext as RunContext
+from app.agent.context_loader import load_context as load_context
 from app.agent.tool_state_records import ToolStateRecords, apply_tool_records_to_focus
 from app.conversation.context_builder import TripContext
+from app.conversation.message_ids import assistant_client_message_id
 from app.conversation.models import AgentRun, Conversation, ConversationState, Message
 from app.conversation.state import update_conversation_state
 from app.conversation.state_models import json_value, parse_session_memory
@@ -46,15 +48,6 @@ class RunDetail:
     run: RunRecord
     assistant_message_id: uuid.UUID | None
     assistant_citations: list[object]
-
-
-@dataclass(frozen=True)
-class RunContext:
-    conversation_id: uuid.UUID
-    message_id: uuid.UUID
-    messages: tuple[ChatMessage, ...]
-    created_at: datetime
-    state_revision: int
 
 
 @dataclass(frozen=True)
@@ -166,10 +159,6 @@ def load_bound_trip(
     return _trip_context(plan), _confirmed_plan_facts(plan)
 
 
-def assistant_client_message_id(run_id: uuid.UUID) -> str:
-    return f"assistant:{run_id}"
-
-
 def assistant_message_id(run_id: uuid.UUID) -> uuid.UUID:
     return uuid.uuid5(uuid.NAMESPACE_URL, f"railmind:assistant:{run_id}")
 
@@ -213,47 +202,6 @@ def get_run_detail(database: Database, run_id: uuid.UUID) -> RunDetail | None:
         )
 
 
-def load_context(database: Database, run_id: uuid.UUID) -> RunContext | None:
-    with database.session() as session:
-        run = session.get(AgentRun, run_id)
-        if run is None:
-            return None
-        rows = list(
-            session.scalars(
-                select(Message)
-                .where(Message.conversation_id == run.conversation_id)
-                .order_by(Message.created_at.asc(), literal_column("messages.rowid").asc())
-            )
-        )
-        conversation_id = run.conversation_id
-        message_id = run.message_id
-        current_index = next(
-            (index for index, row in enumerate(rows) if row.id == message_id),
-            None,
-        )
-        if current_index is None:
-            return None
-        messages = tuple(
-            ChatMessage(role=row.role, content=row.content)
-            for row in rows[: current_index + 1]
-            if row.role in (USER_ROLE, ASSISTANT_ROLE) and row.content.strip()
-        )
-        current = rows[current_index]
-        created_at = to_utc(current.created_at)
-        state_revision = session.scalar(
-            select(ConversationState.revision).where(
-                ConversationState.conversation_id == conversation_id
-            )
-        )
-    return RunContext(
-        conversation_id=conversation_id,
-        message_id=message_id,
-        messages=messages,
-        created_at=created_at,
-        state_revision=int(state_revision) if state_revision is not None else 1,
-    )
-
-
 def mark_running(database: Database, run_id: uuid.UUID) -> bool:
     with database.session() as session:
         row = session.get(AgentRun, run_id)
@@ -282,6 +230,7 @@ def _save_semantic_focus(
     summary_update: str | None = None,
     tool_records: ToolStateRecords | None = None,
     summary_cursor: int | None = None,
+    knowledge_snapshot: dict[str, object] | None = None,
 ) -> None:
     row = session.scalar(
         select(ConversationState).where(ConversationState.conversation_id == conversation_id)
@@ -328,6 +277,8 @@ def _save_semantic_focus(
             )
             focus_raw["session_memory"] = updated_session.model_dump(mode="json")
     focus_raw["last_semantic_parse"] = semantic_snapshot
+    if knowledge_snapshot is not None:
+        focus_raw["last_knowledge_qa"] = knowledge_snapshot
     update_conversation_state(
         session,
         conversation_id,
@@ -351,6 +302,7 @@ def persist_assistant_message(
     summary_update: str | None = None,
     tool_records: ToolStateRecords | None = None,
     summary_cursor: int | None = None,
+    knowledge_snapshot: dict[str, object] | None = None,
 ) -> uuid.UUID | None:
     if not content.strip():
         return None
@@ -380,6 +332,7 @@ def persist_assistant_message(
                     summary_update=summary_update,
                     tool_records=tool_records,
                     summary_cursor=summary_cursor,
+                    knowledge_snapshot=knowledge_snapshot,
                 )
             return existing.id
         message = Message(
@@ -408,6 +361,7 @@ def persist_assistant_message(
                 summary_update=summary_update,
                 tool_records=tool_records,
                 summary_cursor=summary_cursor,
+                knowledge_snapshot=knowledge_snapshot,
             )
         return message.id
 

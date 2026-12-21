@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.agent import models as _agent_models  # noqa: F401
+from app.agent.knowledge_ask import KnowledgeAskUseCase
 from app.agent.manager import RunManager
 from app.agent.model import ChatModel, DeepSeekChatModel
 from app.agent.tool_planner import TaskPlanner
@@ -52,9 +53,11 @@ def create_app(
     resolved_tools = tool_registry or ToolRegistry.create_default(
         resolved_database, settings=resolved_settings
     )
+    resolved_chat_model = chat_model or DeepSeekChatModel(resolved_settings)
+    knowledge_ask = KnowledgeAskUseCase(resolved_tools, resolved_chat_model)
     run_manager = RunManager(
         resolved_database,
-        chat_model or DeepSeekChatModel(resolved_settings),
+        resolved_chat_model,
         semantic_service=resolved_semantic,
         tool_registry=resolved_tools,
         tool_planner=tool_planner,
@@ -87,6 +90,8 @@ def create_app(
     app.state.semantic_service = resolved_semantic
     app.state.speech_service = resolved_speech
     app.state.tool_registry = resolved_tools
+    app.state.chat_model = resolved_chat_model
+    app.state.knowledge_ask = knowledge_ask
 
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next):  # type: ignore[no-untyped-def]

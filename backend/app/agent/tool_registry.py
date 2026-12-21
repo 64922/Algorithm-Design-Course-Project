@@ -32,6 +32,7 @@ from app.agent.tool_schemas import (
 )
 from app.core.config import Settings
 from app.core.time import utc_now
+from app.rag.qa_contracts import KnowledgeQueryResolution
 from app.rag.tool_schemas import (  # noqa: F401  # 复用 #19 知识工具契约
     GetKnowledgeSourceInput,
     GetKnowledgeSourceOutput,
@@ -77,6 +78,8 @@ class AgentContext:
     allowed_option_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
     allowed_passenger_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
     trip_revisions: dict[uuid.UUID, int] = field(default_factory=dict)
+    allow_write_tools: bool = True
+    knowledge_resolution: KnowledgeQueryResolution | None = None
 
 
 ToolHandler = Callable[[Any, AgentContext], BaseModel]

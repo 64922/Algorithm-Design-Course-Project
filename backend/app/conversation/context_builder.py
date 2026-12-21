@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from app.conversation.context_sections import (
     MAX_CONTEXT_TOKENS,
+    MAX_KNOWLEDGE_ITEMS,
     MAX_RECENT_TURNS,
     MAX_TOOL_ITEMS,
     SOURCE_NAMES,
@@ -62,6 +63,12 @@ class KnowledgeEvidence(BaseModel):
     relevance: float = Field(default=0.0, ge=0.0, le=1.0)
     related_intents: list[str] = Field(default_factory=list)
     topics: list[str] = Field(default_factory=list)
+    evidence_id: str | None = Field(default=None, max_length=16)
+    publisher: str = Field(default="", max_length=200)
+    source_url: str = Field(default="", max_length=500)
+    section: str = Field(default="", max_length=300)
+    location: str = Field(default="", max_length=200)
+    verified_at: str | None = Field(default=None, max_length=32)
 
 
 class ContextRequest(BaseModel):
@@ -76,6 +83,8 @@ class ContextRequest(BaseModel):
     requested_attributes: list[str] = Field(default_factory=list)
     trip: TripContext | None = None
     knowledge_items: list[KnowledgeEvidence] = Field(default_factory=list)
+    knowledge_instruction: str = ""
+    max_knowledge_items: int = Field(default=MAX_KNOWLEDGE_ITEMS, ge=1, le=10)
     budget_tokens: int = Field(default=MAX_CONTEXT_TOKENS, ge=128)
     recent_turn_limit: int = Field(default=MAX_RECENT_TURNS, ge=1)
 
@@ -85,6 +94,7 @@ class ContextBundle(BaseModel):
 
     sections: dict[str, str]
     messages: list[ContextMessage]
+    knowledge_items: list[KnowledgeEvidence] = Field(default_factory=list)
     summary: str | None = None
     summary_updated: bool = False
     summary_failed: bool = False
@@ -153,6 +163,7 @@ def build_context(
         request.knowledge_items,
         intents=request.intents,
         input_text=request.input_text,
+        limit=request.max_knowledge_items,
     )
     working = request.working_memory
     tool_limit = MAX_TOOL_ITEMS
@@ -229,6 +240,7 @@ def build_context(
     return ContextBundle(
         sections=sections,
         messages=messages,
+        knowledge_items=list(knowledge),
         summary=summary,
         summary_updated=summary_updated,
         summary_failed=summary_failed,

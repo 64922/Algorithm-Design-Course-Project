@@ -9,6 +9,11 @@ from sqlalchemy import delete, literal_column, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.conversation.branch_store import (
+    add_write_guarded_run,
+    append_followup_if_branched,
+)
+from app.conversation.branching import validate_canvas_snapshot
 from app.conversation.dto import (
     ConversationDetail,
     ConversationRecord,
@@ -22,6 +27,7 @@ from app.conversation.errors import (
     ClientMessageConflict,
     ConversationNotFound,
     ConversationValidationError,
+    MessageNotFound,
     MessageSubmissionStateError,
     StateValidationError,
 )
@@ -199,30 +205,27 @@ def _existing_submission(
     return MessageSubmission(message=message_record(existing), run=run_record(run))
 
 
-def submit_message(
+def validate_canvas(canvas: object) -> dict[str, object] | None:
+    try:
+        return validate_canvas_snapshot(canvas)
+    except ValueError as error:
+        raise ConversationValidationError(str(error)) from error
+
+
+def create_user_message_and_run(
     session: Session,
-    conversation_id: uuid.UUID,
+    conversation: Conversation,
     *,
     client_message_id: str,
     content: str,
     source: str,
-) -> MessageSubmission:
+) -> tuple[Message, AgentRun]:
+    """在调用方事务内创建用户消息与待执行记录，供普通消息与分支版本共用。"""
     _validate_message_input(client_message_id, content, source)
-    conversation = _conversation_row(session, conversation_id)
-    existing = session.scalar(
-        select(Message).where(
-            Message.conversation_id == conversation_id,
-            Message.client_message_id == client_message_id,
-        )
-    )
-    if existing is not None:
-        # 幂等重放不新增消息或执行，也不更新时间或标题。
-        return _existing_submission(session, conversation_id, existing, content)
-
     now = utc_now()
     message = Message(
         id=uuid.uuid4(),
-        conversation_id=conversation_id,
+        conversation_id=conversation.id,
         client_message_id=client_message_id,
         role=USER_MESSAGE_ROLE,
         content=content,
@@ -235,7 +238,7 @@ def submit_message(
     session.flush()
     run = AgentRun(
         id=uuid.uuid4(),
-        conversation_id=conversation_id,
+        conversation_id=conversation.id,
         message_id=message.id,
         status=INITIAL_RUN_STATUS,
         started_at=now,
@@ -249,6 +252,48 @@ def submit_message(
         conversation.title = auto_title(content)
     conversation.updated_at = now
     session.flush()
+    return message, run
+
+
+def submit_message(
+    session: Session,
+    conversation_id: uuid.UUID,
+    *,
+    client_message_id: str,
+    content: str,
+    source: str,
+    canvas: dict[str, object] | None = None,
+    write_guard: bool = False,
+) -> MessageSubmission:
+    _validate_message_input(client_message_id, content, source)
+    validated_canvas = validate_canvas(canvas)
+    conversation = _conversation_row(session, conversation_id)
+    existing = session.scalar(
+        select(Message).where(
+            Message.conversation_id == conversation_id,
+            Message.client_message_id == client_message_id,
+        )
+    )
+    if existing is not None:
+        # 幂等重放不新增消息或执行，也不更新时间或标题。
+        return _existing_submission(session, conversation_id, existing, content)
+
+    message, run = create_user_message_and_run(
+        session,
+        conversation,
+        client_message_id=client_message_id,
+        content=content,
+        source=source,
+    )
+    append_followup_if_branched(
+        session,
+        conversation_id,
+        user_message_id=message.id,
+        run_id=run.id,
+        canvas=validated_canvas,
+    )
+    if write_guard:
+        add_write_guarded_run(session, conversation_id, run.id)
     return MessageSubmission(message=message_record(message), run=run_record(run))
 
 
@@ -259,6 +304,8 @@ def submit_message_with_retry(
     client_message_id: str,
     content: str,
     source: str,
+    canvas: dict[str, object] | None = None,
+    write_guard: bool = False,
 ) -> MessageSubmission:
     """并发重复提交时唯一约束可能先于第二次查询拦截；回滚后按幂等语义重读。"""
     last_error: IntegrityError | None = None
@@ -271,6 +318,8 @@ def submit_message_with_retry(
                     client_message_id=client_message_id,
                     content=content,
                     source=source,
+                    canvas=canvas,
+                    write_guard=write_guard,
                 )
         except IntegrityError as error:
             last_error = error
@@ -278,14 +327,36 @@ def submit_message_with_retry(
     raise last_error
 
 
+def update_message_feedback(
+    session: Session,
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    *,
+    value: str | None,
+) -> MessageRecord:
+    _conversation_row(session, conversation_id)
+    message = session.get(Message, message_id)
+    if message is None or message.conversation_id != conversation_id:
+        raise MessageNotFound("消息不存在或不属于当前会话")
+    if message.role != "assistant":
+        raise ConversationValidationError("仅助手回复可以保存反馈")
+    if value not in {None, "UP", "DOWN"}:
+        raise ConversationValidationError("反馈值仅支持 UP、DOWN 或 null")
+    message.feedback = value
+    session.flush()
+    return message_record(message)
+
+
 __all__ = [
     "ConversationNotFound",
     "ConversationValidationError",
     "ClientMessageConflict",
     "StateValidationError",
+    "MessageNotFound",
     "MessageSubmission",
     "auto_title",
     "create_conversation",
+    "create_user_message_and_run",
     "delete_conversation",
     "get_conversation",
     "get_conversation_detail",
@@ -294,7 +365,9 @@ __all__ = [
     "rename_conversation",
     "submit_message",
     "submit_message_with_retry",
+    "update_message_feedback",
     "utc_now",
+    "validate_canvas",
     "validate_client_message_id",
     "validate_create_title",
     "validate_message_content",

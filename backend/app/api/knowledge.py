@@ -5,12 +5,19 @@ from datetime import date
 from typing import cast
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.agent.errors import KnowledgeAskUnavailable
+from app.agent.knowledge_ask import KnowledgeAskUseCase
+from app.api.errors import request_id_for
 from app.database.session import Database
 from app.rag import dto
 from app.rag import service as knowledge_service
 from app.rag.errors import KnowledgeNotFound
+from app.rag.qa_contracts import (
+    KnowledgeAnswerResult,
+    KnowledgeTurn,
+)
 
 router = APIRouter(tags=["knowledge"])
 
@@ -80,6 +87,21 @@ class KnowledgeDetailResponse(BaseModel):
     unavailable_reason: str | None
     chunks: list[KnowledgeChunkResponse]
     versions: list[KnowledgeVersionResponse]
+
+
+class KnowledgeAskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=2000)
+    history: list[KnowledgeTurn] = Field(default_factory=list, max_length=12)
+
+    @field_validator("question")
+    @classmethod
+    def _validate_question(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("问题不能为空")
+        return stripped
 
 
 def _database(request: Request) -> Database:
@@ -195,3 +217,22 @@ def get_knowledge(
             return _detail_payload(detail)
     except KnowledgeNotFound as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post(
+    "/knowledge/ask",
+    response_model=KnowledgeAnswerResult,
+    summary="基于已核验铁路知识证据回答提问",
+)
+async def ask_knowledge(
+    request: Request, payload: KnowledgeAskRequest
+) -> KnowledgeAnswerResult:
+    use_case = cast(KnowledgeAskUseCase, request.app.state.knowledge_ask)
+    try:
+        return await use_case.ask(
+            payload.question,
+            payload.history,
+            request_id=request_id_for(request),
+        )
+    except KnowledgeAskUnavailable as error:
+        raise HTTPException(status_code=503, detail=error.message) from error

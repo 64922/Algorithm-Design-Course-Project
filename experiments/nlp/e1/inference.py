@@ -13,6 +13,7 @@ from risawoz.labels import INTENT_LABELS
 
 from e1.encoding import (
     OverlongUtteranceError,
+    TokenizedText,
     decode_slot_predictions,
     pad_batch_inputs,
     tokenize_text,
@@ -20,19 +21,22 @@ from e1.encoding import (
 from e1.model import normalize_thresholds
 
 
-def predict_utterances(
-    utterances: Sequence[str],
+def predict_tokenized_inputs(
+    inputs: Sequence[tuple[str, TokenizedText]],
     *,
     model: torch.nn.Module,
     tokenizer: Any,
     thresholds: dict[str, float] | Sequence[float],
-    max_length: int,
     device: str | torch.device,
     batch_size: int = 32,
 ) -> list[dict[str, Any]]:
-    """仅根据当前句预测意图与槽位（不使用标签、历史分组）。"""
-    texts = list(utterances)
-    if not texts:
+    """对预先分词好的单句/句对执行共用前向、阈值判定与 BIO 解码。
+
+    `TokenizedText.special_tokens_mask` 标记槽位/解码忽略位（句对中上下文与特殊符号），
+    因此 E1/E2/E3 共用同一模型前向、意图概率阈值与当前句实体解码口径。
+    """
+    items = list(inputs)
+    if not items:
         return []
     threshold_map = normalize_thresholds(thresholds)
     resolved_device = torch.device(device)
@@ -40,20 +44,17 @@ def predict_utterances(
     model.to(resolved_device)
     pad_token_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else 0
     predictions: list[dict[str, Any]] = []
-    for start in range(0, len(texts), max(1, int(batch_size))):
-        batch_texts = texts[start : start + max(1, int(batch_size))]
-        tokenized = [
-            tokenize_text(text, tokenizer, max_length) for text in batch_texts
-        ]
-        for tokenized_text in tokenized:
-            if tokenized_text.overlong:
+    for start in range(0, len(items), max(1, int(batch_size))):
+        batch_items = items[start : start + max(1, int(batch_size))]
+        for _text, tokenized_text in batch_items:
+            if tokenized_text.token_length > tokenized_text.max_length:
                 raise OverlongUtteranceError(
                     tokenized_text.token_length, tokenized_text.max_length
                 )
         tensors = pad_batch_inputs(
-            [item.input_ids for item in tokenized],
-            [item.attention_mask for item in tokenized],
-            [item.token_type_ids for item in tokenized],
+            [tokenized_text.input_ids for _text, tokenized_text in batch_items],
+            [tokenized_text.attention_mask for _text, tokenized_text in batch_items],
+            [tokenized_text.token_type_ids for _text, tokenized_text in batch_items],
             pad_token_id=int(pad_token_id),
             device=resolved_device,
         )
@@ -67,9 +68,7 @@ def predict_utterances(
                 torch.sigmoid(outputs["intent_logits"].float()).cpu().tolist()
             )
             slot_label_ids = outputs["slot_logits"].argmax(dim=-1).cpu().tolist()
-        for row_index, (text, tokenized_text) in enumerate(
-            zip(batch_texts, tokenized, strict=True)
-        ):
+        for row_index, (text, tokenized_text) in enumerate(batch_items):
             row_probabilities = intent_probabilities[row_index]
             probability_map = {
                 label: float(row_probabilities[column])
@@ -103,6 +102,31 @@ def predict_utterances(
                 }
             )
     return predictions
+
+
+def predict_utterances(
+    utterances: Sequence[str],
+    *,
+    model: torch.nn.Module,
+    tokenizer: Any,
+    thresholds: dict[str, float] | Sequence[float],
+    max_length: int,
+    device: str | torch.device,
+    batch_size: int = 32,
+) -> list[dict[str, Any]]:
+    """仅根据当前句预测意图与槽位（不使用标签、历史分组）。"""
+    texts = list(utterances)
+    if not texts:
+        return []
+    tokenized = [tokenize_text(text, tokenizer, max_length) for text in texts]
+    return predict_tokenized_inputs(
+        list(zip(texts, tokenized, strict=True)),
+        model=model,
+        tokenizer=tokenizer,
+        thresholds=thresholds,
+        device=device,
+        batch_size=batch_size,
+    )
 
 
 def _predict_single_for_timing(

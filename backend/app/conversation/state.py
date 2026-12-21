@@ -104,6 +104,7 @@ def update_conversation_state(
     slots: object = _UNSET,
     summary: object = _UNSET,
     result_refs: object = _UNSET,
+    bump_revision: bool = True,
 ) -> ConversationStateData:
     conversation = session.get(Conversation, conversation_id)
     if conversation is None:
@@ -129,6 +130,7 @@ def update_conversation_state(
     row.slots = validated.slots
     row.summary = validated.summary
     row.result_refs = validated.result_refs
-    row.revision += 1
+    if bump_revision:
+        row.revision += 1
     session.flush()
     return _to_data(row)

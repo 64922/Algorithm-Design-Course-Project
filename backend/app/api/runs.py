@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime
@@ -83,21 +84,25 @@ def _run_payload(detail: repository.RunDetail) -> RunResponse:
     )
 
 
-def parse_last_event_id(header: str | None, run_id: uuid.UUID) -> int:
+def parse_last_event_id(header: str | None, run_id: uuid.UUID) -> int | None:
     if not header:
         return 0
     raw = header.strip()
     if not raw:
         return 0
-    parts = raw.split(":")
-    if parts[0] == str(run_id):
-        for part in parts[1:]:
-            if part.isdigit():
-                return int(part)
-        return 0
-    if raw.isdigit():
-        return int(raw)
-    return 0
+    prefix = f"{run_id}:"
+    if not raw.startswith(prefix):
+        return None
+    parts = raw[len(prefix) :].split(":")
+    if len(parts) == 1:
+        sequence_part = parts[0]
+    elif len(parts) == 2 and parts[1] == "resync":
+        sequence_part = parts[0]
+    else:
+        return None
+    if not re.fullmatch(r"[0-9]{1,20}", sequence_part):
+        return None
+    return int(sequence_part)
 
 
 def format_sse(event: RunEvent) -> str:
@@ -128,6 +133,14 @@ async def stream_run_events(request: Request, run_id: uuid.UUID) -> StreamingRes
         raise HTTPException(status_code=404, detail="执行记录不存在")
     manager = _manager(request)
     after_sequence = parse_last_event_id(request.headers.get("Last-Event-ID"), run_id)
+    if after_sequence is None:
+        notice = ResyncNotice(
+            run_id=run_id,
+            last_sequence=detail.run.last_sequence,
+            status=detail.run.status,
+            reason="invalid_cursor",
+        )
+        return _resync_response(notice)
     subscription = manager.subscribe(run_id, after_sequence)
     if subscription is None:
         notice = ResyncNotice(

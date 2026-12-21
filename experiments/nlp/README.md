@@ -242,3 +242,88 @@ python experiments/nlp/run_e1.py --verify-only `
 禁止联网，并校验标签版本/顺序与冻结映射一致。默认测试离线、不下载模型、不依赖 GPU（CPU 使用
 `BertConfig` tiny 模型/tiny tokenizer）；真实训练/验证不进默认 pytest。E1 仅当前句，不包含
 E2/E3、DeepSeek 协同或对话状态完全匹配/任务成功率，这些未测项不报告结论。
+
+## E2/E3 上下文增强联合模型（Issue #10）
+
+E2/E3 复用 E1 的模型定义、MacBERT 共享编码器联合损失、fast tokenizer/offset 对齐与解码、
+训练/选模/阈值/指标/产物记录及统一 `experiment_run.json`，保持固定划分、目标轮、训练
+超参数与指标口径一致；只替换上下文输入策略，全程离线并关闭 DeepSeek。上下文 token、特殊
+符号与 padding 的槽位目标为 `-100`，历史不提供实体监督，实体只从当前句 offsets 回读原文
+半开区间。超长时只从右端裁剪上下文前缀并保留当前句；当前句自身 `token_length > max_length`
+仍标记 `overlong` 隔离，不静默截断；首轮/无上一轮上下文时仅当前句。
+
+- **E2（上一轮系统回复句对）**：只从 `build_model_input(record)["history"]` 取
+  `role=system` 且 `turn_id=当前轮-1` 的上一轮系统回复与当前句组成句对；未来消息、当前轮
+  系统回复、状态/目标/动作/标签不进入输入。
+- **E3（精简预测历史状态摘要句对）**：固定字段顺序为
+  `已知条件：出发地/目的地/日期/车型/坐席；最近预测实体；待补充；已回放轮数`
+  （`STATE_FIELDS` 固定为 `DEPARTURE/DESTINATION/DATE/TRAIN_TYPE/SEAT_TYPE`，
+  摘要版本 `e3-state-summary-v1`）。按 `dialogue_id` 分组、`turn_id` 升序回放：本轮先由
+  `state_before` 渲染摘要预测本轮（意图+实体），再用本轮 `predicted_entities` 更新已知条件并
+  重算待补充字段与轮数；每个对话重置为空状态。状态更新只用预测实体（argmax，与意图阈值
+  无关）与轮数，避免与 dev 阈值选择循环依赖。首个目标轮无此前预测历史仅当前句。
+  dev/test 主结果摘要只来自此前模型预测状态（预测历史），不读原始 history 或任何真值标签；
+  训练句对摘要使用同对话 train 划分此前目标轮真值实体的 teacher forcing，来源与状态快照
+  逐样本写入 `training_context_sources.jsonl` 可追溯；本次不混报历史真值诊断。
+
+### E2/E3 运行与复现命令
+
+```powershell
+# 准备 data/processed/risawoz 与本地缓存的 MacBERT 基座权重后，在仓库根串行离线运行：
+$env:HF_HUB_OFFLINE = "1"
+
+# 1) E2（上一轮系统回复句对）
+python experiments/nlp/run_context.py `
+  --experiment e2 `
+  --processed-dir data/processed/risawoz `
+  --output-dir artifacts/experiments/nlp/e2 `
+  --model-dir artifacts/models/nlp/e2 `
+  --seed 20261220
+
+# 2) E3（预测历史状态摘要句对）
+python experiments/nlp/run_context.py `
+  --experiment e3 `
+  --processed-dir data/processed/risawoz `
+  --output-dir artifacts/experiments/nlp/e3 `
+  --model-dir artifacts/models/nlp/e3 `
+  --seed 20261220
+
+# 3) 读取 E2/E3 实际产物渲染中文汇总报告（可选 --e1-dir 只读既有 E1 对照）
+python experiments/nlp/run_context.py `
+  --render-report `
+  --e2-dir artifacts/experiments/nlp/e2 `
+  --e3-dir artifacts/experiments/nlp/e3 `
+  --e1-dir artifacts/experiments/nlp/e1 `
+  --report docs/nlp-e2-e3-context.md
+```
+
+可选参数：`--epochs`（3～8）、`--model-name`（默认 `hfl/chinese-macbert-base`，测试可注入
+本地 tiny 模型目录）、`--device auto|cuda|cpu`、`--project-root`。`--report` 仅与
+`--render-report` 搭配；训练命令不传 `--report`。真实结果报告见
+`docs/nlp-e2-e3-context.md`。
+
+### E2/E3 产物结构（默认被 `.gitignore` 忽略）
+
+| 位置 | 内容 |
+| --- | --- |
+| `artifacts/experiments/nlp/{e2,e3}/experiment_run.json` | 统一实验记录（`railmind-experiment-run-v1`，`experiment_id` 为 `nlp-e2`/`nlp-e3`） |
+| `artifacts/experiments/nlp/{e2,e3}/config.json` | 完整配置：环境/GPU/CUDA、种子、数据哈希、输入/上下文策略、上下文裁剪统计、选中轮次与阈值 |
+| `dev_selection.json` / `training_history.json` | 每轮 dev 选模与阈值选择；训练 loss/耗时/峰值显存/优化步 |
+| `metrics.json` / `dev_metrics.json` | 与 E1 同结构的意图/严格实体/三类分组/延迟/错误摘要指标（`e1-metrics-v1` 口径共用） |
+| `predictions_{dev,test}.jsonl` | E1 字段外加 `context_source`、`context_text`/`context_used`、`context_trimmed`、`used_pair`、`context_info`、`input_token_count`；E3 另附 `state_before`/`state_after` |
+| `error_cases.jsonl` / `error_cases_dev.jsonl` | 失败案例与错配详情，附上下文来源/裁剪/状态信息 |
+| `quarantine.jsonl` / `alignment_issues.json` | 当前句超长隔离与当前句子词对齐异常记录 |
+| `artifacts/experiments/nlp/e3/training_context_sources.jsonl` | E3 训练摘要来源追溯：`sample_id`、`source_turn_sample_ids`（更早轮次）、`state_before`、`summary`、来源类型与摘要版本 |
+| `artifacts/models/nlp/{e2,e3}/` | 可离线加载最佳产物（`config.json`、`model.safetensors`、`heads.safetensors`、tokenizer、`labels.json`、`thresholds.json`、`metadata.json`），与 E1 共用 `e1.model.load_artifact_model` |
+
+### E2/E3 自动化测试
+
+默认测试全部离线、不依赖 GPU/真实权重：`experiments/nlp/tests/test_e23_context.py` 验证 E2/E3
+输入来源、固定摘要字段、先预测后更新顺序、每对话重置、训练摘要来源可追溯与当前/未来标签
+不变性；`test_e23_encoding.py` 验证句对分词、历史槽位 `-100` 屏蔽、当前句实体解码、上下文
+裁剪、首轮句对单句与当前句超长隔离；`test_e23_replay.py` 使用可控替身在 tiny tokenizer 上
+验证指代、短答、上下文裁剪与跨对话隔离回放；`test_e23_leakage.py` 验证分组元数据仅作评测、
+无上一轮系统回复/首个目标轮回退单句与原始 history 不影响 E3 预测历史摘要；
+`test_e23_experiment.py` 用 tiny 模型离线跑通 E2/E3 端到端产物、跨对话回放、确定性复跑、
+测试标签变异不变性、产物离线加载回放与汇总报告渲染。真实 E2/E3 训练/汇总报告见
+`docs/nlp-e2-e3-context.md`。

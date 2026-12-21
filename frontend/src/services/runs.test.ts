@@ -174,6 +174,74 @@ describe('SSE 解析与事件模型', () => {
     expect(parseSequenceFromEventId('7')).toBe(7)
     expect(parseSequenceFromEventId('')).toBe(0)
   })
+
+  it('拒绝旧画布版本、非法画布更新与旧执行画布事件', () => {
+    const gate = new RunEventGate('run-1')
+    expect(
+      gate.accept(
+        runEvent(1, 'canvas.updated', 'run-1', {plan_id: 'plan-1', revision: 2}),
+      ),
+    ).toEqual({accept: true})
+    expect(
+      gate.accept(
+        runEvent(2, 'canvas.updated', 'run-1', {plan_id: 'plan-1', revision: 2}),
+      ),
+    ).toEqual({accept: false, reason: 'stale_canvas'})
+    expect(
+      gate.accept(
+        runEvent(3, 'canvas.updated', 'run-1', {plan_id: 'plan-1', revision: 1}),
+      ),
+    ).toEqual({accept: false, reason: 'stale_canvas'})
+    expect(
+      gate.accept(
+        runEvent(4, 'canvas.updated', 'run-1', {plan_id: 'plan-1', revision: 3}),
+      ),
+    ).toEqual({accept: true})
+    expect(
+      gate.accept(
+        runEvent(5, 'canvas.updated', 'run-1', {plan_id: 'plan-2', revision: 1}),
+      ),
+    ).toEqual({accept: true})
+    expect(
+      gate.accept(
+        runEvent(6, 'canvas.updated', 'run-1', {
+          plan_id: 'plan-2',
+          revision: 'bad',
+        }),
+      ),
+    ).toEqual({accept: false, reason: 'invalid_canvas'})
+    expect(
+      gate.accept(
+        runEvent(7, 'canvas.updated', 'run-old', {plan_id: 'plan-2', revision: 9}),
+      ),
+    ).toEqual({accept: false, reason: 'other_run'})
+    expect(
+      gate.accept(
+        runEvent(8, 'canvas.updated', 'run-1', {plan_id: 'plan-1', revision: 4}),
+      ),
+    ).toEqual({accept: true})
+  })
+
+  it('事件流跳过旧画布更新但推进游标，不退化为重复事件', async () => {
+    const events = [
+      runEvent(1, 'run.started', 'run-1', {status: 'RUNNING'}),
+      runEvent(2, 'canvas.updated', 'run-1', {plan_id: 'plan-1', revision: 2}),
+      runEvent(3, 'canvas.updated', 'run-1', {plan_id: 'plan-1', revision: 1}),
+      runEvent(4, 'message.delta', 'run-1', {message_id: 'm-1', text: '好'}),
+      runEvent(5, 'run.completed', 'run-1', {status: 'COMPLETED'}),
+    ]
+    const {fetchImpl} = recorder(() => streamResponse(events.map(event => frameText(event))))
+    const accepted: RunEvent[] = []
+    const rejected: string[] = []
+    const outcome = await streamRunEvents('run-1', {
+      fetchImpl,
+      onEvent: event => accepted.push(event),
+      onRejected: (_event, reason) => rejected.push(reason),
+    })
+    expect(accepted.map(event => event.sequence)).toEqual([1, 2, 4, 5])
+    expect(rejected).toEqual(['stale_canvas'])
+    expect(outcome).toEqual({type: 'terminal', lastEventId: 'run-1:5'})
+  })
 })
 
 describe('执行流订阅', () => {

@@ -86,3 +86,14 @@
 .sxVersions{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
 .sx .sxRead .sxVersions button{display:inline-flex;align-items:center;min-height:30px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;background:#f5f8fd;color:#43546e;font-size:13px}
 .sx .sxRead .sxVersions button[aria-pressed=true]{background:#edf4ff;border-color:#c3d9ff;color:var(--blue);box-shadow:none}
+.sxAnswerBody{font-size:15px;line-height:1.9;color:#1f365c}
+.sxAnswerBody p{margin:8px 0}
+.sxAnswerBody ul,.sxAnswerBody ol{padding-left:22px;list-style:disc}
+.sxAnswerBody a{color:var(--blue)}
+.sxAnswerSources{margin-top:12px;border-top:1px dashed var(--line);padding-top:10px}
+.sxAnswerSources .sxVersions{margin:8px 0 0}
+.sx .sxAnswer .ref{position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:20px;min-height:20px;margin-left:4px;padding:0 4px;font:600 12px var(--ui);line-height:1;vertical-align:2px;color:var(--blue);background:#dae8ff;border-radius:6px}
+.sx .sxAnswer .ref [role=tooltip]{display:none;position:absolute;bottom:26px;right:-8px;width:245px;line-height:1.7;text-align:left;background:#152c4d;color:white;border-radius:10px;padding:12px 15px;z-index:2;font-weight:400;white-space:normal}
+.sx .sxAnswer .ref:hover [role=tooltip],.sx .sxAnswer .ref:focus-visible [role=tooltip]{display:block}
+.sx .sxAnswer .ref b{display:block;color:#bbd8ff;margin-bottom:4px}
+.sx .sxAnswer .ref span span{display:block;margin-bottom:4px;color:#bbd8ff;font-size:12px}

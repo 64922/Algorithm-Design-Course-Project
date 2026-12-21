@@ -110,6 +110,7 @@ def select_knowledge(
     *,
     intents: list[str],
     input_text: str,
+    limit: int = MAX_KNOWLEDGE_ITEMS,
 ) -> list[KnowledgeEvidence]:
     intent_set = set(intents)
     selected: list[KnowledgeEvidence] = []
@@ -119,7 +120,7 @@ def select_knowledge(
         if (intent_set and intent_set & related) or topic_hit:
             selected.append(item)
     selected.sort(key=lambda item: item.relevance, reverse=True)
-    return selected[:MAX_KNOWLEDGE_ITEMS]
+    return selected[:limit]
 
 
 def collection_freshness(collection: DisplayCollection, now: datetime) -> str:
@@ -249,20 +250,34 @@ def assemble_sections(
         else "（当前无关联行程计划）"
     )
     if knowledge:
+        payloads: list[dict[str, Any]] = []
+        for item in knowledge:
+            payload: dict[str, Any] = {
+                "chunk_id": item.chunk_id,
+                "version": item.version,
+                "content": item.content,
+                "citation": item.citation,
+                "relevance": item.relevance,
+            }
+            if item.evidence_id is not None:
+                payload.update(
+                    {
+                        "evidence_id": item.evidence_id,
+                        "publisher": item.publisher,
+                        "source_url": item.source_url,
+                        "section": item.section,
+                        "location": item.location,
+                        "verified_at": item.verified_at,
+                    }
+                )
+            payloads.append(payload)
         knowledge_text = json.dumps(
-            [
-                {
-                    "chunk_id": item.chunk_id,
-                    "version": item.version,
-                    "content": item.content,
-                    "citation": item.citation,
-                    "relevance": item.relevance,
-                }
-                for item in knowledge
-            ],
+            payloads,
             ensure_ascii=False,
             separators=(",", ":"),
         )
+        if request.knowledge_instruction:
+            knowledge_text = knowledge_text + "\n" + request.knowledge_instruction
     else:
         knowledge_text = "（本轮无相关证据，不引入无关条款）"
     return {

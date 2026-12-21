@@ -1,8 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import * as Dialog from '@radix-ui/react-dialog'
 import {ArrowUp,ArrowUpRight,ArrowLeftRight,PanelLeft,SquarePen,Search,MapPinned,Tickets,BookOpen,FlaskConical,MessagesSquare,Mic,Square,Check,Bookmark,X,Minus,Plus,TrainFront,Info,CalendarDays,RotateCcw,ChevronRight,PanelRight,ChevronLeft} from 'lucide-react'
 import {Chat,Reader} from './Chat'
+import {CitationReader} from './CitationReader'
+import {AppDialogs} from './AppDialogs'
 import {branch,empty,failures,initialScene,respond,review,scenario,scenes,type Branch} from './services/dialogue'
 import {Orders,useTickets} from './studio/Orders'
 import {Knowledge} from './studio/Knowledge'
@@ -25,11 +26,15 @@ import {routes,type Route} from './services/routes'
 import {History,seeds,type Entry} from './History'
 import {Voice} from './Voice'
 import {VoiceRecorder} from './VoiceRecorder'
-import {Inspiration} from './Inspiration'
+import {HomeIntro} from './HomeIntro'
 import {isFormalRuntime, type MessageSource} from './services/conversations'
+import type {KnowledgeCitation} from './services/citations'
 import {useConversationHistory} from './services/conversationHistory'
 import {appendTranscript, degradedNotice, sourceAfterEdit, sourceAfterSend, sourceAfterTranscription} from './services/voice'
 import {createActiveRun,requestCancel,startFormalRun,type ActiveRun,type FormalRunDeps} from './services/formalRun'
+import {canvasFromTurns,canvasFromView,restoreTurnsFromBranchView} from './services/branches'
+import {parseCanvasSnapshot} from './services/canvasSnapshot'
+import {branchVersionTurn,clearedRetryTurn,inPlaceRetryTurn} from './services/formalSubmission'
 
 const formal=isFormalRuntime()
 const studio=Number(location.pathname.match(/Studio-([234])[.]html$/)?.[1]??0)
@@ -90,17 +95,29 @@ function App(){
  const [scene,setScene]=useState(initialScene)
  const [failure,setFailure]=useState(0)
  const [reading,readSource]=useState(0)
+ const [citationReader,setCitationReader]=useState<{index:number;citations:KnowledgeCitation[]}|null>(null)
+ const openSource=(n:number,citations?:KnowledgeCitation[])=>{if(citations?.length){setCitationReader({index:n,citations});readSource(0)}else{setCitationReader(null);readSource(n)}}
  const [step,setStep]=useState(0)
  const [slowTasks,slow]=useState(false)
  const start=useRef(0)
  const snapshot=():Branch=>({turns,context:{trip,route:current,id,num,mode}})
+ function canvasSnapshot():Record<string,unknown>{
+   return {trip:trip??null,route:current??null,id,num,mode}
+ }
+ function applyCanvasSnapshot(raw:unknown){
+   const v=parseCanvasSnapshot(raw)
+   if(!v){F('画布快照格式不正确，已忽略');return}
+   if('trip' in v)setTrip(v.trip??undefined)
+   if('route' in v)setCurrent(v.route??undefined)
+   if(v.id!==undefined)S(v.id);if(v.num!==undefined)N(v.num);if(v.mode!==undefined)H(v.mode)
+ }
  function begin(long=false){
    start.current=performance.now();slow(long);setStep(0);C(0)
  }
  function show(b:Branch){
    pendingOrder.current=undefined
    const {route,id,num,mode}=b.context
-   T(b.turns);setTrip(b.context.trip);setCurrent(route);S(id);N(num);H(mode);readSource(0);setVoice(false);setVoiceNotice('');updateSource('text');C(-1)
+   T(b.turns);setTrip(b.context.trip);setCurrent(route);S(id);N(num);H(mode);readSource(0);setCitationReader(null);setVoice(false);setVoiceNotice('');updateSource('text');C(-1)
  }
  function launch(n:number,reason=0){
    const b=scenario(n,reason)
@@ -112,14 +129,52 @@ function App(){
    if(n===2||n===4)begin(n===2)
  }
  useEffect(()=>{if(studio)P(studio);if(entry)launchLibrary(0);if(layout)launchCompare(0,0);if(initialScene)launch(initialScene);if(planScene)launchPlan(sample(planScene-1));if(formal)void loadHistory()},[])
+ function resetForRun(){
+   readSource(0);setCitationReader(null);setVoice(false);setVoiceNotice('');updateSource('text');P(0);D('');Q('');F('')
+ }
  function revise(index:number,q:string,action:'edit'|'retry'|'regenerate'){
    if(running)return
+   const old=turns[index]
    if(formal){
-     if(action==='retry'){sendFormal(q)}
-     else F('正式模式暂不支持编辑或重新生成，请作为新消息发送')
+     if(!old)return
+     if(action==='retry'&&old.branchTarget&&old.branchAction&&!old.userMessageId){
+       const target=old.branchTarget,retryAction=old.branchAction
+       T(oldTurns=>oldTurns.map((turn,i)=>i===index?clearedRetryTurn(old):turn))
+       resetForRun()
+       const run=createActiveRun(active||0,index,'text',{
+         branchRequest:{targetMessageId:target,action:retryAction,content:old.branchContent},
+         canvas:canvasSnapshot(),
+       })
+       activeRunRef.current=run;setStep(0);C(FORMAL_COUNT)
+       void startFormalRun(run,old.q,formalDeps())
+       return
+     }
+     if(action==='retry'&&!old.versions&&index===turns.length-1){
+       const draft=input
+       if(!old.userMessageId)sendFormal(q,false,true,index)
+       else sendFormal(q,false,true)
+       I(draft)
+       return
+     }
+     const target=old.userMessageId
+     if(!target){F('当前消息尚未关联执行记录，请稍后重试');return}
+     if(action==='edit'&&!q.trim())return
+     const newQuestion=action==='edit'?q.trim():old.q
+     T(oldTurns=>[...oldTurns.slice(0,index),branchVersionTurn(old,q,action,target)])
+     resetForRun()
+     const run=createActiveRun(active||0,index,'text',{
+       branchRequest:{
+         targetMessageId:target,
+         action:action==='edit'?'edit':action==='retry'?'retry':'regenerate',
+         content:action==='edit'?q.trim():undefined,
+       },
+       canvas:canvasSnapshot(),
+     })
+     activeRunRef.current=run
+     setStep(0);C(FORMAL_COUNT)
+     void startFormalRun(run,newQuestion,formalDeps())
      return
    }
-   const old=turns[index]
    if(old.failure===5&&action==='retry'){setVoice(true);return}
    const before=action==='edit'?(old.before??empty):index===turns.length-1?snapshot().context:old.before??empty
    const prefix=turns.slice(0,index)
@@ -137,10 +192,26 @@ function App(){
      setStep,
      endRun:()=>C(-1),
      submitMessage,
+     submitVersion,
      loadMessages,
+     refreshPlan:async key=>{const canvas=canvasFromView(await loadBranchView(key));if(canvas)applyCanvasSnapshot(canvas)},
      notify:F,
      activeKey:()=>activeKeyRef.current,
    }
+ }
+ async function switchFormalBranch(index:number,version:number){
+   const turn=turns[index]
+   if(!turn?.turnId)return
+   const key=active
+   try{
+     const view=await selectBranch(key,turn.turnId,version,canvasSnapshot())
+     if(activeKeyRef.current!==key)return
+     const restored=restoreTurnsFromBranchView(view)
+     T(restored)
+     readSource(0);setCitationReader(null);setVoice(false);setVoiceNotice('');updateSource('text');C(-1)
+     const canvas=canvasFromTurns(restored)
+     if(canvas)applyCanvasSnapshot(canvas)
+   }catch(error){F(error instanceof Error&&error.message?error.message:'切换版本失败，请稍后重试')}
  }
  function abortActiveRun(){
    const run=activeRunRef.current
@@ -148,22 +219,24 @@ function App(){
    if(run)run.controller.abort()
    C(-1)
  }
- function sendFormal(raw:string,reset=false){
+ function sendFormal(raw:string,reset=false,writeGuard=false,retryIndex?:number){
    if(running)return
-   const messageSource:MessageSource=reset?'text':sourceRef.current
+   const inPlace=retryIndex!==undefined
+   const messageSource=reset?'text':sourceRef.current
    updateSource(sourceAfterSend());setVoiceNotice('')
-   let entryKey=reset?0:(active||0)
+   let entryKey=reset&&!inPlace?0:(active||0)
    if(!entryKey){
      entryKey=++sequence.current
      setActive(entryKey)
      Y(old=>[{key:entryKey,title:'新对话',group:'今天',q:raw,updatedAt:new Date().toISOString()},...old])
    }
-   const freshConversation=reset||entryKey!==active
-   const turnIndex=freshConversation?0:turns.length
-   T(old=>freshConversation?[{q:raw,a:'',steps:[]}]:[...old,{q:raw,a:'',steps:[]}])
-   setScene(0);setVoice(false);readSource(0)
-   P(0);D('');Q('');I('');F('')
-   const run=createActiveRun(entryKey,turnIndex,messageSource)
+   const freshConversation=!inPlace&&(reset||entryKey!==active)
+   const turnIndex=inPlace?retryIndex:(freshConversation?0:turns.length)
+   if(inPlace){
+     T(old=>old.map((turn,i)=>i===retryIndex?inPlaceRetryTurn(turn,raw):turn))
+   }else T(old=>freshConversation?[{q:raw,a:'',steps:[]}]:[...old,{q:raw,a:'',steps:[]}])
+   setScene(0);resetForRun();I('')
+   const run=createActiveRun(entryKey,turnIndex,messageSource,{canvas:canvasSnapshot(),writeGuard})
    activeRunRef.current=run
    setStep(0)
    C(FORMAL_COUNT)
@@ -172,7 +245,7 @@ function App(){
  function interrupted(){
    return turns.map(t=>t===last?{...t,stopped:true,a:t.a.slice(0,count),finished:Math.min(step,t.steps.length)}:t)
  }
- const running=count>=0,compact=mini||!!mode||!!reading, home=!page&&!turns.length
+ const running=count>=0,compact=mini||!!mode||!!reading||!!citationReader, home=!page&&!turns.length
  type Plan={route:Route,id:number,num:number}
  const [saved,B]=useState<Plan[]>([{route:routes[0],id:0,num:2}])
  const [current,setCurrent]=useState<Route>()
@@ -192,12 +265,14 @@ function App(){
  const activeKeyRef=useRef(active)
  useEffect(()=>{activeKeyRef.current=active},[active])
  useEffect(()=>()=>{activeRunRef.current?.controller.abort()},[])
- const {hist,setHist:Y,histStatus,searchHits,setSearchHits,loadHistory,submitMessage,loadMessages,runSearch,openServerConversation,serverIdFor,entryForSearch,deleteServerEntry,renameServerEntry}=useConversationHistory(formal,sequence,{
+ const {hist,setHist:Y,histStatus,searchHits,setSearchHits,loadHistory,submitMessage,submitVersion,loadMessages,loadBranchView,selectBranch,saveFeedback,runSearch,openServerConversation,serverIdFor,entryForSearch,deleteServerEntry,renameServerEntry}=useConversationHistory(formal,sequence,{
    notify:message=>F(message),
    rememberCurrent:()=>remember(),
    onOpenRestored:(entry,restored)=>{
      setActive(entry.key)
      show({turns:restored,context:empty})
+     const canvas=canvasFromTurns(restored)
+     if(canvas)applyCanvasSnapshot(canvas)
      P(0);D('');Q('');I('');C(-1)
    },
  })
@@ -234,11 +309,11 @@ function App(){
    Y(old=>old.map(e=>e.key===active?{...e,turns:snapshot,draft:input,...state}:e))
  }
  function fresh(){
-   pendingOrder.current=undefined;remember();abortActiveRun();setScene(0);readSource(0);setTrip(undefined);setCurrent(undefined);setActive(0);setVoice(false);setVoiceNotice('');updateSource('text')
+   pendingOrder.current=undefined;remember();abortActiveRun();setScene(0);readSource(0);setCitationReader(null);setTrip(undefined);setCurrent(undefined);setActive(0);setVoice(false);setVoiceNotice('');updateSource('text')
    T([]);I('');N(2);S(0);M(false);H(0);P(0);C(-1);D('');F('')
  }
  function openEntry(e:Entry){
-   pendingOrder.current=undefined;readSource(0);setScene(0);setVoiceNotice('');updateSource('text')
+   pendingOrder.current=undefined;readSource(0);setCitationReader(null);setScene(0);setVoiceNotice('');updateSource('text')
    if(e.key===active){P(0);if(current||trip)H(1);D('');return}
    if(formal){abortActiveRun();void openServerConversation(e);return}
    if(!e.turns){send(e.q,true,undefined,undefined,e.key);return}
@@ -327,19 +402,7 @@ function App(){
    <button className="send" aria-label={running?'停止生成':'发送消息'} disabled={!running&&!input.trim()} onClick={()=>running?stop():send(input)}>{running?<Square size={15} fill="white"/>:<ArrowUp/>}</button>
   </div></>}
   {!voice&&voiceNotice&&<div className="voiceStatus" role="status">{voiceNotice}</div>}</div>
- const intro=<div className="intro B">
- <div className="introText">
- <small><span className="miniLine"/> RAILMIND　/　出行工作台</small>
- <h1>你的下一站，<br/>在哪里<span>？</span></h1>
- <p>从一句话开始，规划一趟铁路旅行。</p>
- {composer}
- <div className="suggestions">{suggestions.map((q,i)=>{
-   const Icon=[MapPinned,Tickets,BookOpen][i]
-   return <button key={q} onClick={()=>{if(formal)updateSource('text');fill(q)}}><Icon/>{q}<ArrowUpRight/></button>
- })}</div>
- </div>
- <Inspiration editing={!!input||voice||!!dialog} onPlan={q=>send(q,true)}/>
- </div>
+ const intro=<HomeIntro composer={composer} formal={formal} input={input} voice={voice} dialog={dialog} fill={fill} send={send} updateSource={updateSource} suggestions={suggestions}/>
  // 已验收的对话演示文件保留原画布快照。正式入口只在等待查询期间使用进度占位。
  const panel=<aside className="canvas" style={{width:width+'%'}}>
  <div className="grip" onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))W(Math.max(42,Math.min(61,(innerWidth-e.clientX)/(innerWidth-72)*100)))}}/>
@@ -372,11 +435,11 @@ function App(){
  <CityGallery/></>
  return <div className={'app'+(compact?' mini':'')}>
  <nav>
- <div className="brand"><button aria-label="切换侧栏" onClick={()=>reading?readSource(0):mode?H(0):M(!mini)}><Mark/><strong>RailMind</strong></button><button aria-label="折叠侧栏" onClick={()=>M(true)}><PanelLeft/></button></div>
+ <div className="brand"><button aria-label="切换侧栏" onClick={()=>reading?readSource(0):citationReader?setCitationReader(null):mode?H(0):M(!mini)}><Mark/><strong>RailMind</strong></button><button aria-label="折叠侧栏" onClick={()=>M(true)}><PanelLeft/></button></div>
  <button className="new" title="新建对话" onClick={fresh}><SquarePen/><span>新建对话</span></button>
  <button title="搜索会话" onClick={()=>{Q('');if(formal){setSearchHits(null);void runSearch('')}D('搜索会话')}}><Search/><span>搜索会话</span></button>
  <hr/>
- {nav.map((n,i)=>{const Icon=icons[i];return <button key={n} title={n} className={(page===i?'active ':'')+(i===4?'lab':'')} onClick={()=>{P(i);H(0);setVoice(false);setVoiceNotice('');updateSource('text');readSource(0);setScene(0)}}><Icon/><span>{n}</span></button>})}
+ {nav.map((n,i)=>{const Icon=icons[i];return <button key={n} title={n} className={(page===i?'active ':'')+(i===4?'lab':'')} onClick={()=>{P(i);H(0);setVoice(false);setVoiceNotice('');updateSource('text');readSource(0);setCitationReader(null);setScene(0)}}><Icon/><span>{n}</span></button>})}
  <History entries={hist} active={active} open={openEntry} edit={(e,a)=>{setEditing(e);Q(e.title);D(a)}} status={formal?histStatus:undefined}/>
  <button className="info" title="关于 RailMind" onClick={()=>D('关于 RailMind')}><Info/><span>关于 RailMind</span></button>
  </nav>
@@ -400,14 +463,28 @@ function App(){
    {!!scene&&<button title="重播场景" onClick={()=>launch(scene,failure)}><RotateCcw/>重播</button>}
  </div>}
  <span className="flag">模拟数据</span>
- {!page&&(current||trip)&&!reading&&!mode&&<button aria-label="打开画布" onClick={()=>H(1)}><PanelRight/></button>}
+ {!page&&(current||trip)&&!reading&&!citationReader&&!mode&&<button aria-label="打开画布" onClick={()=>H(1)}><PanelRight/></button>}
  </header>
  {page===1&&!review?<Trips l={library} resume={resume} start={fresh} orders={()=>{tickets.pick(library.items.find(p=>p.id===library.detail)?.order??'');P(2)}}/>:page===2?<Orders state={tickets} added={orders}/>:page===3?<Knowledge/>:page===4?<Lab last={last}/>:page?<div className="scroll"><div className="records"><button onClick={()=>P(0)}><ChevronLeft/> 返回对话</button><h2>{nav[page]}</h2>{records}</div></div>:home?<div className="home">{intro}</div>:
- <div className={compare.wide&&trip&&mode===2&&!reading?"work cpFull":"work"}>
+ <div className={compare.wide&&trip&&mode===2&&!reading&&!citationReader?"work cpFull":"work"}>
  <Chat key={active} turns={turns} count={count} step={step} composer={composer}
-  open={readSource} notice={F} change={revise} switchTo={(i,v)=>show(branch(snapshot(),i,v))}
-  vote={(i,v)=>{T(old=>old.map((t,j)=>j===i?{...t,vote:v}:t));F(v?'反馈已记录在本次会话':'已撤销反馈')}}/>
- {reading?<Reader selected={reading} select={readSource} close={()=>readSource(0)}/> :!!mode&&(trip&&!querying?mode===2?<Compare key={'compare-'+active} c={compare} t={trip} id={active} back={()=>{compare.expand(false);H(1)}} adopt={adopt}/>:<Planner key={'planner-'+active} trip={trip} tab={H} width={width}
+  open={openSource} notice={F} change={revise} switchTo={(i,v)=>formal?void switchFormalBranch(i,v):show(branch(snapshot(),i,v))}
+  vote={(i,v)=>{
+    const turn=turns[i]
+    if(!turn)return
+    const nextVote=(turn.vote??0)===v?0:v
+    if(formal){
+      if(!turn.assistantMessageId){F('该回答尚未持久化，暂时无法保存反馈');return}
+      const value=nextVote===1?'UP':nextVote===-1?'DOWN':null
+      void saveFeedback(active,turn.assistantMessageId,value).then(()=>{
+        T(old=>old.map((item,j)=>j===i?{...item,vote:nextVote}:item))
+        F(nextVote?'反馈已记录在本次会话':'已撤销反馈')
+      }).catch(error=>F(error instanceof Error&&error.message?error.message:'反馈保存失败，请稍后重试'))
+      return
+    }
+    T(old=>old.map((t,j)=>j===i?{...t,vote:nextVote}:t));F(nextVote?'反馈已记录在本次会话':'已撤销反馈')
+  }}/>
+ {citationReader?<CitationReader citations={citationReader.citations} selectedIndex={citationReader.index} select={index=>setCitationReader({...citationReader,index})} close={()=>setCitationReader(null)}/> : reading?<Reader selected={reading} select={readSource} close={()=>readSource(0)}/> :!!mode&&(trip&&!querying?mode===2?<Compare key={'compare-'+active} c={compare} t={trip} id={active} back={()=>{compare.expand(false);H(1)}} adopt={adopt}/>:<Planner key={'planner-'+active} trip={trip} tab={H} width={width}
    resize={n=>W(Math.max(42,Math.min(61,n)))} commit={updateTrip} notice={F}
    saved={library.items.some(x=>x.t===trip)} save={()=>storeTrip(trip)}/>:panel)}
  </div>}
@@ -415,17 +492,7 @@ function App(){
  </main>
  {library.edit&&<LibraryDialog key={library.edit.kind} l={library} active={active} notice={F}/>}
  {toast&&<div role="status">{toast}</div>}
- <Dialog.Root open={!!dialog} onOpenChange={open=>{if(!open)D('')}}><Dialog.Portal><Dialog.Overlay className="overlay"/><Dialog.Content className="modal" aria-describedby={undefined}><Dialog.Title>{dialog}</Dialog.Title><Dialog.Close aria-label="关闭"><X/></Dialog.Close>
- {dialog==='搜索会话'?<><input autoFocus placeholder="搜索最近对话" value={search} onChange={e=>{const value=e.target.value;Q(value);if(formal)void runSearch(value)}}/>{formal?(searchHits===null?'搜索中…':searchHits.length?searchHits.map(item=>{
-   const hit=entryForSearch(item)
-   return <button key={item.id} className="history" onClick={()=>openEntry(hit)}>{hit.title}</button>
- }):'没有匹配的对话'):(links(search).length?links(search):'没有匹配的对话')}</>:editing&&(dialog==='重命名'||dialog==='删除')?<form onSubmit={e=>{
-   e.preventDefault()
-   if(dialog==='删除'||search.trim())void confirmEdit()
- }}>
- {dialog==='重命名'?<input autoFocus aria-label="会话名称" maxLength={60} value={search} onChange={e=>Q(e.target.value)}/>:<p>{formal?`删除「${editing.title}」？删除后无法恢复，会话消息与执行记录将一并清理。`:`删除「${editing.title}」？本次打开期间无法恢复。`}</p>}
- <button className="primary" disabled={!search.trim()}>确认{dialog}</button></form>:<><p>线路手册 · 在「我的行程」查看城市影集。点击新建对话回到首页。</p><p>{formal?'会话历史与对话回复已保存到本机数据库；行程与订单仍为本地演示数据。':'可试用六条精选路线往返、对比方案、修改人数、学生票咨询。数据仅保留在当前页面，尚未连接后端。'}</p></>}
- </Dialog.Content></Dialog.Portal></Dialog.Root>
+ <AppDialogs dialog={dialog} search={search} setSearch={Q} formal={formal} searchHits={searchHits} entryForSearch={entryForSearch} openEntry={openEntry} runSearch={runSearch} editing={editing} confirmEdit={()=>void confirmEdit()} links={links} close={()=>D('')}/>
  </div>
 }
 createRoot(document.getElementById('root')!).render(<App/>)

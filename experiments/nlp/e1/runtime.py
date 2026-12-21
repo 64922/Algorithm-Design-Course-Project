@@ -131,6 +131,11 @@ def filter_evaluated_records(
 
 
 def relative_display(path: Path, project_root: Path) -> str:
+    logical_candidate = path if path.is_absolute() else project_root / path
+    try:
+        return logical_candidate.relative_to(project_root).as_posix()
+    except ValueError:
+        pass
     try:
         return path.resolve().relative_to(project_root.resolve()).as_posix()
     except ValueError:

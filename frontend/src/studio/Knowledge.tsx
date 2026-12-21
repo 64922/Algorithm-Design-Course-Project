@@ -1,8 +1,10 @@
-import {useEffect,useState,type FormEvent} from 'react'
+import {useEffect,useRef,useState,type FormEvent} from 'react'
 import {BookOpen,ArrowUpRight,Search,Send,Bookmark,Library} from 'lucide-react'
 import {source} from '../services/demo'
 import {isFormalRuntime} from '../services/conversations'
-import {getKnowledge,listKnowledge,type KnowledgeCategory,type KnowledgeDetail,type KnowledgeListItem} from '../services/knowledge'
+import {CitationMarkdown} from '../CitationView'
+import {askKnowledge,getKnowledge,listKnowledge,type KnowledgeAskResult,type KnowledgeCategory,type KnowledgeDetail,type KnowledgeHistoryTurn,type KnowledgeListItem} from '../services/knowledge'
+import type {KnowledgeCitation} from '../services/citations'
 const rules='https://mobile.12306.cn/otsmobile/h5/otsbussiness/info/transportationRules.html'
 export const articles=[
  ['退票','列车已经开了，还能退票吗？','第四十五条','普通退票应在票面列车开车前办理。已托运行李的，还要先取消行李托运。','遇到停运、自然灾害等特殊情况时，需要进一步核实原因及铁路公告。','开车 晚了 迟到 退款 手续费'],
@@ -43,6 +45,10 @@ function OfflineKnowledge(){
 function errorText(error:unknown){
  return error instanceof Error&&error.message?error.message:'请求失败，请稍后重试'
 }
+const askStatusLabels:Record<string,string>={
+ ANSWERED:'已核验答复',NEEDS_CLARIFICATION:'需补充个案条件',CONFLICT:'条款存在冲突',
+ NO_EVIDENCE:'证据不足',UNAVAILABLE:'知识服务暂不可用',BLOCKED:'答复未通过核验',FAILED:'生成失败'
+}
 function FormalKnowledge(){
  const [categories,setCategories]=useState<KnowledgeCategory[]>([])
  const [items,setItems]=useState<KnowledgeListItem[]>([])
@@ -51,6 +57,11 @@ function FormalKnowledge(){
  const [q,setQ]=useState('')
  const [selectedId,setSelectedId]=useState<string|null>(null)
  const [version,setVersion]=useState<string|undefined>(undefined)
+ const [citationPin,setCitationPin]=useState<{documentId:string;version:string;chunkId:string;title:string}|null>(null)
+ const citationPinRef=useRef(citationPin)
+ citationPinRef.current=citationPin
+ const detailId=citationPin?.documentId??selectedId
+ const detailVersion=citationPin?citationPin.version:version
  const [detail,setDetail]=useState<KnowledgeDetail|null>(null)
  const [listStatus,setListStatus]=useState<'loading'|'ready'|'error'>('loading')
  const [listError,setListError]=useState('')
@@ -58,6 +69,12 @@ function FormalKnowledge(){
  const [detailStatus,setDetailStatus]=useState<'idle'|'loading'|'ready'|'error'>('idle')
  const [detailError,setDetailError]=useState('')
  const [detailRetry,setDetailRetry]=useState(0)
+ const [askResult,setAskResult]=useState<KnowledgeAskResult|null>(null)
+ const [askStatus,setAskStatus]=useState<'idle'|'loading'|'error'>('idle')
+ const [askError,setAskError]=useState('')
+ const [lastAsk,setLastAsk]=useState<{question:string;history:KnowledgeHistoryTurn[]}|null>(null)
+ const askHistory=useRef<KnowledgeHistoryTurn[]>([])
+ const askToken=useRef(0)
  useEffect(()=>{
   let cancelled=false
   setListStatus('loading')
@@ -67,11 +84,14 @@ function FormalKnowledge(){
    setCategories(data.categories)
    setItems(data.items)
    setListStatus('ready')
-   setSelectedId(prev=>prev&&data.items.some(item=>item.id===prev)?prev:(data.items[0]?.id??null))
+   setSelectedId(prev=>{
+    if(citationPinRef.current)return prev
+    return prev&&data.items.some(item=>item.id===prev)?prev:(data.items[0]?.id??null)
+   })
   }).catch(error=>{
    if(cancelled)return
    setItems([])
-   setSelectedId(null)
+   if(!citationPinRef.current)setSelectedId(null)
    setDetail(null)
    setListStatus('error')
    setListError(errorText(error))
@@ -79,7 +99,7 @@ function FormalKnowledge(){
   return ()=>{cancelled=true}
  },[cat,q,listRetry])
  useEffect(()=>{
-  if(!selectedId){
+  if(!detailId){
    setDetail(null)
    setDetailStatus('idle')
    setDetailError('')
@@ -88,7 +108,7 @@ function FormalKnowledge(){
   let cancelled=false
   setDetailStatus('loading')
   setDetailError('')
-  void getKnowledge(selectedId,version).then(data=>{
+  void getKnowledge(detailId,detailVersion).then(data=>{
    if(cancelled)return
    setDetail(data)
    setDetailStatus('ready')
@@ -99,16 +119,52 @@ function FormalKnowledge(){
    setDetailError(errorText(error))
   })
   return ()=>{cancelled=true}
- },[selectedId,version,detailRetry])
+ },[detailId,detailVersion,detailRetry])
+ function runAsk(query:{question:string;history:KnowledgeHistoryTurn[]}){
+  const token=++askToken.current
+  setLastAsk(query)
+  setAskStatus('loading')
+  setAskError('')
+  setAskResult(null)
+  void askKnowledge(query).then(result=>{
+   if(token!==askToken.current)return
+   setAskResult(result)
+   setAskStatus('idle')
+   askHistory.current=[...query.history,{role:'user' as const,content:query.question},{role:'assistant' as const,content:result.answer}].slice(-12)
+  }).catch(error=>{
+   if(token!==askToken.current)return
+   setAskStatus('error')
+   setAskError(errorText(error))
+  })
+ }
+ function clearAsk(){
+  askToken.current+=1
+  setAskResult(null);setAskStatus('idle');setAskError('');setLastAsk(null);askHistory.current=[]
+ }
  function chooseCategory(next:string){
-  setCat(next);setQ('');setQuestion('');setSelectedId(null);setDetail(null);setVersion(undefined)
+  setCat(next);setQ('');setQuestion('');setSelectedId(null);setCitationPin(null);setDetail(null);setVersion(undefined);clearAsk()
  }
  function submitQuestion(event:FormEvent<HTMLFormElement>){
   event.preventDefault()
-  setCat('全部');setQ(question.trim());setSelectedId(null);setDetail(null);setVersion(undefined)
+  const text=question.trim()
+  if(!text)return
+  setCat('全部');setQ(text);setSelectedId(null);setCitationPin(null);setDetail(null);setVersion(undefined)
+  runAsk({question:text,history:[...askHistory.current]})
  }
  function openItem(id:string){
-  setSelectedId(id);setVersion(undefined)
+  setCitationPin(null);setSelectedId(id);setVersion(undefined)
+ }
+ function openCitation(citations:KnowledgeCitation[],index:number){
+  const citation=citations[index-1]
+  if(!citation)return
+  setCat('全部');setQ('')
+  setCitationPin({documentId:citation.documentId,version:citation.version,chunkId:citation.chunkId,title:citation.title})
+  setSelectedId(citation.documentId)
+  setVersion(citation.version)
+  setDetail(null)
+ }
+ function selectVersion(next:string){
+  setCitationPin(null);setVersion(next)
  }
  const anyError=listStatus==='error'
  const a=detail
@@ -118,6 +174,13 @@ function FormalKnowledge(){
  <div className="sxAsk"><div><h2>铁路出行，有什么想了解的？</h2><p>从条款中查找答案，逐条核对出处</p></div><Library/>
  <form onSubmit={submitQuestion}><Search/><input aria-label="铁路提问" placeholder="例如，列车已经开了还能退票吗？" value={question} onChange={e=>setQuestion(e.target.value)}/><button className="sxBlue"><Send/>提问</button></form></div>
  <div className="sxTabs">{['全部',...categories.map(item=>item.name)].map(c=><button key={c} type="button" title={c==='全部'?'全部':(()=>{const found=categories.find(item=>item.name===c);return found?`${found.documentCount} 篇文档，${found.availableCount} 篇可用`:undefined})()} aria-pressed={cat===c} onClick={()=>chooseCategory(c)}>{c}</button>)}</div>
+ {askStatus==='loading'&&<div className="sxBox sxAnswer" role="status">正在检索已核验资料并生成答复…</div>}
+ {askStatus==='error'&&<div className="sxBox sxAnswer sxNotice" role="alert">知识问答失败：{askError}<button type="button" onClick={()=>lastAsk&&runAsk(lastAsk)}>重试</button></div>}
+ {askResult&&<article className="sxBox sxAnswer" aria-label="知识问答答复" aria-live="polite">
+  <small>知识问答 · {askStatusLabels[askResult.status]??askResult.status}</small>
+  <div className="sxAnswerBody"><CitationMarkdown text={askResult.answer} citations={askResult.citations} open={(index,citations)=>openCitation(citations??askResult.citations,index)}/></div>
+  {askResult.citations.length>0&&<div className="sxAnswerSources"><small>已核验出处（点击标注或下方条目可回读原文）</small><div className="sxVersions">{askResult.citations.map(citation=><button key={`${citation.index}-${citation.chunkId}`} type="button" onClick={()=>openCitation(askResult.citations,citation.index)}>引用 {citation.index} · {citation.title} · {citation.version}</button>)}</div></div>}
+ </article>}
  {listStatus==='loading'&&<div className="sxBox" role="status">正在加载知识条目…</div>}
  {anyError&&<div className="sxBox" role="alert">加载知识条目失败：{listError}<button type="button" onClick={()=>setListRetry(value=>value+1)}>重试</button></div>}
  {listStatus==='ready'&&!items.length&&<div className="sxBox">当前知识库未找到足够依据，无法给出确定答复。<button type="button" onClick={()=>chooseCategory('全部')}>查看全部条款</button></div>}
@@ -125,7 +188,7 @@ function FormalKnowledge(){
  <div className="sxList">{items.map(item=><button key={item.id} type="button" aria-pressed={item.id===selectedId} onClick={()=>openItem(item.id)}><Bookmark/><span><b>{item.title}</b><small>{item.category} · {item.version}{!item.available?' · 不可用':''}</small></span></button>)}</div>
  <article className="sxBox sxRead">
  {detailStatus==='loading'&&<p role="status">正在加载文档原文…</p>}
- {detailStatus==='error'&&<div role="alert"><p>加载文档原文失败：{detailError}</p><button type="button" onClick={()=>setDetailRetry(value=>value+1)}>重试</button></div>}
+ {detailStatus==='error'&&<div role="alert"><p>{citationPin?`引用的历史版本 ${citationPin.version}（${citationPin.title}）不可用：${detailError}。`:`加载文档原文失败：${detailError}`}</p><button type="button" onClick={()=>setDetailRetry(value=>value+1)}>重试</button></div>}
  {detailStatus==='ready'&&a&&<>
  <small>{q?'相关解答':'知识条目'}　/　{a.category}</small><h2>{a.title}</h2>
  <div className="sxTags" aria-label="关键词">{a.keywords.map(keyword=><span key={keyword} className="sxTag">{keyword}</span>)}</div>
@@ -140,7 +203,7 @@ function FormalKnowledge(){
  <small>发布机构：{a.publisher} · 适用范围：{a.scope}</small>
  <small>生效日期：{a.effectiveAt??'未标注'} · 失效日期：{a.expiresAt??'未标注'} · 核验日期：{a.verifiedAt??'未核验'}</small>
  <small>原文更新时间未标注 · 内容来自人工核验的官方资料快照，办理前请核对原文</small>
- {a.versions.length>0&&<><h3>版本记录</h3><div className="sxVersions">{a.versions.map(item=><button key={item.id} type="button" aria-pressed={item.version===a.version} onClick={()=>setVersion(item.version)}>{item.version}{!item.available?'（不可用）':''}</button>)}</div></>}
+ {a.versions.length>0&&<><h3>版本记录</h3><div className="sxVersions">{a.versions.map(item=><button key={item.id} type="button" aria-pressed={item.version===a.version} onClick={()=>selectVersion(item.version)}>{item.version}{!item.available?'（不可用）':''}</button>)}</div></>}
  {related.length>0&&<><h3>继续了解</h3>{related.map(item=><button key={item.id} type="button" onClick={()=>openItem(item.id)}>{item.title} <ArrowUpRight/></button>)}</>}
  </>}
  </article></div>}
