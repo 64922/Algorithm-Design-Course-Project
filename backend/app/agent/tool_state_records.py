@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -48,6 +48,7 @@ class ToolStateRecords:
     display_collections: tuple[DisplayCollection, ...] = ()
     pending_operations: tuple[PendingOperation, ...] = ()
     canvas: CanvasData | None = None
+    focus_updates: dict[str, Any] = field(default_factory=dict)
 
 
 def _aware_utc(value: datetime) -> datetime:
@@ -376,6 +377,8 @@ def apply_tool_records_to_state(
     records: ToolStateRecords,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     updated = dict(focus)
+    if records.focus_updates:
+        updated.update(records.focus_updates)
     if records.display_collections or records.pending_operations:
         working = parse_working_memory(updated)
         session = parse_session_memory(updated)
@@ -407,6 +410,13 @@ def apply_tool_records_to_focus(
     focus: dict[str, Any],
     records: ToolStateRecords,
 ) -> dict[str, Any]:
+    if (
+        not records.display_collections
+        and not records.pending_operations
+        and not records.focus_updates
+        and records.canvas is None
+    ):
+        return focus
     updated, _refs = apply_tool_records_to_state(focus, [], records)
     return updated
 

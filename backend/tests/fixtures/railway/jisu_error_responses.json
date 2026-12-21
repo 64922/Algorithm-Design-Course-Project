@@ -1,0 +1,20 @@
+{
+  "_meta": {
+    "source": "experiments/railway/fixtures/samples 与 docs/railway-data-source-validation.md 记录的极速数据官方错误码（101～108、201～203）",
+    "kind": "DOCUMENTED_ERROR_REPLAY",
+    "note": "按官方文档错误码构造的回放响应，不含凭据；未调用真实服务。"
+  },
+  "cases": {
+    "auth_missing": {"status": "101", "msg": "APPKEY为空或不存在", "result": ""},
+    "auth_expired": {"status": "102", "msg": "APPKEY已过期", "result": ""},
+    "permission_denied": {"status": "103", "msg": "APPKEY无请求此数据权限", "result": ""},
+    "quota_exhausted": {"status": "104", "msg": "请求超过次数限制", "result": ""},
+    "ip_blocked": {"status": "105", "msg": "IP被禁止", "result": ""},
+    "rate_limited": {"status": "106", "msg": "IP请求超过限制", "result": ""},
+    "maintenance": {"status": "107", "msg": "接口维护中", "result": ""},
+    "disabled": {"status": "108", "msg": "接口已停用", "result": ""},
+    "invalid_train": {"status": "201", "msg": "车次为空", "result": ""},
+    "invalid_station": {"status": "202", "msg": "始发站或到达站为空", "result": ""},
+    "no_data": {"status": "203", "msg": "没有信息", "result": ""}
+  }
+}

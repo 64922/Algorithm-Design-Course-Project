@@ -362,6 +362,9 @@ def _running_service(
             "DEEPSEEK_BASE_URL": mock_base_url,
             "DEEPSEEK_TIMEOUT_SECONDS": "10",
             "RAILWAY_API_KEY": "",
+            "RAILWAY_JISU_APPKEY": "",
+            "JISU_API_KEY": "",
+            "JISU_APPKEY": "",
         }
     )
     log_path = tmp_path / "uvicorn.log"

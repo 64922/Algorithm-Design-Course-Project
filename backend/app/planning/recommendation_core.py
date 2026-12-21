@@ -30,6 +30,7 @@ from app.planning.scoring import (
     score_feasible_options,
 )
 from app.planning.search import OptionSignature, option_signature
+from app.railway.enums import SOURCE_LOCAL_SIMULATED, DataSource
 from app.trips.schemas import PlanLeg, TripPlan
 
 DISCLAIMER = (
@@ -41,6 +42,25 @@ RECOMMENDATION_NOTES = [
     "价格与总耗时在可行集上反向归一化，常量项同分不除零；未表达偏好不扣分。",
     "放宽试算仅作建议，不自动修改用户条件；金额与分钟分别展示，不相加。",
 ]
+
+
+def _disclaimer(source: DataSource) -> str:
+    if source is SOURCE_LOCAL_SIMULATED:
+        return DISCLAIMER
+    return (
+        f"结果仅基于当前已查候选范围与 {source.value} 在线查询数据，"
+        "不代表实时余票或全网最优，不宣称全网最优。"
+    )
+
+
+def _notes(source: DataSource) -> list[str]:
+    if source is SOURCE_LOCAL_SIMULATED:
+        return list(RECOMMENDATION_NOTES)
+    first = (
+        f"推荐与得分仅基于当前已查候选范围与 {source.value} 在线查询数据，"
+        "不宣称全网最优。"
+    )
+    return [first, *RECOMMENDATION_NOTES[1:]]
 
 
 @dataclass
@@ -323,6 +343,8 @@ def build_feasible_result(
     evaluations: Sequence[OptionEvaluation],
     preferences: RecommendationPreferences,
     information_gaps: Sequence[str],
+    *,
+    source: DataSource = SOURCE_LOCAL_SIMULATED,
 ) -> RecommendationResult:
     unique: dict[str, OptionEvaluation] = {}
     for evaluation in evaluations:
@@ -411,8 +433,8 @@ def build_feasible_result(
         recommended=recommended,
         relaxation=None,
         information_gaps=gaps,
-        notes=list(RECOMMENDATION_NOTES),
-        disclaimer=DISCLAIMER,
+        notes=_notes(source),
+        disclaimer=_disclaimer(source),
     )
 
 

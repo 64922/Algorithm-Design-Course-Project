@@ -20,9 +20,16 @@ from app.planning.modification_schemas import (
 from app.planning.schemas import OptionEvaluation, PlanningResult
 from app.planning.search import rank_feasible
 from app.planning.service import PlanningService
-from app.railway.enums import LocationKind, SeatType, TrainType
+from app.railway.enums import (
+    SOURCE_LOCAL_SIMULATED,
+    DataSource,
+    LocationKind,
+    SeatType,
+    TrainType,
+)
 from app.railway.locations import resolve_location_matches
 from app.railway.models import Station
+from app.railway.online_errors import OnlineFailureCallback
 from app.railway.queries import station_info
 from app.railway.schemas import LocationMatch
 from app.trips import service as trips_service
@@ -429,7 +436,9 @@ def modify_trip(
     planning_service: PlanningService,
     stops_lookup: StopsLookup | None = None,
     now: datetime | None = None,
+    source: DataSource = SOURCE_LOCAL_SIMULATED,
     cancel_check: Callable[[], bool] | None = None,
+    on_online_error: OnlineFailureCallback | None = None,
 ) -> ModificationResult:
     if cancel_check is not None and cancel_check():
         raise OperationCancelled("执行已停止")
@@ -452,7 +461,11 @@ def modify_trip(
         }
     )
     planning_result = planning_service.plan_trip(
-        planning_plan, reuse_locked_legs=True
+        planning_plan,
+        reuse_locked_legs=True,
+        source=source,
+        cancel_check=cancel_check,
+        on_online_error=on_online_error,
     )
     if cancel_check is not None and cancel_check():
         raise OperationCancelled("执行已停止")

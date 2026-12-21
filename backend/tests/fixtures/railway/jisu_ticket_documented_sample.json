@@ -1,0 +1,57 @@
+{
+  "_meta": {
+    "source": "experiments/railway/fixtures/samples/jisu_ticket_documented_sample.json（极速数据官方文档 /train/ticket 示例）",
+    "kind": "DOCUMENTED_OFFICIAL_SAMPLE",
+    "note": "文档示例，不代表实时余票；不含凭据。"
+  },
+  "status": 0,
+  "msg": "ok",
+  "result": [
+    {
+      "trainno": "G42",
+      "type": "高铁",
+      "departstation": "杭州东",
+      "terminalstation": "北京南",
+      "station": "杭州东",
+      "endstation": "北京南",
+      "day": "0",
+      "departuretime": "09:26",
+      "arrivaltime": "16:06",
+      "costtime": "06:40",
+      "numsw": "6",
+      "numtd": "--",
+      "numyd": "无",
+      "numed": "无",
+      "numrz": "--",
+      "numyz": "--",
+      "numgr": "--",
+      "numrw": "--",
+      "numyw": "--",
+      "numwz": "--",
+      "numqt": "--"
+    },
+    {
+      "trainno": "G46",
+      "type": "高铁",
+      "departstation": "江山",
+      "terminalstation": "北京南",
+      "station": "杭州东",
+      "endstation": "北京南",
+      "day": "0",
+      "departuretime": "09:52",
+      "arrivaltime": "15:34",
+      "costtime": "05:42",
+      "numsw": "1",
+      "numtd": "--",
+      "numyd": "43",
+      "numed": "无",
+      "numrz": "--",
+      "numyz": "--",
+      "numgr": "--",
+      "numrw": "--",
+      "numyw": "--",
+      "numwz": "--",
+      "numqt": "--"
+    }
+  ]
+}

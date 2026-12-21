@@ -8,6 +8,7 @@ from typing import Protocol
 
 from sqlalchemy.orm import Session
 
+from app.core.config import Settings
 from app.core.time import to_utc, utc_now
 from app.planning.collection import (
     CandidateCollector,
@@ -33,11 +34,18 @@ from app.planning.schemas import (
     SegmentSearchScope,
     TransferHubScope,
 )
+from app.planning.source_support import (
+    ScopedTrainLookup,
+    coverage_note,
+    planning_disclaimer,
+)
 from app.planning.transfer import (
     LocalTransferRelation,
     StationTransferPolicy,
 )
-from app.railway.enums import SOURCE_LOCAL_SIMULATED
+from app.railway.enums import SOURCE_LOCAL_SIMULATED, DataSource
+from app.railway.online_client import JisuOnlineClient
+from app.railway.online_errors import OnlineFailureCallback
 from app.railway.service import RailwayQueryService
 from app.trips.schemas import PlanLeg, PlanSegment, TripPlan
 
@@ -54,22 +62,6 @@ class _ExpansionDecision:
     reason: ExpansionReason
 
 
-def _coverage_note(mode: CoverageMode, queried_at: datetime) -> str:
-    stamp = queried_at.isoformat()
-    if mode is CoverageMode.DIRECT_ONLY:
-        return (
-            "已查范围：仅查直达；数据来源 LOCAL_SIMULATED；"
-            f"查询时间 {stamp}；未扩展中转站；"
-            "有限覆盖不宣称全网最优，未覆盖路线不做不可行断言。"
-        )
-    return (
-        "已查范围：先查直达，按需对允许换乘的段检查本地关系最多 3 个中转站、"
-        "每段最多一次同站换乘（默认等待 30～180 分钟，已核实更严站规优先）；"
-        f"数据来源 LOCAL_SIMULATED；查询时间 {stamp}；"
-        "有限覆盖不宣称全网最优，未覆盖路线不做不可行断言。"
-    )
-
-
 class PlanningService:
     """基于标准化车次执行直达优先、有限中转扩展、约束校验与解释输出。"""
 
@@ -81,22 +73,36 @@ class PlanningService:
         clock: Clock = utc_now,
         transfer_policy: StationTransferPolicy | None = None,
         transfer_relation: LocalTransferRelation | None = None,
+        online_client: JisuOnlineClient | None = None,
+        settings: Settings | None = None,
     ) -> None:
         if railway is None:
             if database is None:
                 raise ValueError("PlanningService 需要 database 或 railway")
-            railway = RailwayQueryService(database, clock=clock)
+            railway = RailwayQueryService(
+                database,
+                clock=clock,
+                online_client=online_client,
+                settings=settings,
+            )
+        self._railway = railway
         self._policy = transfer_policy or StationTransferPolicy()
-        relation = transfer_relation or LocalTransferRelation()
-        self._collector = CandidateCollector(railway, self._policy, relation)
+        self._relation = transfer_relation or LocalTransferRelation()
+        self._collector = CandidateCollector(railway, self._policy, self._relation)
         self._clock = clock
 
-    def plan_request(self, request: PlanningRequest) -> PlanningResult:
+    def plan_request(
+        self,
+        request: PlanningRequest,
+        *,
+        source: DataSource = SOURCE_LOCAL_SIMULATED,
+    ) -> PlanningResult:
         return self.plan_trip(
             request.plan,
             direct_only=request.direct_only,
             compare_transfers=request.compare_transfers,
             preferences=request.preferences,
+            source=source,
         )
 
     @staticmethod
@@ -127,6 +133,7 @@ class PlanningService:
         cache: LookupCache,
         *,
         reuse_locked_legs: bool = False,
+        collector: CandidateCollector,
     ) -> tuple[dict[int, DirectCollection], dict[int, list[list[PlanLeg]]]]:
         direct_results: dict[int, DirectCollection] = {}
         direct_options_by_position: dict[int, list[list[PlanLeg]]] = {}
@@ -136,7 +143,7 @@ class PlanningService:
                     options=[segment.legs], train_count=1, lookup_failed=False
                 )
             else:
-                collection = self._collector.collect_direct(
+                collection = collector.collect_direct(
                     segment, passenger_count, gaps, cache=cache
                 )
             direct_results[segment.position] = collection
@@ -153,6 +160,7 @@ class PlanningService:
         passenger_count: int,
         gaps: list[SearchGap],
         cache: LookupCache,
+        collector: CandidateCollector,
     ) -> tuple[list[list[PlanLeg]], list[TransferHubScope], list[str], bool]:
         position = segment.position
         final_options = list(collection.options)
@@ -160,7 +168,7 @@ class PlanningService:
         missing_coverage: list[str] = []
         hubs_checked = False
         if decision.expanded:
-            hubs = self._collector.hubs_for(segment)
+            hubs = collector.hubs_for(segment)
             if not hubs:
                 missing_coverage.append("本地关系无可用中转站，未检查中转站")
                 if not collection.options:
@@ -176,7 +184,7 @@ class PlanningService:
                         )
                     )
             else:
-                transfer_options, hub_scopes = self._collector.collect_transfer(
+                transfer_options, hub_scopes = collector.collect_transfer(
                     segment, hubs, passenger_count, gaps, cache=cache
                 )
                 hubs_checked = bool(hub_scopes)
@@ -243,6 +251,9 @@ class PlanningService:
         compare_transfers: bool = False,
         preferences: RecommendationPreferences | None = None,
         reuse_locked_legs: bool = False,
+        source: DataSource = SOURCE_LOCAL_SIMULATED,
+        cancel_check: Callable[[], bool] | None = None,
+        on_online_error: OnlineFailureCallback | None = None,
     ) -> PlanningResult:
         queried_at = to_utc(self._clock())
         passenger_count = len(plan.passengers)
@@ -250,12 +261,27 @@ class PlanningService:
         plan_direct_only = plan.constraints.direct_only or direct_only
         gaps: list[SearchGap] = []
         cache = LookupCache()
+        if (
+            source is not SOURCE_LOCAL_SIMULATED
+            or cancel_check is not None
+            or on_online_error is not None
+        ):
+            lookup = ScopedTrainLookup(
+                self._railway,
+                source=source,
+                cancel_check=cancel_check,
+                on_online_error=on_online_error,
+            )
+            collector = CandidateCollector(lookup, self._policy, self._relation)
+        else:
+            collector = self._collector
         direct_results, direct_options_by_position = self._collect_direct_stage(
             ordered_segments,
             passenger_count,
             gaps,
             cache,
             reuse_locked_legs=reuse_locked_legs,
+            collector=collector,
         )
 
         direct_evaluations = compose_option_evaluations(
@@ -312,6 +338,7 @@ class PlanningService:
                     passenger_count=passenger_count,
                     gaps=gaps,
                     cache=cache,
+                    collector=collector,
                 )
             any_hubs_checked = any_hubs_checked or hubs_checked
             final_options_by_position[position] = final_options
@@ -409,9 +436,9 @@ class PlanningService:
             compare_transfers_requested=compare_transfers,
             expanded_segment_positions=expanded_positions,
             segments=segment_scopes,
-            source=SOURCE_LOCAL_SIMULATED,
+            source=source,
             queried_at=queried_at,
-            coverage_note=_coverage_note(coverage_mode, queried_at),
+            coverage_note=coverage_note(coverage_mode, queried_at, source),
         )
         information_gaps = [
             gap.message
@@ -425,6 +452,7 @@ class PlanningService:
             options_by_segment=final_options_by_position,
             policy=self._policy,
             information_gaps=information_gaps,
+            source=source,
         )
         return PlanningResult(
             feasible=feasible,
@@ -432,12 +460,9 @@ class PlanningService:
             unverified=unverified,
             coverage_gaps=gaps,
             search_scope=search_scope,
-            source=SOURCE_LOCAL_SIMULATED,
+            source=source,
             queried_at=queried_at,
-            disclaimer=(
-                "结果仅基于已查范围与 LOCAL_SIMULATED 本地模拟数据，"
-                "不代表实时余票或开行承诺；未覆盖路线不做不可行断言，不宣称全网最优。"
-            ),
+            disclaimer=planning_disclaimer(source),
             recommendation=recommendation,
         )
 

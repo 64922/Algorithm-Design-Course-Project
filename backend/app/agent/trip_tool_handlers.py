@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent import tool_schemas
+from app.agent.railway_source_stage import plan_online_error_callback
 from app.agent.tool_schemas import (
     ModifyTripData,
     ModifyTripInput,
@@ -21,6 +22,7 @@ from app.agent.tool_schemas import (
 from app.planning.canvas import StopsLookup, build_canvas, result_set_id_for
 from app.planning.modification import OperationCancelled, PlanConflictError, modify_trip
 from app.planning.search import rank_feasible
+from app.railway.enums import SOURCE_LOCAL_SIMULATED, DataSource
 from app.railway.service import RailwayQueryService
 from app.tool_contract import ToolError, ToolStatus
 from app.trips import service as trips_service
@@ -145,7 +147,15 @@ def build_trip_handlers(
 
     def _cancelled(context: AgentContext) -> bool:
         event = context.cancel_event
-        return bool(event is not None and event.is_set())
+        if event is not None and event.is_set():
+            return True
+        return bool(context.cancel_check is not None and context.cancel_check())
+
+    def _context_source(context: AgentContext) -> DataSource:
+        try:
+            return DataSource(context.railway_source)
+        except ValueError:
+            return SOURCE_LOCAL_SIMULATED
 
     def _cancelled_output(output_model: type[BaseModel]) -> BaseModel:
         return _error_output(
@@ -160,7 +170,12 @@ def build_trip_handlers(
         request = PlanTripInput.model_validate(payload)
         plan = request.plan
         selection_plan = plan.model_copy(update={"hard_budget": None})
-        result = planning.plan_trip(selection_plan)
+        result = planning.plan_trip(
+            selection_plan,
+            source=_context_source(context),
+            cancel_check=lambda: _cancelled(context),
+            on_online_error=plan_online_error_callback(context),
+        )
         if _cancelled(context):
             return _cancelled_output(PlanTripOutput)
         result_set_id = result_set_id_for(plan.id, plan.revision)
@@ -235,7 +250,9 @@ def build_trip_handlers(
                     planning_service=planning,
                     stops_lookup=stops_lookup_for(current),
                     now=clock(),
+                    source=_context_source(context),
                     cancel_check=lambda: _cancelled(context),
+                    on_online_error=plan_online_error_callback(context),
                 )
         except OperationCancelled:
             return _cancelled_output(ModifyTripOutput)

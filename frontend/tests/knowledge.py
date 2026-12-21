@@ -140,7 +140,13 @@ def _running_service(tmp_path: Path) -> Iterator[tuple[str, Path]]:
     env["RAILMIND_PORT"] = str(port)
     env["RAILMIND_APP_MODE"] = "production"
     env["DEEPSEEK_API_KEY"] = ""
-    env["RAILWAY_API_KEY"] = ""
+    for key in (
+        "RAILWAY_API_KEY",
+        "RAILWAY_JISU_APPKEY",
+        "JISU_API_KEY",
+        "JISU_APPKEY",
+    ):
+        env[key] = ""
     log_path = tmp_path / "uvicorn.log"
     if not (FRONTEND / "dist" / "RailMind.html").is_file():
         raise AssertionError("缺少前端构建，请先在 frontend 执行 npm run build")

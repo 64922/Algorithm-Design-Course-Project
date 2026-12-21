@@ -1,448 +1,204 @@
+"""铁路只读查询服务门面：按有效来源分发到本地模拟或在线极速数据实现。
+
+两种实现共用同一标准化查询契约、结果信封与脱敏错误；默认（无在线凭据或未指定
+来源）保持本地模拟行为不变。本模块不新增表或执行路径。
+"""
+
 from __future__ import annotations
 
 import logging
 import uuid
 from collections.abc import Callable, Iterable
-from contextlib import AbstractContextManager
-from datetime import datetime, time, timedelta
-from typing import Protocol, TypeVar
+from datetime import datetime
+from typing import TypeVar
 
 from pydantic import BaseModel
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, selectinload
 
-from app.core.time import SHANGHAI_TZ, to_utc, utc_now
-from app.railway.enums import (
-    SEAT_TYPE_NAMES,
-    SOURCE_LOCAL_SIMULATED,
-    LocationKind,
-    SeatType,
-    ToolStatus,
-    TrainType,
-    train_type_from_number,
+from app.core.config import Settings
+from app.core.time import utc_now
+from app.railway.enums import SOURCE_LOCAL_SIMULATED, DataSource, SeatType, ToolStatus, TrainType
+from app.railway.local_service import (
+    Clock,
+    LocalRailwayQueryService,
+    SessionProvider,
 )
 from app.railway.locations import resolve_location_matches
-from app.railway.models import SimulatedService, Station
-from app.railway.planning_queries import query_trains_between
-from app.railway.queries import (
-    build_stops,
-    build_train,
-    evaluate_availability,
-    station_info,
+from app.railway.models import SimulatedService
+from app.railway.online_client import JisuOnlineClient
+from app.railway.online_errors import (
+    OnlineFailureCallback,
+    OnlineRailwayError,
+    not_configured_error,
 )
+from app.railway.online_gateway import CancelCheck, OnlineRailwayGateway
+from app.railway.online_service import OnlineRailwayService
+from app.railway.queries import build_stops
 from app.railway.schemas import (
-    AvailabilityData,
     CheckAvailabilityInput,
     CheckAvailabilityOutput,
     GetTrainDetailsInput,
     GetTrainDetailsOutput,
-    LocationMatch,
-    ResolveStationData,
     ResolveStationInput,
     ResolveStationOutput,
-    SearchTrainsData,
     SearchTrainsInput,
     SearchTrainsOutput,
-    StationInfo,
     ToolError,
     Train,
-    TrainDetailsData,
     TrainStop,
 )
 
 logger = logging.getLogger("railmind.railway")
 
-Clock = Callable[[], datetime]
-
 OutputT = TypeVar("OutputT", bound=BaseModel)
 
 
-class SessionProvider(Protocol):
-    def session(self) -> AbstractContextManager[Session]: ...
+def build_default_online_client(settings: Settings) -> JisuOnlineClient | None:
+    """有后端铁路凭据时构造官方极速客户端；无凭据返回 None（在线能力明确不可用）。"""
 
-
-def _unavailable_error() -> ToolError:
-    return ToolError(
-        code="DATA_SOURCE_UNAVAILABLE",
-        message="本地模拟铁路数据暂不可用，请稍后重试",
-        retryable=True,
+    if settings.railway_api_key is None:
+        return None
+    return JisuOnlineClient(
+        appkey=settings.railway_api_key,
+        base_url=settings.railway_jisu_base_url,
+        timeout_seconds=settings.railway_timeout_seconds,
     )
 
 
-def _failed_error() -> ToolError:
-    return ToolError(
-        code="QUERY_FAILED",
-        message="铁路查询处理失败，请稍后重试",
-        retryable=False,
-    )
+def _coerce_source(source: DataSource | str | None) -> DataSource:
+    if source is None:
+        return SOURCE_LOCAL_SIMULATED
+    if isinstance(source, DataSource):
+        return source
+    return DataSource(source)
 
 
 def _error_output(
-    output_type: type[OutputT], status: ToolStatus, error: ToolError
+    output_type: type[OutputT],
+    status: ToolStatus,
+    code: str,
+    message: str,
+    retryable: bool,
 ) -> OutputT:
     return output_type.model_validate(
         {
             "status": status,
             "data": None,
-            "error": error,
+            "error": ToolError(code=code, message=message, retryable=retryable),
             "missing_fields": [],
             "degraded": False,
         }
     )
 
 
+def _notify(callback: OnlineFailureCallback | None, error: OnlineRailwayError) -> None:
+    if callback is not None:
+        callback(error)
+
+
 class RailwayQueryService:
-    """绑定只读查询所用数据库与时钟的本地模拟铁路工具服务。
+    """绑定只读查询所用数据库、时钟与可选在线客户端的铁路工具服务。
 
     工具方法只接收 Pydantic 输入模型；会话、授权与执行上下文由服务端绑定，
-    不从模型参数传入。
+    不从模型参数传入。来源选择通过显式关键字参数传入（默认本地模拟）。
     """
 
     def __init__(
         self,
         database: SessionProvider,
         *,
-        clock: Clock = utc_now,
+        clock: Callable[[], datetime] = utc_now,
+        online_client: JisuOnlineClient | None = None,
+        settings: Settings | None = None,
     ) -> None:
         self._database = database
         self._clock = clock
-
-    def _now(self) -> datetime:
-        return to_utc(self._clock())
-
-    def _execute(
-        self,
-        operation: str,
-        output_type: type[OutputT],
-        call: Callable[[Session, datetime], OutputT],
-    ) -> OutputT:
-        """统一绑定只读会话并脱敏处理异常；日志只保留操作与错误类型。"""
-        try:
-            queried_at = self._now()
-            with self._database.session() as session:
-                return call(session, queried_at)
-        except SQLAlchemyError as error:
-            logger.warning(
-                "railway tool %s unavailable: %s", operation, type(error).__name__
+        self._local = LocalRailwayQueryService(database, clock=clock)
+        resolved_client = online_client
+        if resolved_client is None and settings is not None:
+            resolved_client = build_default_online_client(settings)
+        self.online_configured = resolved_client is not None
+        self._online_service: OnlineRailwayService | None = None
+        if resolved_client is not None:
+            gateway = OnlineRailwayGateway(resolved_client, clock=clock)
+            self._online_service = OnlineRailwayService(
+                database, gateway=gateway, clock=clock
             )
-            return _error_output(output_type, ToolStatus.UNAVAILABLE, _unavailable_error())
-        except Exception as error:
-            logger.error("railway tool %s failed: %s", operation, type(error).__name__)
-            return _error_output(output_type, ToolStatus.FAILED, _failed_error())
 
     def resolve_station(self, payload: ResolveStationInput) -> ResolveStationOutput:
-        return self._execute(
-            "resolve_station",
-            ResolveStationOutput,
-            lambda session, queried_at: self._resolve_station(session, payload, queried_at),
-        )
+        # 极速数据无独立站点接口：始终使用本地 12 城 32 站目录。
+        return self._local.resolve_station(payload)
 
-    def _resolve_station(
+    def search_trains(
         self,
-        session: Session,
-        payload: ResolveStationInput,
-        queried_at: datetime,
-    ) -> ResolveStationOutput:
-        station_rows = list(
-            session.scalars(select(Station).order_by(Station.city, Station.station_code))
-        )
-        stations = [station_info(station) for station in station_rows]
-        matches = resolve_location_matches(stations, payload.name, payload.city)
-        if len(matches) == 1:
-            data = ResolveStationData(
-                query=payload.name,
-                city_filter=payload.city,
-                match=matches[0],
-                candidates=matches,
-                source=SOURCE_LOCAL_SIMULATED,
-                queried_at=queried_at,
-            )
-            return ResolveStationOutput(
-                status=ToolStatus.SUCCESS,
-                data=data,
-                error=None,
-                missing_fields=[],
-                degraded=False,
-            )
-        if len(matches) > 1:
-            data = ResolveStationData(
-                query=payload.name,
-                city_filter=payload.city,
-                match=None,
-                candidates=matches,
-                source=SOURCE_LOCAL_SIMULATED,
-                queried_at=queried_at,
-            )
-            return ResolveStationOutput(
-                status=ToolStatus.NEEDS_INPUT,
-                data=data,
-                error=None,
-                missing_fields=["name"],
-                degraded=False,
-            )
-        data = ResolveStationData(
-            query=payload.name,
-            city_filter=payload.city,
-            match=None,
-            candidates=[],
-            source=SOURCE_LOCAL_SIMULATED,
-            queried_at=queried_at,
-        )
-        return ResolveStationOutput(
-            status=ToolStatus.NO_RESULT,
-            data=data,
-            error=None,
-            missing_fields=[],
-            degraded=False,
-        )
-
-    def search_trains(self, payload: SearchTrainsInput) -> SearchTrainsOutput:
-        return self._execute(
-            "search_trains",
-            SearchTrainsOutput,
-            lambda session, queried_at: self._search_trains(session, payload, queried_at),
-        )
-
-    def _search_trains(
-        self,
-        session: Session,
         payload: SearchTrainsInput,
-        queried_at: datetime,
+        *,
+        source: DataSource | str | None = None,
+        cancel_check: CancelCheck | None = None,
+        on_online_error: OnlineFailureCallback | None = None,
     ) -> SearchTrainsOutput:
-        station_rows = list(
-            session.scalars(select(Station).order_by(Station.city, Station.station_code))
-        )
-        stations = [station_info(station) for station in station_rows]
-        stations_by_id: dict[uuid.UUID, StationInfo] = {info.id: info for info in stations}
-        origin_matches = resolve_location_matches(stations, payload.origin)
-        destination_matches = resolve_location_matches(stations, payload.destination)
-        missing_fields: list[str] = []
-        candidates: list[LocationMatch] = []
-        if len(origin_matches) > 1:
-            missing_fields.append("origin")
-            candidates.extend(origin_matches)
-        if len(destination_matches) > 1:
-            missing_fields.append("destination")
-            candidates.extend(destination_matches)
-
-        def _data(items: list[Train]) -> SearchTrainsData:
-            return SearchTrainsData(
-                departure_date=payload.departure_date.isoformat(),
-                passenger_count=payload.passenger_count,
-                items=items,
-                location_candidates=candidates,
-                source=SOURCE_LOCAL_SIMULATED,
-                queried_at=queried_at,
+        if _coerce_source(source) is not DataSource.ONLINE_JISU:
+            return self._local.search_trains(payload)
+        if self._online_service is None:
+            error = not_configured_error()
+            _notify(on_online_error, error)
+            return _error_output(
+                SearchTrainsOutput,
+                ToolStatus.UNAVAILABLE,
+                error.code,
+                error.message,
+                error.retryable,
             )
-
-        if missing_fields:
-            return SearchTrainsOutput(
-                status=ToolStatus.NEEDS_INPUT,
-                data=_data([]),
-                error=None,
-                missing_fields=missing_fields,
-                degraded=False,
-            )
-        if not origin_matches or not destination_matches:
-            return SearchTrainsOutput(
-                status=ToolStatus.NO_RESULT,
-                data=_data([]),
-                error=None,
-                missing_fields=[],
-                degraded=False,
-            )
-
-        origin_match = origin_matches[0]
-        destination_match = destination_matches[0]
-        if origin_match.kind is LocationKind.CITY:
-            origin_ids = {station.id for station in origin_match.stations}
-        else:
-            assert origin_match.station is not None
-            origin_ids = {origin_match.station.id}
-        if destination_match.kind is LocationKind.CITY:
-            destination_ids = {station.id for station in destination_match.stations}
-        else:
-            assert destination_match.station is not None
-            destination_ids = {destination_match.station.id}
-
-        # 业务日边界先按上海本地时间构造，再统一归一为 UTC。
-        day_start_local = datetime.combine(payload.departure_date, time.min, tzinfo=SHANGHAI_TZ)
-        day_end_local = day_start_local + timedelta(days=1)
-        day_start = to_utc(day_start_local)
-        day_end = to_utc(day_end_local)
-
-        statement = (
-            select(SimulatedService)
-            .options(selectinload(SimulatedService.inventory_rows))
-            .where(
-                SimulatedService.origin_station_id.in_(origin_ids),
-                SimulatedService.destination_station_id.in_(destination_ids),
-                SimulatedService.departure_at >= day_start,
-                SimulatedService.departure_at < day_end,
-            )
-        )
-        services = list(session.scalars(statement))
-        train_type_filter = set(payload.train_types) if payload.train_types else None
-        seat_filter = set(payload.seat_types) if payload.seat_types else None
-        trains: list[Train] = []
-        for service in services:
-            train_type: TrainType = train_type_from_number(service.train_number)
-            if train_type_filter is not None and train_type not in train_type_filter:
-                continue
-            departure_at = to_utc(service.departure_at)
-            arrival_at = to_utc(service.arrival_at)
-            if payload.departure_after is not None and departure_at < payload.departure_after:
-                continue
-            if payload.arrival_before is not None and arrival_at > payload.arrival_before:
-                continue
-            train = build_train(
-                service,
-                stations_by_id=stations_by_id,
-                passenger_count=payload.passenger_count,
-                queried_at=queried_at,
-                seat_filter=seat_filter,
-            )
-            if train is not None:
-                trains.append(train)
-        trains.sort(
-            key=lambda train: (
-                train.departure_at,
-                train.train_number,
-                str(train.candidate_id),
-            )
-        )
-        if not trains:
-            return SearchTrainsOutput(
-                status=ToolStatus.NO_RESULT,
-                data=_data([]),
-                error=None,
-                missing_fields=[],
-                degraded=False,
-            )
-        return SearchTrainsOutput(
-            status=ToolStatus.SUCCESS,
-            data=_data(trains),
-            error=None,
-            missing_fields=[],
-            degraded=False,
+        return self._online_service.search_trains(
+            payload, cancel_check=cancel_check, on_online_error=on_online_error
         )
 
-    def get_train_details(self, payload: GetTrainDetailsInput) -> GetTrainDetailsOutput:
-        return self._execute(
-            "get_train_details",
-            GetTrainDetailsOutput,
-            lambda session, queried_at: self._get_train_details(session, payload, queried_at),
-        )
-
-    def _get_train_details(
+    def get_train_details(
         self,
-        session: Session,
         payload: GetTrainDetailsInput,
-        queried_at: datetime,
+        *,
+        source: DataSource | str | None = None,
+        cancel_check: CancelCheck | None = None,
+        on_online_error: OnlineFailureCallback | None = None,
     ) -> GetTrainDetailsOutput:
-        service_row = session.scalar(
-            select(SimulatedService)
-            .options(selectinload(SimulatedService.inventory_rows))
-            .where(SimulatedService.id == payload.candidate_id)
-        )
-        if service_row is None:
-            return GetTrainDetailsOutput(
-                status=ToolStatus.NO_RESULT,
-                data=None,
-                error=None,
-                missing_fields=[],
-                degraded=False,
+        if _coerce_source(source) is not DataSource.ONLINE_JISU:
+            return self._local.get_train_details(payload)
+        if self._online_service is None:
+            error = not_configured_error()
+            _notify(on_online_error, error)
+            return _error_output(
+                GetTrainDetailsOutput,
+                ToolStatus.UNAVAILABLE,
+                error.code,
+                error.message,
+                error.retryable,
             )
-        station_rows = list(
-            session.scalars(select(Station).order_by(Station.city, Station.station_code))
-        )
-        stations_by_id: dict[uuid.UUID, StationInfo] = {
-            station.id: station_info(station) for station in station_rows
-        }
-        train = build_train(
-            service_row,
-            stations_by_id=stations_by_id,
-            passenger_count=1,
-            queried_at=queried_at,
-            seat_filter=None,
-        )
-        if train is None:
-            raise ValueError("模拟车次缺少有效站点数据")
-        stops = build_stops(service_row)
-        data = TrainDetailsData(
-            train=train,
-            stops=stops,
-            source=SOURCE_LOCAL_SIMULATED,
-            queried_at=queried_at,
-        )
-        return GetTrainDetailsOutput(
-            status=ToolStatus.SUCCESS,
-            data=data,
-            error=None,
-            missing_fields=[],
-            degraded=False,
+        return self._online_service.get_train_details(
+            payload, cancel_check=cancel_check, on_online_error=on_online_error
         )
 
-    def check_availability(self, payload: CheckAvailabilityInput) -> CheckAvailabilityOutput:
-        return self._execute(
-            "check_availability",
-            CheckAvailabilityOutput,
-            lambda session, queried_at: self._check_availability(
-                session, payload, queried_at
-            ),
-        )
-
-    def _check_availability(
+    def check_availability(
         self,
-        session: Session,
         payload: CheckAvailabilityInput,
-        queried_at: datetime,
+        *,
+        source: DataSource | str | None = None,
+        cancel_check: CancelCheck | None = None,
+        on_online_error: OnlineFailureCallback | None = None,
     ) -> CheckAvailabilityOutput:
-        service_row = session.scalar(
-            select(SimulatedService)
-            .options(selectinload(SimulatedService.inventory_rows))
-            .where(SimulatedService.id == payload.candidate_id)
-        )
-        if service_row is None:
-            return CheckAvailabilityOutput(
-                status=ToolStatus.NO_RESULT,
-                data=None,
-                error=None,
-                missing_fields=[],
-                degraded=False,
+        if _coerce_source(source) is not DataSource.ONLINE_JISU:
+            return self._local.check_availability(payload)
+        if self._online_service is None:
+            error = not_configured_error()
+            _notify(on_online_error, error)
+            return _error_output(
+                CheckAvailabilityOutput,
+                ToolStatus.UNAVAILABLE,
+                error.code,
+                error.message,
+                error.retryable,
             )
-        seat_value = payload.seat_type.value
-        inventory = next(
-            (row for row in service_row.inventory_rows if row.seat_type == seat_value),
-            None,
-        )
-        if inventory is None:
-            return CheckAvailabilityOutput(
-                status=ToolStatus.NO_RESULT,
-                data=None,
-                error=None,
-                missing_fields=[],
-                degraded=False,
-            )
-        data = AvailabilityData(
-            candidate_id=service_row.id,
-            train_number=service_row.train_number,
-            seat_type=payload.seat_type,
-            seat_type_name=SEAT_TYPE_NAMES[payload.seat_type],
-            passenger_count=payload.passenger_count,
-            price_fen=inventory.price_fen,
-            remaining=inventory.remaining,
-            availability=evaluate_availability(inventory.remaining, payload.passenger_count),
-            source=SOURCE_LOCAL_SIMULATED,
-            queried_at=queried_at,
-        )
-        return CheckAvailabilityOutput(
-            status=ToolStatus.SUCCESS,
-            data=data,
-            error=None,
-            missing_fields=[],
-            degraded=False,
+        return self._online_service.check_availability(
+            payload, cancel_check=cancel_check, on_online_error=on_online_error
         )
 
     def stops_for(
@@ -481,36 +237,44 @@ class RailwayQueryService:
         passenger_count: int,
         train_types: list[TrainType] | None = None,
         seat_types: list[SeatType] | None = None,
+        source: DataSource | str | None = None,
+        cancel_check: CancelCheck | None = None,
+        on_online_error: OnlineFailureCallback | None = None,
     ) -> list[Train]:
-        """规划内部辅助查询：在绝对时间窗内返回标准化车次。
+        """规划内部辅助查询：在绝对时间窗内返回标准化车次。"""
 
-        这不是新增工具协议；仅复用现有查询与标准化模型，不向调用方暴露 ORM。
-        """
-        if isinstance(passenger_count, bool) or not 1 <= passenger_count <= 5:
-            raise ValueError("passenger_count 必须是 1～5 的整数")
-        start = to_utc(departure_from)
-        end = to_utc(departure_to)
-        if end <= start:
-            return []
-        queried_at = self._now()
-        with self._database.session() as session:
-            return query_trains_between(
-                session,
+        if _coerce_source(source) is not DataSource.ONLINE_JISU:
+            return self._local.find_trains_between(
                 origin=origin,
                 destination=destination,
-                departure_from=start,
-                departure_to=end,
+                departure_from=departure_from,
+                departure_to=departure_to,
                 passenger_count=passenger_count,
                 train_types=train_types,
                 seat_types=seat_types,
-                queried_at=queried_at,
             )
+        if self._online_service is None:
+            error = not_configured_error()
+            _notify(on_online_error, error)
+            raise error
+        return self._online_service.find_trains_between(
+            origin=origin,
+            destination=destination,
+            departure_from=departure_from,
+            departure_to=departure_to,
+            passenger_count=passenger_count,
+            train_types=train_types,
+            seat_types=seat_types,
+            cancel_check=cancel_check,
+            on_online_error=on_online_error,
+        )
 
 
 __all__ = [
     "Clock",
     "RailwayQueryService",
     "SessionProvider",
+    "build_default_online_client",
     "resolve_location_matches",
     "utc_now",
 ]

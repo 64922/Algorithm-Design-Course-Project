@@ -279,11 +279,13 @@ class RunManager:
                             tool_stage.display_collections
                             or tool_stage.pending_operations
                             or tool_stage.canvas is not None
+                            or tool_stage.focus_updates
                         ):
                             tool_records = ToolStateRecords(
                                 display_collections=tool_stage.display_collections,
                                 pending_operations=tool_stage.pending_operations,
                                 canvas=tool_stage.canvas,
+                                focus_updates=tool_stage.focus_updates,
                             )
                         if tool_stage.canvas is not None:
                             canvas = tool_stage.canvas
