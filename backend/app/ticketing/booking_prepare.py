@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -95,20 +96,20 @@ def _resolve_option(
     return snapshot, evaluation
 
 
-def _leg_key(ticket: TicketDraft) -> tuple[int, int]:
-    return (ticket.segment_position, ticket.leg_position)
-
-
-def _unique_legs(tickets: Sequence[TicketDraft]) -> list[TicketDraft]:
-    seen: set[tuple[int, int]] = set()
-    result: list[TicketDraft] = []
-    for ticket in tickets:
-        key = _leg_key(ticket)
-        if key in seen:
-            continue
-        seen.add(key)
-        result.append(ticket)
-    return result
+def _selected_segments(
+    option_segments: list[Any], plan_positions: list[int], requested: list[int] | None
+) -> tuple[list[Any], list[int]]:
+    if requested is None:
+        return option_segments, plan_positions
+    if any(position not in plan_positions for position in requested):
+        raise TicketValidationError(
+            "所选行程段不属于当前计划", "INVALID_SEGMENTS"
+        )
+    chosen = set(requested)
+    return (
+        [item for item in option_segments if item.segment_position in chosen],
+        sorted(chosen),
+    )
 
 
 def prepare_booking(
@@ -154,6 +155,9 @@ def prepare_booking(
         raise ResultSetError(
             "DATA_UNAVAILABLE", "所选方案区间与当前计划不一致，请重新查询方案"
         )
+    option_segments, selected_positions = _selected_segments(
+        option_segments, expected_positions, request.segment_positions
+    )
     passenger_count = len(selected)
     tickets: list[TicketDraft] = []
     deductions: list[InventoryDeduction] = []
@@ -287,6 +291,7 @@ def prepare_booking(
         total_amount_fen=total_amount,
         sources=distinct_sources,
         impact=impact,
+        segment_positions=selected_positions,
     )
     existing = list(
         session.scalars(
@@ -360,6 +365,7 @@ def prepare_booking(
         total_amount_fen=total_amount,
         sources=distinct_sources,
         impact=impact,
+        segment_positions=selected_positions,
     )
 
 

@@ -21,7 +21,11 @@ from app.agent.tool_schemas import (
 )
 from app.conversation.models import ConversationState
 from app.planning.canvas import StopsLookup, build_canvas, result_set_id_for
-from app.planning.modification import OperationCancelled, PlanConflictError, modify_trip
+from app.planning.modification import (
+    OperationCancelled,
+    PlanConflictError,
+    modify_trip_with_database,
+)
 from app.planning.result_sets import combine_result_sets
 from app.planning.search import rank_feasible
 from app.railway.enums import DataSource
@@ -240,22 +244,23 @@ def build_trip_handlers(
                     if state_row is not None
                     else None
                 )
-                combined_sets = combine_result_sets(
-                    db_raw_sets, context.planning_sets
-                )
-                result = modify_trip(
-                    session,
-                    trip_id=request.trip_id,
-                    expected_revision=request.revision,
-                    changes=request.changes,
-                    planning_service=planning,
-                    stops_lookup=stops_for_new_legs,
-                    now=clock(),
-                    source=source,
-                    cancel_check=lambda: _cancelled(context),
-                    on_online_error=plan_online_error_callback(context),
-                    planning_sets=combined_sets,
-                )
+            combined_sets = combine_result_sets(
+                db_raw_sets, context.planning_sets
+            )
+            # 规划网络查询、在线经停与写事务分离，写事务内不发网络请求。
+            result = modify_trip_with_database(
+                database,
+                trip_id=request.trip_id,
+                expected_revision=request.revision,
+                changes=request.changes,
+                planning_service=planning,
+                stops_lookup=stops_for_new_legs,
+                now=clock(),
+                source=source,
+                cancel_check=lambda: _cancelled(context),
+                on_online_error=plan_online_error_callback(context),
+                planning_sets=combined_sets,
+            )
         except OperationCancelled:
             return _cancelled_output(ModifyTripOutput)
         except TripRevisionConflict as error:

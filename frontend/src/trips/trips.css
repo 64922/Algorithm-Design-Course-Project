@@ -52,6 +52,7 @@
 .trPhoto span{position:absolute;top:12px;left:14px;background:#f4f7fced;color:#41546c;border-radius:7px;font-size:12px;font-weight:600;padding:4px 10px;backdrop-filter:blur(7px)}
 .trPhoto [data-state="1"]{color:#144eb2;background:#edf4fff2}
 .trPhoto [data-state="2"]{color:#086346;background:#e4fcf2f2}
+.trPhoto [data-state="4"]{color:#8a4b08;background:#fff1deb2}
 .trSummary{padding:15px 18px 0}
 .trSummary h4{font-weight:650;font-size:18px;margin-bottom:6px;overflow-wrap:anywhere}
 .trSummary .trRoute{font-size:13px;color:#4d6280}

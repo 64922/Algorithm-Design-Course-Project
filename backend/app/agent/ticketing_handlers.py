@@ -35,6 +35,7 @@ from app.ticketing.errors import (
     ResultSetError,
     TicketValidationError,
 )
+from app.ticketing.schemas import ListOrdersData
 from app.tool_contract import ToolStatus, error_result
 from app.trips import service as trips_service
 from app.trips.errors import TripNotFound, TripValidationError
@@ -215,9 +216,7 @@ def build_ticketing_handlers(
             )
         except SQLAlchemyError:
             return unavailable_output(ListOrdersOutput)
-        from app.ticketing.schemas import ListOrdersData
-
-        return ListOrdersOutput(  # noqa: PLC0415
+        return ListOrdersOutput(
             status=ToolStatus.SUCCESS if items else ToolStatus.NO_RESULT,
             data=ListOrdersData(items=items),
             error=None,

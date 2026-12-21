@@ -304,6 +304,7 @@ def _pending_operation(outcome: TaskExecutionOutcome) -> PendingOperation | None
             "ticket_count": len(quote.tickets),
             "passenger_count": len(quote.passengers),
             "sources": [source.value for source in quote.sources],
+            "segment_positions": list(quote.segment_positions),
             "impact_summary": quote.impact.summary if quote.impact is not None else None,
         },
         expected_revision=quote.revision,
@@ -454,7 +455,15 @@ def apply_tool_records_to_state(
             updated.get("planning_result_sets"), records.planning_sets
         )
     refs = list(result_refs)
-    refs.extend(dict(item) for item in records.order_refs)
+    for item in records.order_refs:
+        normalized_kind = str(item.get("kind", "")).strip().lower()
+        if normalized_kind == "order" and any(
+            str(existing.get("kind", "")).strip().lower() == "order"
+            and existing.get("id") == item.get("id")
+            for existing in refs
+        ):
+            continue
+        refs.append(dict(item))
     if records.canvas is not None:
         canvas = records.canvas
         updated["last_canvas"] = canvas.model_dump(mode="json")

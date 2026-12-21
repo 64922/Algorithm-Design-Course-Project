@@ -23,8 +23,12 @@ from app.api.trip_support import (
     trip_canvas,
 )
 from app.conversation.models import ConversationState
+from app.conversation.trip_binding import refresh_resume_baseline
 from app.planning.canvas import CanvasData
-from app.planning.modification import PlanConflictError, modify_trip
+from app.planning.modification import (
+    PlanConflictError,
+    modify_trip_with_database,
+)
 from app.planning.modification_schemas import KNOWN_CHANGE_FIELDS, PlanChanges
 from app.planning.result_sets import build_result_set, result_set_collection
 from app.planning.schemas import PlanningResult
@@ -172,13 +176,12 @@ def patch_trip(request: Request, trip_id: uuid.UUID, payload: TripPatchRequest) 
     planning = PlanningService(database, railway=railway, clock=clock_of(request))
     online_errors: list[OnlineRailwayError] = []
     try:
-        with database.session() as session:
-            matched_rows = matching_states(session, trip_id, payload.conversation_id)
-            now_value = clock_of(request)()
-            if is_save:
-                title_arg = (
-                    payload.title if "title" in payload.model_fields_set else None
-                )
+        now_value = clock_of(request)()
+        if is_save:
+            title_arg = (
+                payload.title if "title" in payload.model_fields_set else None
+            )
+            with database.session() as session:
                 plan = trips_service.mark_trip_saved(
                     session,
                     trip_id,
@@ -186,22 +189,27 @@ def patch_trip(request: Request, trip_id: uuid.UUID, payload: TripPatchRequest) 
                     title=title_arg,
                     now=now_value,
                 )
-                canvas = trip_canvas(plan, railway)
+            # 在线经停查询在写事务提交关闭后执行。
+            canvas = trip_canvas(plan, railway)
+            with database.session() as session:
+                matched_rows = matching_states(session, trip_id, payload.conversation_id)
                 if matched_rows:
                     sync_conversation_binding(session, matched_rows, trip_id, canvas)
-                result_changes: dict[str, object] = {"status": "SAVED"}
-                if title_arg is not None:
-                    result_changes["title"] = plan.title
-                return TripPatchResponse(
-                    plan=plan,
-                    revision=plan.revision,
-                    changes=result_changes,
-                    affected_segments=[],
-                    planning=None,
-                    canvas=canvas,
-                )
-            if is_title_only:
-                assert changes is not None and changes.title is not None
+                    refresh_resume_baseline(session, matched_rows, plan)
+            result_changes: dict[str, object] = {"status": "SAVED"}
+            if title_arg is not None:
+                result_changes["title"] = plan.title
+            return TripPatchResponse(
+                plan=plan,
+                revision=plan.revision,
+                changes=result_changes,
+                affected_segments=[],
+                planning=None,
+                canvas=canvas,
+            )
+        if is_title_only:
+            assert changes is not None and changes.title is not None
+            with database.session() as session:
                 plan = trips_service.rename_trip(
                     session,
                     trip_id,
@@ -209,51 +217,59 @@ def patch_trip(request: Request, trip_id: uuid.UUID, payload: TripPatchRequest) 
                     title=changes.title,
                     now=now_value,
                 )
-                canvas = trip_canvas(plan, railway)
+            canvas = trip_canvas(plan, railway)
+            with database.session() as session:
+                matched_rows = matching_states(session, trip_id, payload.conversation_id)
                 if matched_rows:
                     sync_conversation_binding(session, matched_rows, trip_id, canvas)
-                return TripPatchResponse(
-                    plan=plan,
-                    revision=plan.revision,
-                    changes={"title": plan.title},
-                    affected_segments=[],
-                    planning=None,
-                    canvas=canvas,
-                )
-            assert changes is not None
-            focus_context: dict[str, Any] = {}
+            return TripPatchResponse(
+                plan=plan,
+                revision=plan.revision,
+                changes={"title": plan.title},
+                affected_segments=[],
+                planning=None,
+                canvas=canvas,
+            )
+        assert changes is not None
+        with database.session() as session:
             if payload.conversation_id is not None:
                 explicit = session.scalar(
                     select(ConversationState).where(
                         ConversationState.conversation_id == payload.conversation_id
                     )
                 )
-                if explicit is not None:
-                    focus_context = dict(explicit.focus or {})
-            elif matched_rows:
-                focus_context = dict(matched_rows[0].focus or {})
-            source = resolve_effective_source(
-                focus_context, online_configured=railway.online_configured
-            )
-            planning_sets = result_set_collection(
-                focus_context.get("planning_result_sets")
-            )
-            result = modify_trip(
-                session,
-                trip_id=trip_id,
-                expected_revision=expected_revision,
-                changes=changes,
-                planning_service=planning,
-                stops_lookup=stops_lookup(railway, source),
-                source=source,
-                on_online_error=online_errors.append,
-                planning_sets=planning_sets,
-                now=now_value,
-            )
-            if result.canvas is not None:
-                result_set = build_result_set(
-                    result.plan, result.planning_result, result.result_set_id
+                focus_context: dict[str, Any] = (
+                    dict(explicit.focus or {}) if explicit is not None else {}
                 )
+            else:
+                bound_rows = matching_states(session, trip_id, None)
+                focus_context = (
+                    dict(bound_rows[0].focus or {}) if bound_rows else {}
+                )
+        source = resolve_effective_source(
+            focus_context, online_configured=railway.online_configured
+        )
+        planning_sets = result_set_collection(
+            focus_context.get("planning_result_sets")
+        )
+        result = modify_trip_with_database(
+            database,
+            trip_id=trip_id,
+            expected_revision=expected_revision,
+            changes=changes,
+            planning_service=planning,
+            stops_lookup=stops_lookup(railway, source),
+            source=source,
+            on_online_error=online_errors.append,
+            planning_sets=planning_sets,
+            now=now_value,
+        )
+        if result.canvas is not None:
+            result_set = build_result_set(
+                result.plan, result.planning_result, result.result_set_id
+            )
+            with database.session() as session:
+                matched_rows = matching_states(session, trip_id, payload.conversation_id)
                 if matched_rows:
                     sync_conversation_binding(
                         session,
@@ -262,11 +278,11 @@ def patch_trip(request: Request, trip_id: uuid.UUID, payload: TripPatchRequest) 
                         result.canvas,
                         result_set,
                     )
-            result_plan = result.plan
-            result_changes = result.changes
-            result_affected = result.affected_segments
-            result_planning: PlanningResult | None = result.planning_result
-            result_canvas = result.canvas
+        result_plan = result.plan
+        result_changes = result.changes
+        result_affected = result.affected_segments
+        result_planning: PlanningResult | None = result.planning_result
+        result_canvas = result.canvas
     except TripNotFound as error:
         raise HTTPException(status_code=404, detail="行程计划不存在或已被删除") from error
     except TripRevisionConflict as error:

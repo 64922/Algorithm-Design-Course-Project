@@ -23,7 +23,10 @@ async def finish_cancelled(
     token_usage: dict[str, object] | None,
     semantic_result: ParseResult | None = None,
     citations: list[object] | None = None,
+    tool_records: ToolStateRecords | None = None,
 ) -> None:
+    if tool_records is not None:
+        repository.apply_tool_state_records(manager.database, run_id, tool_records)
     manager._emit(run_id, "task.cancelled", task_payload())
     assistant_id = await persist_and_complete(
         manager,

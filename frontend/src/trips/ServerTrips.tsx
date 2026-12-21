@@ -15,9 +15,10 @@ import {
   ManageTripDialog, type ManageKind, type ManageTarget,
 } from './ServerTripDialogs'
 import {
-  bannerTrip, buildCompareMetrics, compareLine, countdownDays, emptyCopy,
-  filterTrips, formatDateRange, todayLabel, TRIP_FILTERS, tripPhotoCity,
-  tripStatus, type TripFilter,
+  bannerTrip, buildCompareMetrics, compareLine, emptyCopy,
+  filterTrips, formatDateRange, matchesTripFilter, todayLabel, TRIP_FILTERS,
+  tripBadgeLabel, tripBannerLabel, tripPhotoCity, tripStatus, tripStateLabel,
+  type TripFilter,
 } from './serverTripsModel'
 import './trips.css'
 
@@ -312,8 +313,6 @@ export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
   const main = !map && !detailId && !compare
 
   function renderBanner(item: TripListItem, featured: boolean, detailMode = false) {
-    const days = countdownDays(item, today)
-    const state = tripStatus(item, today)
     const photo = cityImage(tripPhotoCity(item))
     const checked = chosen.includes(item.id)
     return <div className="trBanner">
@@ -329,7 +328,7 @@ export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
         </button>
       </div>}
       <div className="trBannerText">
-        <div className="trEyebrow"><TrainFront/> {state === 2 ? `距出发还有 ${days ?? 0} 天` : TRIP_FILTERS[state]}</div>
+        <div className="trEyebrow"><TrainFront/> {tripBannerLabel(item, today) ?? tripStateLabel(tripStatus(item, today))}</div>
         <h2>{item.title}</h2><RouteLine cities={item.cities}/>
         <div className="trMeta"><CalendarDays/>{formatDateRange(item)}<Users/>{item.passengerCount} 人
           <b>{item.totalPriceFen === null ? '待核实' : formatYuan(item.totalPriceFen)}</b></div>
@@ -385,7 +384,7 @@ export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
               return <article className="trCard" key={base.id}>
                 <button className="trOpen" onClick={() => showDetail(base.id)}>
                   <div className="trPhoto">{photo && <img src={photo.src} alt={photo.place}/>}
-                    <span data-state={state}>{TRIP_FILTERS[state]}</span></div>
+                    <span data-state={state}>{tripBadgeLabel(base, today)}</span></div>
                   <div className="trSummary"><h4>{base.title}</h4><RouteLine cities={base.cities}/></div>
                   <div className="trInfo"><span><CalendarDays/>{formatDateRange(base)}</span>
                     <span><Users/>{base.passengerCount} 人</span>
@@ -403,9 +402,8 @@ export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
         {banner && renderBanner(banner.item, true)}
         {!!items.length && <div className="trFilters">
           {TRIP_FILTERS.map((label, index) => <button key={label} aria-pressed={filter === index}
-            onClick={() => setFilter(index as TripFilter)}>{label} <small>{index
-              ? items.filter(item => tripStatus(item, today) === index).length
-              : items.length}</small></button>)}
+            onClick={() => setFilter(index as TripFilter)}>{label} <small>{items.filter(item =>
+              matchesTripFilter(item, today, index as TripFilter)).length}</small></button>)}
           <span className="grow"/>
           <label><Search/><input aria-label="搜索行程" placeholder="搜索名称或城市" value={query}
             onChange={event => setQuery(event.target.value)}/></label>
@@ -432,7 +430,7 @@ export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
             return <article className="trCard" key={item.id}>
               <button className="trOpen" onClick={() => showDetail(item.id)}>
                 <div className="trPhoto">{photo && <img src={photo.src} alt={photo.place}/>}
-                  <span data-state={state}>{TRIP_FILTERS[state]}</span></div>
+                  <span data-state={state}>{tripBadgeLabel(item, today)}</span></div>
                 <div className="trSummary"><h4>{item.title}</h4><RouteLine cities={item.cities}/></div>
                 <div className="trInfo"><span><CalendarDays/>{formatDateRange(item)}</span>
                   <span><Users/>{item.passengerCount} 人</span>

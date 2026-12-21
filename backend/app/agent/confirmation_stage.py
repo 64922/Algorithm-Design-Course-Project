@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -29,6 +30,7 @@ from app.nlp.schemas import ParseResult
 from app.ticketing import service as ticketing_service
 from app.ticketing.schemas import ConfirmationResult
 
+logger = logging.getLogger("railmind")
 CONFIRM_TASK_ID = "confirm_pending_operation"
 CONFIRM_TOOL = "confirm_pending_operation"
 CONFIRM_DISPLAY_TEXT = "确认模拟购票"
@@ -243,23 +245,65 @@ async def execute_confirmation_stage(
             )
         emit("task.started", base)
         started = time.perf_counter()
-        try:
-            result = await asyncio.to_thread(
-                ticketing_service.confirm_booking,
+
+        def run_confirm() -> ConfirmationResult | None:
+            # 取消发生在执行前：不得开始确认事务。
+            if cancel_event.is_set():
+                return None
+            return ticketing_service.confirm_booking(
                 database,
                 snapshot.operation_id,
                 now=_now(registry),
                 online_review=getattr(registry, "online_review", None),
             )
-        except Exception:
-            result = ConfirmationResult(
-                operation_id=snapshot.operation_id,
-                status="FAILED",
-                succeeded=False,
-                reason_code="CONFIRMATION_FAILED",
-                message="模拟购票确认处理失败，未生成订单；请稍后按操作 ID 或订单列表核对",
-                retryable=True,
+
+        try:
+            outcome = await asyncio.to_thread(run_confirm)
+            if outcome is None:
+                duration_ms = round((time.perf_counter() - started) * 1000.0, 3)
+                emit("task.cancelled", {**base, "duration_ms": duration_ms})
+                finish_task_execution(
+                    database,
+                    run_id,
+                    CONFIRM_TASK_ID,
+                    RedactedSummary(status="CANCELLED", duration_ms=duration_ms),
+                )
+                return ConfirmationStageOutcome(cancelled=True)
+            result = outcome
+        except Exception as error:
+            logger.warning(
+                "确认处理器执行异常 run_id=%s operation_id=%s error=%s",
+                run_id,
+                snapshot.operation_id,
+                type(error).__name__,
             )
+            verified: ConfirmationResult | None = None
+            try:
+                verified = ticketing_service.lookup_confirmation(
+                    database, snapshot.operation_id
+                )
+            except Exception as lookup_error:
+                logger.warning(
+                    "确认结果核对失败 operation_id=%s error=%s",
+                    snapshot.operation_id,
+                    type(lookup_error).__name__,
+                )
+            if verified is not None and verified.succeeded:
+                result = verified
+            elif verified is not None and verified.status not in {"PENDING", "SUCCEEDED"}:
+                result = verified
+            else:
+                result = ConfirmationResult(
+                    operation_id=snapshot.operation_id,
+                    status="FAILED",
+                    succeeded=False,
+                    reason_code="CONFIRMATION_FAILED",
+                    message=(
+                        "模拟购票确认处理异常，尚未核实办理结果；"
+                        "请按操作 ID 或订单列表核对实际状态"
+                    ),
+                    retryable=True,
+                )
         duration_ms = round((time.perf_counter() - started) * 1000.0, 3)
         updated_snapshot = ticketing_service.load_pending_snapshot(
             database, conversation_id, snapshot.operation_id
@@ -281,12 +325,15 @@ async def execute_confirmation_stage(
             )
             order_refs = ({"kind": "order", "id": str(result.order.order_id)},)
         else:
-            error = {
+            failure_error = {
                 "code": result.reason_code or "CONFIRMATION_FAILED",
                 "message": result.message,
                 "retryable": result.retryable,
             }
-            emit("task.failed", {**base, "duration_ms": duration_ms, "error": error})
+            emit(
+                "task.failed",
+                {**base, "duration_ms": duration_ms, "error": failure_error},
+            )
             finish_task_execution(
                 database,
                 run_id,

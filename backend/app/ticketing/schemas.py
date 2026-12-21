@@ -111,6 +111,7 @@ class QuoteData(BaseModel):
     total_amount_fen: int | None = Field(default=None, ge=0)
     sources: list[DataSource] = Field(default_factory=list)
     impact: BookingImpact | None = None
+    segment_positions: list[int] = Field(default_factory=list)
 
     @field_validator("expires_at")
     @classmethod
@@ -125,11 +126,26 @@ class PrepareBookingInput(BaseModel):
     revision: int = Field(ge=1)
     option_id: uuid.UUID
     passenger_ids: list[uuid.UUID] = Field(min_length=1, max_length=5)
+    segment_positions: list[int] | None = None
 
     @field_validator("passenger_ids")
     @classmethod
     def _unique_passengers(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
         return _unique_ids(value)
+
+    @field_validator("segment_positions", mode="before")
+    @classmethod
+    def _valid_segment_positions(cls, value: object) -> object:
+        if value is None:
+            return None
+        if not isinstance(value, list) or not 1 <= len(value) <= 4:
+            raise ValueError("segment_positions 必须包含 1 至 4 个行程段")
+        for item in value:
+            if isinstance(item, bool) or not isinstance(item, int) or not 1 <= item <= 4:
+                raise ValueError("segment_positions 必须是 1 至 4 的正整数")
+        if len(set(value)) != len(value):
+            raise ValueError("segment_positions 不能重复")
+        return sorted(value)
 
 
 class PrepareBookingOutput(ToolResult[QuoteData]):
@@ -188,6 +204,21 @@ class BookingQuote(BaseModel):
     total_amount_fen: int = Field(ge=0)
     sources: list[DataSource] = Field(min_length=1)
     impact: BookingImpact
+    segment_positions: list[int] | None = None
+
+    @field_validator("segment_positions")
+    @classmethod
+    def _quote_segment_positions(cls, value: list[int] | None) -> list[int] | None:
+        if value is None:
+            return None
+        if not 1 <= len(value) <= 4 or len(set(value)) != len(value):
+            raise ValueError("报价所选行程段不合法")
+        if any(
+            isinstance(item, bool) or not isinstance(item, int) or not 1 <= item <= 4
+            for item in value
+        ):
+            raise ValueError("报价所选行程段不合法")
+        return sorted(value)
 
     @model_validator(mode="after")
     def _validate_consistency(self) -> BookingQuote:
@@ -203,6 +234,9 @@ class BookingQuote(BaseModel):
             raise ValueError("票据乘车人不在报价所选乘车人中")
         if self.impact.ticket_count != len(self.tickets):
             raise ValueError("报价影响票数不一致")
+        actual_segments = sorted({item.segment_position for item in self.tickets})
+        if self.segment_positions is not None and self.segment_positions != actual_segments:
+            raise ValueError("报价所选行程段与票据不一致")
         return self
 
     def _leg_count(self) -> int:

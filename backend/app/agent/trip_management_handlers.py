@@ -35,13 +35,14 @@ from app.conversation.trip_binding import (
     clear_conversation_binding,
     conversation_refs,
     matching_states,
+    refresh_resume_baseline,
     sync_conversation_binding,
 )
 from app.core.time import to_utc, utc_now
-from app.planning.canvas import CanvasData, build_canvas
-from app.railway.enums import SOURCE_LOCAL_SIMULATED, DataSource
+from app.planning.canvas import CanvasData
 from app.tool_contract import ToolStatus, error_result
 from app.trips import service as trips_service
+from app.trips.canvas_view import trip_canvas
 from app.trips.errors import TripNotFound, TripRevisionConflict, TripValidationError
 from app.trips.schemas import TripPlan
 
@@ -140,31 +141,13 @@ def build_trip_management_handlers(
             return conflict_output(output_model, revision, latest)
         return None
 
-    def canvas_for(plan: TripPlan) -> CanvasData:
-        sources = {
-            leg.source for segment in plan.segments for leg in segment.legs
-        }
-        if DataSource.ONLINE_JISU in sources:
-            source = DataSource.ONLINE_JISU
-        elif sources:
-            source = next(iter(sources))
-        else:
-            source = SOURCE_LOCAL_SIMULATED
-        candidate_ids = [
-            leg.service_snapshot.candidate_id
-            for segment in plan.segments
-            for leg in segment.legs
-        ]
-        stops = railway.stops_for(candidate_ids, source=source)
-        return build_canvas(
-            plan,
-            planning=None,
-            result_set_id=None,
-            stops_lookup=lambda candidate_id: stops.get(candidate_id),
-        )
-
     def sync_current_conversation(
-        session: Any, context: AgentContext, plan: TripPlan, canvas: CanvasData
+        session: Any,
+        context: AgentContext,
+        plan: TripPlan,
+        canvas: CanvasData,
+        *,
+        saved: bool = False,
     ) -> None:
         row = session.scalar(
             select(ConversationState).where(
@@ -177,6 +160,8 @@ def build_trip_management_handlers(
         if not bound_to_trip(focus, conversation_refs(row), str(plan.id)):
             return
         sync_conversation_binding(session, [row], plan.id, canvas)
+        if saved:
+            refresh_resume_baseline(session, [row], plan)
 
     def list_trips_handler(payload: Any, _context: AgentContext) -> BaseModel:
         try:
@@ -233,8 +218,10 @@ def build_trip_management_handlers(
                     title=request.title,
                     now=now_value(),
                 )
-                canvas = canvas_for(plan)
-                sync_current_conversation(session, context, plan, canvas)
+            # 在线经停查询必须在写事务关闭后执行。
+            canvas = trip_canvas(plan, railway)
+            with database.session() as session:
+                sync_current_conversation(session, context, plan, canvas, saved=True)
         except TripRevisionConflict as error:
             return conflict_output(SaveTripOutput, request.revision, error.current_revision)
         except TripNotFound:
@@ -270,7 +257,8 @@ def build_trip_management_handlers(
                     title=request.title,
                     now=now_value(),
                 )
-                canvas = canvas_for(plan)
+            canvas = trip_canvas(plan, railway)
+            with database.session() as session:
                 sync_current_conversation(session, context, plan, canvas)
         except TripRevisionConflict as error:
             return conflict_output(RenameTripOutput, request.revision, error.current_revision)

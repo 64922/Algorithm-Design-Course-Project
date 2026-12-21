@@ -176,10 +176,20 @@ describe('正式行程服务协议解析', () => {
       conversation_id: 'conv-1',
     })
     expect(copied.plan.id).toBe('trip-2')
+    await copyTrip('trip-1', {
+      expectedRevision: 2,
+      conversationId: 'conv-1',
+      restoreOriginal: true,
+    }, fetchImpl)
+    expect(JSON.parse(String(calls[3].init?.body))).toEqual({
+      expected_revision: 2,
+      conversation_id: 'conv-1',
+      restore_original: true,
+    })
 
     await deleteTrip('trip-1', 4, fetchImpl)
-    expect(calls[3].input).toBe('/api/trips/trip-1?expected_revision=4')
-    expect(calls[3].init?.method).toBe('DELETE')
+    expect(calls[4].input).toBe('/api/trips/trip-1?expected_revision=4')
+    expect(calls[4].init?.method).toBe('DELETE')
 
     const conflict: FetchLike = async () =>
       jsonResponse({
