@@ -6,7 +6,7 @@ import contextlib
 import math
 import random
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
@@ -199,7 +199,9 @@ def train_joint_model(
     tokenizer: Any,
     train_samples: Sequence[EncodedSample],
     dev_records: Sequence[dict[str, Any]],
-    dev_utterances: Sequence[str],
+    dev_utterances: Sequence[str] | None = None,
+    dev_predictor: Callable[[torch.nn.Module, dict[str, float]], list[dict[str, Any]]]
+    | None = None,
     config: dict[str, Any],
     device: torch.device,
     seed: int,
@@ -318,15 +320,20 @@ def train_joint_model(
         learning_rate = float(optimizer.param_groups[0]["lr"])
 
         model.eval()
-        dev_predictions = predict_utterances(
-            dev_utterances,
-            model=model,
-            tokenizer=tokenizer,
-            thresholds=base_thresholds,
-            max_length=max_length,
-            device=device,
-            batch_size=eval_batch_size,
-        )
+        if dev_predictor is not None:
+            dev_predictions = dev_predictor(model, base_thresholds)
+        else:
+            if dev_utterances is None:
+                raise ValueError("dev_utterances is required when dev_predictor is not given")
+            dev_predictions = predict_utterances(
+                dev_utterances,
+                model=model,
+                tokenizer=tokenizer,
+                thresholds=base_thresholds,
+                max_length=max_length,
+                device=device,
+                batch_size=eval_batch_size,
+            )
         trial_eval = evaluate_dev_trial(dev_records, dev_predictions, threshold_grid)
         trial = {
             "epoch": epoch,
