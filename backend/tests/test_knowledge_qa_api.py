@@ -423,12 +423,10 @@ def test_knowledge_ask_malicious_document_is_isolated_and_never_authorizes_write
         assert "save_trip" not in system
         assert "售票窗口退票" in system
         assert _db_counts(database) == before
-        for name in (
-            "prepare_refund",
-            "prepare_change",
-        ):
-            spec = registry.spec(name)
-            assert spec is not None and spec.handler is None and spec.available is False
+        change = registry.spec("prepare_change")
+        assert change is not None and change.handler is None and change.available is False
+        refund = registry.spec("prepare_refund")
+        assert refund is not None and refund.handler is not None and refund.available is True
         booking = registry.spec("prepare_booking")
         assert booking is not None and booking.handler is not None and booking.available is True
         for name in ("save_trip", "rename_trip", "copy_trip", "delete_trip"):

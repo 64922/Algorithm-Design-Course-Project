@@ -1,4 +1,4 @@
-"""票务工具 handler：prepare_booking、list_orders、get_order_details。
+"""票务工具 handler：购票/退票准备、费用试算、订单查询。
 
 不新增任何直接提交交易/出票工具；确认执行仅由后端确认处理器完成。
 """
@@ -15,12 +15,16 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent.tool_schemas import (
+    EstimateFeeInput,
+    EstimateFeeOutput,
     GetOrderDetailsInput,
     GetOrderDetailsOutput,
     ListOrdersInput,
     ListOrdersOutput,
     PrepareBookingInput,
     PrepareBookingOutput,
+    PrepareRefundInput,
+    PrepareRefundOutput,
 )
 from app.conversation.models import ConversationState
 from app.core.time import to_utc, utc_now
@@ -31,10 +35,13 @@ from app.ticketing.errors import (
     BookingRevisionConflict,
     InvalidPassengerError,
     OrderDataError,
+    OrderNotFoundError,
     QuoteConditionError,
     ResultSetError,
+    TicketingError,
     TicketValidationError,
 )
+from app.ticketing.models import Order
 from app.ticketing.schemas import ListOrdersData
 from app.tool_contract import ToolStatus, error_result
 from app.trips import service as trips_service
@@ -94,6 +101,29 @@ def build_ticketing_handlers(
             "DATA_SOURCE_UNAVAILABLE",
             "本地票务数据暂不可用，请稍后重试",
             True,
+        )
+
+    def order_exists(order_id: uuid.UUID) -> bool:
+        try:
+            with database.session() as session:
+                return session.get(Order, order_id) is not None
+        except SQLAlchemyError:
+            return True
+
+    def order_access_error(
+        output_model: type[BaseModel], order_id: uuid.UUID, context: AgentContext
+    ) -> BaseModel | None:
+        """无权限时返回错误结果；订单不存在统一返回 NO_RESULT。"""
+        if order_id in context.allowed_order_ids:
+            return None
+        if not order_exists(order_id):
+            return not_found_output(output_model)
+        return error_result(
+            output_model,
+            ToolStatus.CONFLICT,
+            "UNAUTHORIZED_OBJECT",
+            "目标订单不属于当前会话或执行上下文",
+            False,
         )
 
     def latest_revision(trip_id: uuid.UUID) -> int | None:
@@ -193,6 +223,107 @@ def build_ticketing_handlers(
             degraded=False,
         )
 
+    def estimate_fee_handler(payload: Any, context: AgentContext) -> BaseModel:
+        try:
+            request = EstimateFeeInput.model_validate(payload)
+        except ValidationError:
+            return invalid_output(EstimateFeeOutput, "费用试算参数不合法，请检查后重试")
+        denied = order_access_error(EstimateFeeOutput, request.order_id, context)
+        if denied is not None:
+            return denied
+        try:
+            with database.session() as session:
+                data = ticketing_service.estimate_fee(
+                    session, request, now=now_value()
+                )
+        except OrderNotFoundError:
+            return not_found_output(EstimateFeeOutput)
+        except (TicketValidationError, OrderDataError) as error:
+            return error_result(
+                EstimateFeeOutput, ToolStatus.FAILED, error.code, error.message, False
+            )
+        except QuoteConditionError as error:
+            return error_result(
+                EstimateFeeOutput,
+                ToolStatus.CONFLICT,
+                error.code,
+                error.message,
+                error.retryable,
+            )
+        except TicketingError as error:
+            return error_result(
+                EstimateFeeOutput,
+                ToolStatus.FAILED,
+                error.code,
+                error.message,
+                error.retryable,
+            )
+        except SQLAlchemyError:
+            return unavailable_output(EstimateFeeOutput)
+        return EstimateFeeOutput(
+            status=ToolStatus.SUCCESS,
+            data=data,
+            error=None,
+            missing_fields=[],
+            degraded=False,
+        )
+
+    def prepare_refund_handler(payload: Any, context: AgentContext) -> BaseModel:
+        try:
+            request = PrepareRefundInput.model_validate(payload)
+        except ValidationError:
+            return invalid_output(PrepareRefundOutput, "退票报价参数不合法，请检查后重试")
+        denied = order_access_error(PrepareRefundOutput, request.order_id, context)
+        if denied is not None:
+            return denied
+        if cancelled(context):
+            return error_result(
+                PrepareRefundOutput,
+                ToolStatus.FAILED,
+                "TOOL_CANCELLED",
+                "执行已停止，未保存退票报价",
+                False,
+            )
+        try:
+            with database.session() as session:
+                quote = ticketing_service.prepare_refund(
+                    session,
+                    request,
+                    conversation_id=context.conversation_id,
+                    now=now_value(),
+                )
+        except OrderNotFoundError:
+            return not_found_output(PrepareRefundOutput)
+        except (TicketValidationError, OrderDataError) as error:
+            return error_result(
+                PrepareRefundOutput, ToolStatus.FAILED, error.code, error.message, False
+            )
+        except QuoteConditionError as error:
+            return error_result(
+                PrepareRefundOutput,
+                ToolStatus.CONFLICT,
+                error.code,
+                error.message,
+                error.retryable,
+            )
+        except TicketingError as error:
+            return error_result(
+                PrepareRefundOutput,
+                ToolStatus.FAILED,
+                error.code,
+                error.message,
+                error.retryable,
+            )
+        except SQLAlchemyError:
+            return unavailable_output(PrepareRefundOutput)
+        return PrepareRefundOutput(
+            status=ToolStatus.SUCCESS,
+            data=quote,
+            error=None,
+            missing_fields=[],
+            degraded=False,
+        )
+
     def list_orders_handler(payload: Any, _context: AgentContext) -> BaseModel:
         try:
             request = ListOrdersInput.model_validate(payload)
@@ -250,6 +381,8 @@ def build_ticketing_handlers(
 
     return {
         "prepare_booking": prepare_booking_handler,
+        "prepare_refund": prepare_refund_handler,
+        "estimate_fee": estimate_fee_handler,
         "list_orders": list_orders_handler,
         "get_order_details": get_order_details_handler,
     }

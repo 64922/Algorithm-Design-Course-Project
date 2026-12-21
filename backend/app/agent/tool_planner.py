@@ -19,6 +19,7 @@ from app.agent.comparison_planning import (
     build_recommend_trips_task,
 )
 from app.agent.order_intent import build_order_query_task
+from app.agent.refund_intent import build_estimate_fee_task, build_prepare_refund_task
 from app.agent.state_stage import ConversationBinding
 from app.agent.task_graph import TaskDefinition, TaskGraph
 from app.agent.tool_registry import AgentContext, ToolRegistry
@@ -287,6 +288,16 @@ class DeterministicToolPlanner:
                 if "QUERY_ORDER" in intents
                 else None
             )
+            estimate_task = (
+                build_estimate_fee_task(parse_result, fields, context, registry, binding)
+                if "ESTIMATE_FEE" in intents
+                else None
+            )
+            refund_task = (
+                build_prepare_refund_task(parse_result, fields, context, registry, binding)
+                if "REFUND_TICKET" in intents
+                else None
+            )
             if plan_task is not None:
                 tasks.append(plan_task)
             elif adoption_task is not None:
@@ -301,6 +312,10 @@ class DeterministicToolPlanner:
                 tasks.append(management_task)
             elif booking_task is not None:
                 tasks.append(booking_task)
+            elif estimate_task is not None:
+                tasks.append(estimate_task)
+            elif refund_task is not None:
+                tasks.append(refund_task)
             elif order_task is not None:
                 tasks.append(order_task)
             elif "SEARCH_TRAIN" in intents:

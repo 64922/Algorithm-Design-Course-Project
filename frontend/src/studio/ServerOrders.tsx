@@ -22,6 +22,7 @@ import {
   ticketStatusLabel,
   type OrderFilter,
 } from './ordersModel'
+import {ServerOrderRefund} from './ServerOrderRefund'
 import './studio.css'
 
 type Props = {
@@ -57,13 +58,14 @@ function HistoryLine({event}: {event: OrderEvent}) {
   </p>
 }
 
-function OrderDetailView({detail, loading, error, onRetry}: {
+function OrderDetailView({detail, loading, error, onRetry, onRefunded}: {
   detail: OrderDetail | null
   loading: boolean
   error: string
   onRetry: () => void
+  onRefunded: () => void | Promise<void>
 }) {
-  if (loading) {
+  if (loading && !detail) {
     return <div className="sxDetail"><div className="sxBox" role="status">正在加载订单详情…</div></div>
   }
   if (error) {
@@ -89,8 +91,9 @@ function OrderDetailView({detail, loading, error, onRetry}: {
     <section className="sxBox">
       <h3><Tickets/>乘车明细 <small>{detail.ticketCount} 张票 · 按乘车人与乘车区间展示</small></h3>
       {byLeg.map(ticket => <TicketRow key={ticket.ticketId} ticket={ticket}/>)}
-      <p>当前仅支持模拟购票与订单查阅，退票、改签等后续能力尚未开放。</p>
+      <p>模拟购票与订单查阅已开放；退票仅支持对已出票票据逐张选择、试算并文字确认，改签等后续能力尚未开放。</p>
     </section>
+    <ServerOrderRefund key={detail.orderId} detail={detail} onRefunded={onRefunded}/>
     <section className="sxBox">
       <h3><History/>操作记录</h3>
       {detail.history.length
@@ -110,6 +113,7 @@ export function ServerOrders({focusOrderId = null, onFocusConsumed}: Props) {
   const [detail, setDetail] = useState<OrderDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
+  const [detailNonce, setDetailNonce] = useState(0)
   const today = shanghaiToday()
 
   async function reload() {
@@ -143,7 +147,6 @@ export function ServerOrders({focusOrderId = null, onFocusConsumed}: Props) {
       return
     }
     let cancelled = false
-    setDetail(null)
     setDetailError('')
     setDetailLoading(true)
     void getOrderDetail(selected).then(result => {
@@ -157,7 +160,12 @@ export function ServerOrders({focusOrderId = null, onFocusConsumed}: Props) {
       if (!cancelled) setDetailLoading(false)
     })
     return () => { cancelled = true }
-  }, [selected])
+  }, [selected, detailNonce])
+
+  function refreshAfterRefund() {
+    setDetailNonce(value => value + 1)
+    return reload()
+  }
 
   const visible = filterOrders(items ?? [], {query, filter, today})
   const active = visible.find(item => item.orderId === selected) ?? visible[0]
@@ -205,7 +213,8 @@ export function ServerOrders({focusOrderId = null, onFocusConsumed}: Props) {
         <OrderDetailView detail={detail && detail.orderId === active.orderId ? detail : null}
           loading={detailLoading || (detail === null && !detailError)}
           error={detailError}
-          onRetry={() => setSelected(active.orderId)}/>
+          onRetry={() => setDetailNonce(value => value + 1)}
+          onRefunded={refreshAfterRefund}/>
       </div>}
   </div></div>
 }

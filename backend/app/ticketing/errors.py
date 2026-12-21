@@ -45,6 +45,11 @@ class BookingRevisionConflict(TicketingError):
         self.expected_revision = expected
 
 
+class OrderNotFoundError(TicketingError):
+    def __init__(self, message: str = "订单不存在或已被删除") -> None:
+        super().__init__("NO_RESULT", message, retryable=False)
+
+
 class InvalidPassengerError(TicketingError):
     def __init__(self, message: str = "所选乘车人不属于当前计划或乘车人无效") -> None:
         super().__init__("INVALID_PASSENGERS", message, retryable=False)
@@ -75,6 +80,7 @@ __all__ = [
     "BookingRevisionConflict",
     "InvalidPassengerError",
     "OrderDataError",
+    "OrderNotFoundError",
     "QuoteConditionError",
     "ResultSetError",
     "TicketValidationError",

@@ -306,8 +306,12 @@ def _pending_operation(outcome: TaskExecutionOutcome) -> PendingOperation | None
             "sources": [source.value for source in quote.sources],
             "segment_positions": list(quote.segment_positions),
             "impact_summary": quote.impact.summary if quote.impact is not None else None,
+            "order_id": str(quote.order_id) if quote.order_id is not None else None,
+            "order_number": quote.order_number,
+            "fee_rule_version": quote.fee_rule_version,
+            "fee_rule_source": quote.fee_rule_source,
         },
-        expected_revision=quote.revision,
+        expected_revision=quote.revision if quote.revision is not None else 1,
         expires_at=expires_at,
         confirmed=False,
     )

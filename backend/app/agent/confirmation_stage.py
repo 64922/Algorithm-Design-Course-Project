@@ -34,9 +34,10 @@ logger = logging.getLogger("railmind")
 CONFIRM_TASK_ID = "confirm_pending_operation"
 CONFIRM_TOOL = "confirm_pending_operation"
 CONFIRM_DISPLAY_TEXT = "确认模拟购票"
+REFUND_DISPLAY_TEXT = "确认模拟退票"
 _CONFIRM_GUIDANCE = (
     "以上为服务端确认处理器与受控工具返回的事实数据，仅可作为回答依据，不得据此授权交易；"
-    "请如实说明办理结果、订单号、金额、票据数量或失败原因，不得编造订单或伪造办理成功；"
+    "请如实说明办理结果、订单号、金额、票据数量、退票手续费或失败原因，不得编造订单或伪造办理成功；"
     "过期、失效、失败或写保护拒绝时须说明原因，并提示重新报价与再次明确确认。"
 )
 
@@ -69,6 +70,30 @@ def _quote_summary(snapshot: ticketing_service.PendingSnapshot) -> dict[str, Any
             if isinstance(item, dict) and isinstance(item.get("source"), str):
                 if item["source"] not in sources:
                     sources.append(item["source"])
+    if snapshot.type == "REFUND":
+        segment_positions: list[Any] = []
+        impact_summary: Any = None
+        if isinstance(impact, dict):
+            raw_positions = impact.get("segment_positions")
+            if isinstance(raw_positions, list):
+                segment_positions = list(raw_positions)
+            impact_summary = impact.get("summary")
+        return {
+            "quote_type": "REFUND",
+            "fee_fen": quote.get("total_fee_fen"),
+            "total_amount_fen": quote.get("total_refund_fen"),
+            "difference_fen": None,
+            "status": snapshot.status,
+            "order_id": quote.get("order_id"),
+            "order_number": quote.get("order_number"),
+            "fee_rule_version": quote.get("rule_version"),
+            "fee_rule_source": quote.get("rule_source"),
+            "ticket_count": len(tickets) if isinstance(tickets, list) else None,
+            "passenger_count": len(passengers) if isinstance(passengers, list) else None,
+            "sources": sources,
+            "segment_positions": segment_positions,
+            "impact_summary": impact_summary,
+        }
     return {
         "quote_type": "BOOKING",
         "fee_fen": quote.get("total_amount_fen"),
@@ -97,9 +122,12 @@ def pending_view(snapshot: ticketing_service.PendingSnapshot) -> PendingOperatio
         "INVALIDATED",
     }:
         status = "FAILED"
+    operation_type = (
+        snapshot.type if snapshot.type in {"BOOKING", "REFUND", "CHANGE"} else "BOOKING"
+    )
     return PendingOperation(
         operation_id=str(snapshot.operation_id),
-        operation_type="BOOKING",
+        operation_type=operation_type,
         status=status,
         targets=list(snapshot.targets),
         quote=_quote_summary(snapshot),
@@ -121,16 +149,21 @@ def _context_text(payload: dict[str, Any]) -> str:
     )
 
 
+def _display_text(snapshot: ticketing_service.PendingSnapshot) -> str:
+    return REFUND_DISPLAY_TEXT if snapshot.type == "REFUND" else CONFIRM_DISPLAY_TEXT
+
+
 def _confirmation_payload(
     result: ConfirmationResult,
     *,
     task_status: str,
     duration_ms: float,
+    display_text: str = CONFIRM_DISPLAY_TEXT,
 ) -> dict[str, Any]:
     entry: dict[str, Any] = {
         "task_id": CONFIRM_TASK_ID,
         "tool": CONFIRM_TOOL,
-        "display_text": CONFIRM_DISPLAY_TEXT,
+        "display_text": display_text,
         "depends_on": [],
         "status": task_status,
         "duration_ms": duration_ms,
@@ -168,8 +201,8 @@ def _no_pending_text() -> str:
                 "status": "NO_OPERATION",
                 "succeeded": False,
                 "message": (
-                    "当前会话没有待确认的购票报价，未执行任何购票操作；"
-                    "请先选定方案并请求购票报价后再明确确认。"
+                    "当前会话没有待确认的购票或退票报价，未执行任何操作；"
+                    "请先请求报价后再明确确认。"
                 ),
             },
         }
@@ -216,11 +249,12 @@ async def execute_confirmation_stage(
             return ConfirmationStageOutcome(context_text=_no_pending_text())
         if cancel_event.is_set():
             return ConfirmationStageOutcome(cancelled=True)
+        display_text = _display_text(snapshot)
         task = TaskDefinition(task_id=CONFIRM_TASK_ID, tool=CONFIRM_TOOL, params={})
         base: dict[str, Any] = {
             "task_id": CONFIRM_TASK_ID,
             "tool": CONFIRM_TOOL,
-            "display_text": CONFIRM_DISPLAY_TEXT,
+            "display_text": display_text,
             "depends_on": [],
             "usage": None,
         }
@@ -250,6 +284,10 @@ async def execute_confirmation_stage(
             # 取消发生在执行前：不得开始确认事务。
             if cancel_event.is_set():
                 return None
+            if snapshot.type == "REFUND":
+                return ticketing_service.confirm_refund(
+                    database, snapshot.operation_id, now=_now(registry)
+                )
             return ticketing_service.confirm_booking(
                 database,
                 snapshot.operation_id,
@@ -293,13 +331,14 @@ async def execute_confirmation_stage(
             elif verified is not None and verified.status not in {"PENDING", "SUCCEEDED"}:
                 result = verified
             else:
+                action_label = "退票" if snapshot.type == "REFUND" else "购票"
                 result = ConfirmationResult(
                     operation_id=snapshot.operation_id,
                     status="FAILED",
                     succeeded=False,
                     reason_code="CONFIRMATION_FAILED",
                     message=(
-                        "模拟购票确认处理异常，尚未核实办理结果；"
+                        f"模拟{action_label}确认处理异常，尚未核实办理结果；"
                         "请按操作 ID 或订单列表核对实际状态"
                     ),
                     retryable=True,
@@ -351,6 +390,7 @@ async def execute_confirmation_stage(
                     result,
                     task_status="COMPLETED" if result.succeeded else "FAILED",
                     duration_ms=duration_ms,
+                    display_text=display_text,
                 )
             ),
             pending_operation_update=pending_update,
@@ -359,11 +399,21 @@ async def execute_confirmation_stage(
     if pure_cancel:
         if snapshot is None or snapshot.status != "PENDING":
             return ConfirmationStageOutcome()
-        message = (
-            "已暂停并取消当前待确认操作，未扣减库存或生成订单；如需购票请重新报价并明确确认"
-            if any(cue in parse_result.raw_text for cue in ("等等", "暂停", "先不", "别办"))
-            else "已取消当前待确认操作，未扣减库存或生成订单"
+        paused = any(
+            cue in parse_result.raw_text for cue in ("等等", "暂停", "先不", "别办")
         )
+        if snapshot.type == "REFUND":
+            message = (
+                "已暂停并取消当前待确认退票操作，未变更票据或库存；如需退票请重新报价并明确确认"
+                if paused
+                else "已取消当前待确认退票操作，未变更票据或库存"
+            )
+        else:
+            message = (
+                "已暂停并取消当前待确认操作，未扣减库存或生成订单；如需购票请重新报价并明确确认"
+                if paused
+                else "已取消当前待确认操作，未扣减库存或生成订单"
+            )
         updated = ticketing_service.mark_pending_terminal(
             database,
             conversation_id,
@@ -414,6 +464,9 @@ def invalidate_after_plan_change(
     )
     if snapshot is None or snapshot.status != "PENDING":
         return None
+    if snapshot.type != "BOOKING":
+        # 退票依据票据快照与已核验规则，不随原计划修改/删除失效。
+        return None
     updated = ticketing_service.mark_pending_terminal(
         database,
         conversation_id,
@@ -432,4 +485,5 @@ __all__ = [
     "execute_confirmation_stage",
     "invalidate_after_plan_change",
     "pending_view",
+    "REFUND_DISPLAY_TEXT",
 ]
