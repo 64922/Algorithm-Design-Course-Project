@@ -30,6 +30,7 @@ import {isFormalRuntime, type MessageSource} from './services/conversations'
 import {useConversationHistory} from './services/conversationHistory'
 import {appendTranscript, degradedNotice, sourceAfterEdit, sourceAfterSend, sourceAfterTranscription} from './services/voice'
 import {createActiveRun,requestCancel,startFormalRun,type ActiveRun,type FormalRunDeps} from './services/formalRun'
+import {canvasFromTurns,canvasFromView,normalizeCanvasSnapshot,restoreTurnsFromBranchView} from './services/branches'
 
 const formal=isFormalRuntime()
 const studio=Number(location.pathname.match(/Studio-([234])[.]html$/)?.[1]??0)
@@ -94,6 +95,15 @@ function App(){
  const [slowTasks,slow]=useState(false)
  const start=useRef(0)
  const snapshot=():Branch=>({turns,context:{trip,route:current,id,num,mode}})
+ function canvasSnapshot():Record<string,unknown>{
+   return {trip:trip??null,route:current??null,id,num,mode}
+ }
+ function applyCanvasSnapshot(raw:unknown){
+   const v=normalizeCanvasSnapshot(raw);if(!v)return
+   if('trip' in v)setTrip((v.trip as Trip|null|undefined)??undefined)
+   if('route' in v)setCurrent((v.route as Route|null|undefined)??undefined)
+   if(v.id!==undefined)S(v.id);if(v.num!==undefined)N(v.num);if(v.mode!==undefined)H(v.mode)
+ }
  function begin(long=false){
    start.current=performance.now();slow(long);setStep(0);C(0)
  }
@@ -114,12 +124,38 @@ function App(){
  useEffect(()=>{if(studio)P(studio);if(entry)launchLibrary(0);if(layout)launchCompare(0,0);if(initialScene)launch(initialScene);if(planScene)launchPlan(sample(planScene-1));if(formal)void loadHistory()},[])
  function revise(index:number,q:string,action:'edit'|'retry'|'regenerate'){
    if(running)return
+   const old=turns[index]
    if(formal){
-     if(action==='retry'){sendFormal(q)}
-     else F('正式模式暂不支持编辑或重新生成，请作为新消息发送')
+     if(!old)return
+     if(action==='retry'&&!old.versions&&index===turns.length-1){
+       const draft=input
+       sendFormal(q,false,true)
+       I(draft)
+       return
+     }
+     const target=old.userMessageId
+     if(!target){F('当前消息尚未关联执行记录，请稍后重试');return}
+     if(action==='edit'&&!q.trim())return
+     const oldCount=old.versions?.length??1
+     const newPosition=oldCount
+     const newQuestion=action==='edit'?q.trim():old.q
+     const canvas=canvasSnapshot()
+     const nextTurn:Turn={q:newQuestion,a:'',steps:[],versions:Array.from({length:oldCount+1},()=>undefined),position:newPosition,turnId:old.turnId??target}
+     T(oldTurns=>[...oldTurns.slice(0,index),nextTurn])
+     readSource(0);setVoice(false);setVoiceNotice('');updateSource('text');P(0);D('');Q('');F('')
+     const run=createActiveRun(active||0,index,'text',{
+       branchRequest:{
+         targetMessageId:target,
+         action:action==='edit'?'edit':action==='retry'?'retry':'regenerate',
+         content:action==='edit'?q.trim():undefined,
+       },
+       canvas,
+     })
+     activeRunRef.current=run
+     setStep(0);C(FORMAL_COUNT)
+     void startFormalRun(run,newQuestion,formalDeps())
      return
    }
-   const old=turns[index]
    if(old.failure===5&&action==='retry'){setVoice(true);return}
    const before=action==='edit'?(old.before??empty):index===turns.length-1?snapshot().context:old.before??empty
    const prefix=turns.slice(0,index)
@@ -137,10 +173,26 @@ function App(){
      setStep,
      endRun:()=>C(-1),
      submitMessage,
+     submitVersion,
      loadMessages,
+     refreshPlan:async key=>{const canvas=canvasFromView(await loadBranchView(key));if(canvas)applyCanvasSnapshot(canvas)},
      notify:F,
      activeKey:()=>activeKeyRef.current,
    }
+ }
+ async function switchFormalBranch(index:number,version:number){
+   const turn=turns[index]
+   if(!turn?.turnId)return
+   const key=active
+   try{
+     const view=await selectBranch(key,turn.turnId,version,canvasSnapshot())
+     if(activeKeyRef.current!==key)return
+     const restored=restoreTurnsFromBranchView(view)
+     T(restored)
+     readSource(0);setVoice(false);setVoiceNotice('');updateSource('text');C(-1)
+     const canvas=canvasFromTurns(restored)
+     if(canvas)applyCanvasSnapshot(canvas)
+   }catch(error){F(error instanceof Error&&error.message?error.message:'切换版本失败，请稍后重试')}
  }
  function abortActiveRun(){
    const run=activeRunRef.current
@@ -148,7 +200,7 @@ function App(){
    if(run)run.controller.abort()
    C(-1)
  }
- function sendFormal(raw:string,reset=false){
+ function sendFormal(raw:string,reset=false,writeGuard=false){
    if(running)return
    const messageSource:MessageSource=reset?'text':sourceRef.current
    updateSource(sourceAfterSend());setVoiceNotice('')
@@ -163,7 +215,7 @@ function App(){
    T(old=>freshConversation?[{q:raw,a:'',steps:[]}]:[...old,{q:raw,a:'',steps:[]}])
    setScene(0);setVoice(false);readSource(0)
    P(0);D('');Q('');I('');F('')
-   const run=createActiveRun(entryKey,turnIndex,messageSource)
+   const run=createActiveRun(entryKey,turnIndex,messageSource,{canvas:canvasSnapshot(),writeGuard})
    activeRunRef.current=run
    setStep(0)
    C(FORMAL_COUNT)
@@ -192,12 +244,14 @@ function App(){
  const activeKeyRef=useRef(active)
  useEffect(()=>{activeKeyRef.current=active},[active])
  useEffect(()=>()=>{activeRunRef.current?.controller.abort()},[])
- const {hist,setHist:Y,histStatus,searchHits,setSearchHits,loadHistory,submitMessage,loadMessages,runSearch,openServerConversation,serverIdFor,entryForSearch,deleteServerEntry,renameServerEntry}=useConversationHistory(formal,sequence,{
+ const {hist,setHist:Y,histStatus,searchHits,setSearchHits,loadHistory,submitMessage,submitVersion,loadMessages,loadBranchView,selectBranch,saveFeedback,runSearch,openServerConversation,serverIdFor,entryForSearch,deleteServerEntry,renameServerEntry}=useConversationHistory(formal,sequence,{
    notify:message=>F(message),
    rememberCurrent:()=>remember(),
    onOpenRestored:(entry,restored)=>{
      setActive(entry.key)
      show({turns:restored,context:empty})
+     const canvas=canvasFromTurns(restored)
+     if(canvas)applyCanvasSnapshot(canvas)
      P(0);D('');Q('');I('');C(-1)
    },
  })
@@ -405,8 +459,22 @@ function App(){
  {page===1&&!review?<Trips l={library} resume={resume} start={fresh} orders={()=>{tickets.pick(library.items.find(p=>p.id===library.detail)?.order??'');P(2)}}/>:page===2?<Orders state={tickets} added={orders}/>:page===3?<Knowledge/>:page===4?<Lab last={last}/>:page?<div className="scroll"><div className="records"><button onClick={()=>P(0)}><ChevronLeft/> 返回对话</button><h2>{nav[page]}</h2>{records}</div></div>:home?<div className="home">{intro}</div>:
  <div className={compare.wide&&trip&&mode===2&&!reading?"work cpFull":"work"}>
  <Chat key={active} turns={turns} count={count} step={step} composer={composer}
-  open={readSource} notice={F} change={revise} switchTo={(i,v)=>show(branch(snapshot(),i,v))}
-  vote={(i,v)=>{T(old=>old.map((t,j)=>j===i?{...t,vote:v}:t));F(v?'反馈已记录在本次会话':'已撤销反馈')}}/>
+  open={readSource} notice={F} change={revise} switchTo={(i,v)=>formal?void switchFormalBranch(i,v):show(branch(snapshot(),i,v))}
+  vote={(i,v)=>{
+    const turn=turns[i]
+    if(!turn)return
+    const nextVote=(turn.vote??0)===v?0:v
+    if(formal){
+      if(!turn.assistantMessageId){F('该回答尚未持久化，暂时无法保存反馈');return}
+      const value=nextVote===1?'UP':nextVote===-1?'DOWN':null
+      void saveFeedback(active,turn.assistantMessageId,value).then(()=>{
+        T(old=>old.map((item,j)=>j===i?{...item,vote:nextVote}:item))
+        F(nextVote?'反馈已记录在本次会话':'已撤销反馈')
+      }).catch(error=>F(error instanceof Error&&error.message?error.message:'反馈保存失败，请稍后重试'))
+      return
+    }
+    T(old=>old.map((t,j)=>j===i?{...t,vote:nextVote}:t));F(nextVote?'反馈已记录在本次会话':'已撤销反馈')
+  }}/>
  {reading?<Reader selected={reading} select={readSource} close={()=>readSource(0)}/> :!!mode&&(trip&&!querying?mode===2?<Compare key={'compare-'+active} c={compare} t={trip} id={active} back={()=>{compare.expand(false);H(1)}} adopt={adopt}/>:<Planner key={'planner-'+active} trip={trip} tab={H} width={width}
    resize={n=>W(Math.max(42,Math.min(61,n)))} commit={updateTrip} notice={F}
    saved={library.items.some(x=>x.t===trip)} save={()=>storeTrip(trip)}/>:panel)}

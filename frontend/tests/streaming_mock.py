@@ -33,10 +33,18 @@ class _MockState:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.requests: list[dict[str, Any]] = []
+        self.call_counts: dict[str, int] = {}
         self.auth_attempts = 0
         self.release_flow = threading.Event()
         self.release_stop = threading.Event()
         self.release_scroll = threading.Event()
+        self.release_branch_stop = threading.Event()
+
+    def next_count(self, key: str) -> int:
+        with self.lock:
+            value = self.call_counts.get(key, 0) + 1
+            self.call_counts[key] = value
+            return value
 
 
 class _MockHandler(BaseHTTPRequestHandler):
@@ -125,6 +133,53 @@ class _MockHandler(BaseHTTPRequestHandler):
             self._json_response(404, {"error": {"message": "not found"}})
             return
         try:
+            if "分支版本重试" in last_user:
+                attempt = self.state.next_count("branch_retry")
+                if attempt == 2:
+                    self._json_response(
+                        503,
+                        {
+                            "error": {
+                                "message": "service temporarily unavailable",
+                                "type": "server_error",
+                            }
+                        },
+                    )
+                    return
+                self._stream_text(
+                    ["版本首答"] if attempt == 1 else ["版本重试成功"],
+                    include_usage,
+                )
+                return
+            if "分支重新生成" in last_user:
+                attempt = self.state.next_count("branch_regen")
+                self._stream_text(
+                    ["重新生成首答"] if attempt == 1 else ["重新生成次答"],
+                    include_usage,
+                )
+                return
+            if "分支流式停止" in last_user:
+                self._start_sse()
+                self._write_chunk(content="分支片段一")
+                self.state.release_branch_stop.wait(timeout=8)
+                self._write_chunk(content="不应出现")
+                self._finish(include_usage)
+                return
+            if "分支第一问" in last_user:
+                self._stream_text(["分支第一版回答"], include_usage)
+                return
+            if "分支追问" in last_user:
+                self._stream_text(["追问回答"], include_usage)
+                return
+            if "分支修改后" in last_user:
+                self._stream_text(["修改后的回答"], include_usage)
+                return
+            if "分支新追问" in last_user:
+                self._stream_text(["新分支追问回答"], include_usage)
+                return
+            if "断线恢复测试" in last_user:
+                self._stream_text(["断线恢复成功"], include_usage)
+                return
             if "触发认证失败" in last_user:
                 with self.state.lock:
                     self.state.auth_attempts += 1
@@ -204,6 +259,7 @@ def _mock_openai() -> Iterator[tuple[str, _MockState]]:
         state.release_flow.set()
         state.release_stop.set()
         state.release_scroll.set()
+        state.release_branch_stop.set()
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)

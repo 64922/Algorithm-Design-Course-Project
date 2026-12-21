@@ -16,9 +16,13 @@ Q84、Q86～Q88 已确认。以下是接口设计，尚未启动服务。遵循[
 | POST /conversations | 可选 title，创建并返回会话 |
 | GET、PATCH、DELETE /conversations/{id} | 取详情、按 title 重命名、删除会话。删除成功返回 204 |
 | GET /conversations/{id}/messages | 按顺序返回消息 ID、角色、正文、引用、状态和时间 |
-| POST /conversations/{id}/messages | client_message_id、content、source（text 或 voice，为已确认小写值）。返回 202 和 message_id、run_id、status。同 ID 同内容返回原执行，内容不同返回 409 |
+| POST /conversations/{id}/messages | client_message_id、content、source（text 或 voice，为已确认小写值）。返回 202 和 message_id、run_id、status。同 ID 同内容返回原执行，内容不同返回 409。W07 #5 新增可选字段 `canvas`（画布快照 JSON）与 `write_guard`（重试写保护布尔值），默认行为不变，见文末实现补充 |
+| GET /conversations/{id}/branches | **新增（W07 #5，待用户知悉）**：读取当前分支活动视图、版本位置与数量、助手消息、反馈、运行错误与画布快照 |
+| POST /conversations/{id}/branches/select | **新增（W07 #5，待用户知悉）**：按 turn_id/version_position 切换版本，仅更新视图元数据并保存离开版本的画布快照；不创建执行、不调用工具、不修改业务数据 |
+| POST /conversations/{id}/messages/{message_id}/versions | **新增（W07 #5，待用户知悉）**：以 EDIT、REGENERATE 或 RETRY 在该位置产生独立版本；复用统一消息/执行创建与标准执行路径，返回 202 与版本元数据 |
+| PATCH /conversations/{id}/messages/{message_id}/feedback | **新增（W07 #5，待用户知悉）**：保存或清除指定助手消息版本的反馈（UP、DOWN 或 null） |
 | GET /runs/{id} | 返回执行状态、关联消息、最后序号与最终结果引用，供断线核对 |
-| GET /runs/{id}/events | 订阅 SSE，支持 Last-Event-ID |
+| GET /runs/{id}/events | 订阅 SSE，支持 Last-Event-ID；游标必须属于当前执行且格式合法，非法或旧执行游标返回 `resync.required`（reason=invalid_cursor），不会从头重放 |
 | POST /runs/{id}/cancel | 请求停止，返回当前状态，重复停止不重复执行 |
 | GET /trips、GET /trips/{id} | 已保存计划列表或含乘车人、约束、段、区间及 revision 的详情 |
 | PATCH /trips/{id} | 提交期望 revision 与修改字段，复用自然语言修改用例；冲突 409，返回最新版本标识 |
@@ -39,6 +43,18 @@ Q84、Q86～Q88 已确认。以下是接口设计，尚未启动服务。遵循[
 3. run.completed、run.failed、run.cancelled 三者恰有一个终态。前端收到终态后关闭订阅，拒绝过期画布与重复序号。网络断开不自动取消任务。
 4. 每轮保留有界事件缓冲。重连只补发已接收序号之后的事件。缓冲失效时明确通知客户端重新读取执行状态、消息与当前计划，仍在运行时从一致的快照序号续订。不得再次 POST 原业务消息。后端重启后对未完成执行核对持久化结果，不自动重放写入。
 5. W03 实现补充（待用户知悉）：缓冲失效、游标失效或服务端执行状态已被回收时，服务端发送 `resync.required` 事件并关闭本次连接；事件字段为 `event_id`、`run_id`、`sequence`、`type`、`timestamp`、`payload`（`payload` 含 `reason`、`last_sequence`、`status`），具体格式见 [DeepSeek 流式验证记录](deepseek-streaming.md)。客户端应重读 `GET /runs/{id}`（及会话消息）快照，仍在运行时以最后序号作为 `Last-Event-ID` 续订，不再次 POST 原业务消息。该项为 W03 实现补充，尚未获得用户明确确认，特此标明待用户知悉；`resync.required` 协议与迁移 0004 的知识库契约扩展均需在交接时确认。
+
+## W07 #5 实现补充（新增协议/实现补充，待用户知悉）
+
+以下端点与字段是为 #5 消息编辑、分支与断线恢复新增的向后兼容扩展，既有响应字段、状态码、线性消息与执行契约保持不变：
+
+- `GET /api/conversations/{id}/branches` 返回 `{"items":[...]}`，每项含 `turn_id`、`version_id`、`version_position`、`version_count`、`user_message_id`、`assistant_message_id`、`run_id`、`question`、`answer`、`assistant_status`、`run_status`、`error_code`、`citations`、`feedback`、`canvas`。没有分支版本树的会话按线性消息实时派生相同字段视图，不写状态。
+- `POST /api/conversations/{id}/branches/select` 请求 `{"turn_id","version_position","canvas"?}`，返回同上分支视图。只更新 `conversation_states.focus["conversation_branches"]` 的视图位置与画布快照，不新增消息/执行/工具轨迹，不修改 `trips`、`orders`、`tickets` 等业务记录。
+- `POST /api/conversations/{id}/messages/{message_id}/versions` 请求 `client_message_id`、`action`（EDIT/REGENERATE/RETRY，大写枚举）、`content`（仅 EDIT 必填）、`source`、可选 `canvas`；返回 202 `{message_id, run_id, status, turn_id, version_position, version_count}`。目标 `message_id` 必须是当前活动分支的用户消息；归档或隐藏分支目标返回 409。同 ID 同内容幂等复用原执行，内容不同返回 409。版本执行仍走统一标准执行路径；EDIT/REGENERATE/RETRY 版本禁止派发写工具（任务图校验返回 `WRITE_REPLAY_FORBIDDEN`，不调用写 handler）。
+- `PATCH /api/conversations/{id}/messages/{message_id}/feedback` 请求 `{"value":"UP"|"DOWN"|null}`，返回既有消息响应结构（`id/role/content/citations/status/feedback/created_at`）。仅助手消息可写；反馈落在既有 `messages.feedback` 列，归属对应版本的助手消息。
+- 既有 `POST /api/conversations/{id}/messages` 新增可选 `canvas` 与 `write_guard`。`canvas` 在已分支会话中随新追问保存到对应版本快照；`write_guard=true` 用于单条失败消息的传统重试，把该执行 ID 记入 `conversation_states.focus["write_guarded_run_ids"]` 以禁止写工具重放，不改变既有请求/响应字段。
+- SSE 游标：`Last-Event-ID` 只补发序号大于游标的事件；跨执行、格式错误或超过当前最后序号返回 `resync.required`（reason=`invalid_cursor`），不再静默从 0 重放。前端 `RunEventGate` 额外拒绝旧画布版本/非法画布更新（`stale_canvas`/`invalid_canvas`）且推进游标，继续拒绝重复序号、旧执行与终态后事件。
+- 缓冲过期由 `resync.required` 通知后，前端重新读取 `GET /runs/{id}`、会话消息与当前分支/计划视图，并以快照 `last_sequence` 作为游标续订；不重发原业务 POST。断线重连只续订事件流；服务重启仍按既有启动核对收敛遗留执行，不自动重放写入。
 
 ## 故障与验收
 

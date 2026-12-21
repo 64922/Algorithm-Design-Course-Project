@@ -23,3 +23,11 @@ class StateValidationError(ConversationValidationError):
 
 class MessageSubmissionStateError(ConversationError):
     """消息缺少配对的执行记录。"""
+
+
+class MessageNotFound(ConversationError):
+    """会话内消息不存在或不属于当前会话。"""
+
+
+class BranchConflict(ConversationError):
+    """目标消息或版本不在当前对话分支中。"""
