@@ -15,6 +15,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from app.agent import tool_schemas
+from app.agent.comparison_tool_handlers import build_comparison_handlers
 from app.agent.errors import ErrorInfo, error_for
 from app.agent.railway_source_stage import bind_railway_handler
 from app.agent.tool_schemas import (
@@ -32,6 +33,7 @@ from app.agent.tool_schemas import (
 from app.agent.trip_tool_handlers import build_trip_handlers
 from app.core.config import Settings
 from app.core.time import utc_now
+from app.planning.result_sets import PlanningResultSet
 from app.rag.qa_contracts import KnowledgeQueryResolution
 from app.rag.tool_schemas import (  # noqa: F401  # 复用 #19 知识工具契约
     GetKnowledgeSourceInput,
@@ -73,7 +75,9 @@ class AgentContext:
     allowed_ticket_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
     allowed_candidate_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
     allowed_option_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
+    allowed_result_set_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
     allowed_passenger_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
+    planning_sets: tuple[PlanningResultSet, ...] = ()
     trip_revisions: dict[uuid.UUID, int] = field(default_factory=dict)
     allow_write_tools: bool = True
     knowledge_resolution: KnowledgeQueryResolution | None = None
@@ -249,6 +253,7 @@ class ToolRegistry:
         self._specs: dict[str, ToolSpec] = {}
         self.online_railway_configured = online_railway_configured
         self.railway: RailwayQueryService | None = None
+        self.clock: Callable[[], Any] = utc_now
 
     @classmethod
     def create_default(
@@ -269,6 +274,7 @@ class ToolRegistry:
         )
         registry = cls(online_railway_configured=railway.online_configured)
         registry.railway = railway
+        registry.clock = clock
         planning = _build_planning_service(database, clock=clock, railway=railway)
         knowledge = knowledge_service or KnowledgeToolService.from_settings(
             database, resolved_settings, clock=clock
@@ -283,6 +289,7 @@ class ToolRegistry:
             "get_knowledge_source": _railway_handler(knowledge.get_knowledge_source),
         }
         handlers.update(build_trip_handlers(database, railway, planning, clock))
+        handlers.update(build_comparison_handlers(database, clock))
         for item in _TOOL_CATALOG:
             handler = handlers.get(item.name)
             registry.register(

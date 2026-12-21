@@ -1,8 +1,7 @@
-"""`recommend_trips` 独立严格输入/输出契约（Issue #17）。
+"""`recommend_trips` 独立严格输入/输出契约（Issue #17，W09 #25 启用）。
 
-该工具当前仍未在注册表启用：结果集的服务端绑定、归属与持久化协议待确认，
-不得伪造成功；规划推荐服务 `app.planning.recommendation.recommend_trip_plan`
-可被后续工具/编排直接调用。本模块保持 `extra="forbid"` 与最多三项去重。
+W09 #25 已在注册表启用基于会话结果集快照的 handler：`extra="forbid"`、
+最多三项去重、拒绝未知字段；缺失/越权/旧结果集不伪造成功。
 """
 
 from __future__ import annotations

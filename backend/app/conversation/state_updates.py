@@ -63,7 +63,10 @@ FOCUS_CHANGING_FIELDS = frozenset(
     }
 )
 NON_FOCUS_FIELDS = frozenset(
-    {"policy_topic", "fee_action", "requested_attributes", "order_reference"}
+    {
+        "policy_topic", "fee_action", "requested_attributes", "order_reference",
+        "relative_time_shift",
+    }
 )
 MIRROR_FIELDS = frozenset(
     {

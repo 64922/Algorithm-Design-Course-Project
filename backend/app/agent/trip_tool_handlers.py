@@ -19,8 +19,10 @@ from app.agent.tool_schemas import (
     PlanTripInput,
     PlanTripOutput,
 )
+from app.conversation.models import ConversationState
 from app.planning.canvas import StopsLookup, build_canvas, result_set_id_for
 from app.planning.modification import OperationCancelled, PlanConflictError, modify_trip
+from app.planning.result_sets import combine_result_sets
 from app.planning.search import rank_feasible
 from app.railway.enums import DataSource
 from app.railway.service import RailwayQueryService
@@ -168,6 +170,7 @@ def build_trip_handlers(
             planning=result,
             result_set_id=result_set_id,
             stops_lookup=stops_lookup_for(returned_plan, source),
+            now=clock(),
         )
         return PlanTripOutput(
             status=ToolStatus.SUCCESS,
@@ -227,6 +230,19 @@ def build_trip_handlers(
 
         try:
             with database.session() as session:
+                state_row = session.scalar(
+                    select(ConversationState).where(
+                        ConversationState.conversation_id == context.conversation_id
+                    )
+                )
+                db_raw_sets = (
+                    (state_row.focus or {}).get("planning_result_sets")
+                    if state_row is not None
+                    else None
+                )
+                combined_sets = combine_result_sets(
+                    db_raw_sets, context.planning_sets
+                )
                 result = modify_trip(
                     session,
                     trip_id=request.trip_id,
@@ -238,6 +254,7 @@ def build_trip_handlers(
                     source=source,
                     cancel_check=lambda: _cancelled(context),
                     on_online_error=plan_online_error_callback(context),
+                    planning_sets=combined_sets,
                 )
         except OperationCancelled:
             return _cancelled_output(ModifyTripOutput)

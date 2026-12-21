@@ -88,3 +88,9 @@ Q80～Q83、Q86 已确认。下表是领域表基线，列出必要字段和约�
 ## 验收
 
 验证两人直达往返产生四张票，单退小王返程仅影响一张；同一确认并发提交只生效一次；改名、删除原计划不改变票面；过期确认不扣库存；写入中断后库存、订单、票据、事件一致。检查初始化重复运行不覆盖已修改的乘车人昵称。
+
+### 方案对比结果集快照（W09 #25，无迁移，待用户知悉）
+
+- **无新增表/列/迁移**：迁移 head 继续为 `0006_tool_executions`。对比与采用不新增持久化表，复用既有 `conversation_states.focus` JSON 与 `trips`/`trip_segments`/`trip_legs` 等计划表；采用/组合与文字 `modify_trip`、REST `PATCH` 共用 `trips_service.save_trip` 原子递增 `revision`，失败/冲突/过期/数据不可用不部分写入，原计划保持。
+- **`conversation_states.focus["planning_result_sets"]`**：以 `result_set_id` 字符串为键的 JSON 字典，值为严格 `PlanningResultSet`（`result_set_id`、`plan_id`、`revision`、`source`、`queried_at`、`expires_at`（`queried_at+30 分钟`，与展示 TTL 一致）、`plan: TripPlan`、`planning_result: PlanningResult`）。成功 `plan_trip`/`modify_trip` 工具输出与 REST `PATCH /api/trips/{id}` 成功后合并写入，按查询时间最多保留最近 3 个快照；成功采用后生成新 `result_set_id`（绑定新 revision）的新快照并复用原规划推荐候选，保证后续比较/推荐/对话与最新 revision 一致。缺失/损坏/过期/非当前计划 revision/越权的旧结果集拒绝采用或比较（返回中文冲突错误），不误选旧引用。失败、取消不写入该键，不覆盖 `working_memory`/`session_memory`/`last_knowledge_qa`/`conversation_branches` 等既有状态。
+- **`CanvasData.comparison` 派生数据**：对比数据由快照 `planning_result` 与当前计划实时计算并随 `focus["last_canvas"]`/SSE 画布 JSON 保存，不单独建表；`GET /api/trips/{id}` 在未提供规划结果时返回 `comparison=null`。该 `focus` 保留键与 REST `selection` 采用语义为对既有契约的最小实现扩展，**待用户知悉**；如用户不同意，可仅移除结果集快照观察键并保留计划表/现有画布数据不受影响。

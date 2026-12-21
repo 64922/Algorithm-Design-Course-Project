@@ -1,8 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {ArrowUp,ArrowUpRight,ArrowLeftRight,PanelLeft,SquarePen,Search,MapPinned,Tickets,BookOpen,FlaskConical,MessagesSquare,Mic,Square,Check,Bookmark,X,Minus,Plus,TrainFront,Info,CalendarDays,RotateCcw,ChevronRight,PanelRight,ChevronLeft} from 'lucide-react'
-import {Chat,Reader} from './Chat'
-import {CitationReader} from './CitationReader'
+import {Chat} from './Chat'
 import {AppDialogs} from './AppDialogs'
 import {branch,empty,failures,initialScene,respond,review,scenario,scenes,type Branch} from './services/dialogue'
 import {Orders,useTickets} from './studio/Orders'
@@ -11,11 +10,11 @@ import {Lab} from './studio/Lab'
 import './studio/studio.css'
 import {Trips,TripReview,LibraryDialog} from './trips/Trips'
 import {entry,useLibrary,type RecordTrip} from './trips/library'
-import {Compare,Review} from './compare/Compare'
+import {Review} from './compare/Compare'
 import {useCompare} from './compare/useCompare'
 import {layout,explain} from './compare/rank'
-import {Planner} from './planner/Planner'
-import {ServerPlanner} from './planner/ServerPlanner'
+import {useServerCompareView} from './compare/serverCompareState'
+import {WorkspacePanel} from './WorkspacePanel'
 import {names,sample,type Trip} from './planner/model'
 import {confirmation,openPlan,planScene} from './planner/conversation'
 import {Mark} from './Art'
@@ -221,6 +220,7 @@ function App(){
  }
  function sendFormal(raw:string,reset=false,writeGuard=false,retryIndex?:number){
    if(running)return
+   if(formal&&mode===2&&serverCompare.interpreterRef.current?.(raw)){I('');return}
    const inPlace=retryIndex!==undefined
    const messageSource=reset?'text':sourceRef.current
    updateSource(sourceAfterSend());setVoiceNotice('')
@@ -255,6 +255,7 @@ function App(){
  const sourceRef=useRef<MessageSource>('text')
  function updateSource(next:MessageSource){sourceRef.current=next}
  const [active,setActive]=useState(0)
+ const serverCompare=useServerCompareView(active)
  useEffect(()=>{if(!voice&&pendingFocus.current){pendingFocus.current=false;field.current?.focus()}},[voice])
  useEffect(()=>{
    if(!layout){compare.clearSelection();compare.expand(false);compare.scores(false);compare.details(true)}
@@ -310,7 +311,7 @@ function App(){
    Y(old=>old.map(e=>e.key===active?{...e,turns:snapshot,draft:input,...state}:e))
  }
  function fresh(){
-   pendingOrder.current=undefined;remember();abortActiveRun();setScene(0);readSource(0);setCitationReader(null);setTrip(undefined);setCurrent(undefined);setActive(0);setVoice(false);setVoiceNotice('');updateSource('text');serverCanvas.clearCanvas()
+   pendingOrder.current=undefined;remember();abortActiveRun();setScene(0);readSource(0);setCitationReader(null);setTrip(undefined);setCurrent(undefined);setActive(0);setVoice(false);setVoiceNotice('');updateSource('text');serverCanvas.clearCanvas();serverCompare.reset()
    T([]);I('');N(2);S(0);M(false);H(0);P(0);C(-1);D('');F('')
  }
  function openEntry(e:Entry){
@@ -467,7 +468,7 @@ function App(){
  {!page&&(current||trip||(formal&&serverCanvas.canvas))&&!reading&&!citationReader&&!mode&&<button aria-label="打开画布" onClick={()=>H(1)}><PanelRight/></button>}
  </header>
  {page===1&&!review?<Trips l={library} resume={resume} start={fresh} orders={()=>{tickets.pick(library.items.find(p=>p.id===library.detail)?.order??'');P(2)}}/>:page===2?<Orders state={tickets} added={orders}/>:page===3?<Knowledge/>:page===4?<Lab last={last}/>:page?<div className="scroll"><div className="records"><button onClick={()=>P(0)}><ChevronLeft/> 返回对话</button><h2>{nav[page]}</h2>{records}</div></div>:home?<div className="home">{intro}</div>:
- <div className={compare.wide&&trip&&mode===2&&!reading&&!citationReader?"work cpFull":"work"}>
+ <div className={(formal?serverCompare.wide:compare.wide)&&(formal?!!serverCanvas.canvas:!!trip)&&mode===2&&!reading&&!citationReader?"work cpFull":"work"}>
  <Chat key={active} turns={turns} count={count} step={step} composer={composer}
   open={openSource} notice={F} change={revise} switchTo={(i,v)=>formal?void switchFormalBranch(i,v):show(branch(snapshot(),i,v))}
   vote={(i,v)=>{
@@ -485,10 +486,7 @@ function App(){
     }
     T(old=>old.map((t,j)=>j===i?{...t,vote:nextVote}:t));F(nextVote?'反馈已记录在本次会话':'已撤销反馈')
   }}/>
- {citationReader?<CitationReader citations={citationReader.citations} selectedIndex={citationReader.index} select={index=>setCitationReader({...citationReader,index})} close={()=>setCitationReader(null)}/> : reading?<Reader selected={reading} select={readSource} close={()=>readSource(0)}/> :!!mode&&(formal&&serverCanvas.canvas?<ServerPlanner canvas={serverCanvas.canvas} tab={H} width={width}
-   resize={n=>W(Math.max(42,Math.min(61,n)))} commitCanvas={next=>{if(serverCanvas.applyCanvas(next))H(prev=>prev||1)}} notice={F}/>:trip&&!querying?mode===2?<Compare key={'compare-'+active} c={compare} t={trip} id={active} back={()=>{compare.expand(false);H(1)}} adopt={adopt}/>:<Planner key={'planner-'+active} trip={trip} tab={H} width={width}
-   resize={n=>W(Math.max(42,Math.min(61,n)))} commit={updateTrip} notice={F}
-   saved={library.items.some(x=>x.t===trip)} save={()=>storeTrip(trip)}/>:panel)}
+ <WorkspacePanel citationReader={citationReader} setCitationReader={setCitationReader} reading={reading} readSource={readSource} mode={mode} setMode={H} formal={formal} serverCanvas={serverCanvas} serverCompare={serverCompare} notice={F} retryServerCompare={()=>{const sid=hist.find(e=>e.key===active)?.serverId;if(sid)void serverCanvas.resyncCanvas(sid,{allowNewPlan:true})}} width={width} setWidth={W} trip={trip} querying={querying} compare={compare} active={active} adopt={adopt} updateTrip={updateTrip} library={library} storeTrip={storeTrip} panel={panel}/>
  </div>}
  {!page&&<footer>{home?'RailMind · 智能铁路出行助手　 /　 仅供原型体验，不产生真实订单':trip?'仅供交互体验 · 车次、时刻、价格与余票均为模拟数据':scene?scenes[scene-1][1]+'　·　模拟数据':'RailMind 可能出错，车次和政策请以铁路官方信息为准。'}</footer>}
  </main>

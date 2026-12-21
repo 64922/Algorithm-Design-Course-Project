@@ -12,6 +12,11 @@ from typing import Protocol
 
 from pydantic import BaseModel, ValidationError
 
+from app.agent.comparison_planning import (
+    build_adoption_task,
+    build_compare_trips_task,
+    build_recommend_trips_task,
+)
 from app.agent.state_stage import ConversationBinding
 from app.agent.task_graph import TaskDefinition, TaskGraph
 from app.agent.tool_registry import AgentContext, ToolRegistry
@@ -245,12 +250,21 @@ class DeterministicToolPlanner:
                 ]
                 if all(item is not None for item in compare_tasks):
                     tasks.extend(item for item in compare_tasks if item is not None)
+            else:
+                comparison_task = (
+                    build_adoption_task(parse_result, binding)
+                    or build_compare_trips_task(binding)
+                    or build_recommend_trips_task(parse_result, binding)
+                )
+                if comparison_task is not None:
+                    tasks.append(comparison_task)
         else:
             plan_task = (
                 build_plan_trip_task(parse_result, fields, context)
                 if "PLAN_TRIP" in intents
                 else None
             )
+            adoption_task = build_adoption_task(parse_result, binding)
             stay_cue = bool(re.search(r"多停留|多住", parse_result.raw_text))
             modify_task = (
                 build_modify_trip_task(parse_result, fields, binding)
@@ -259,6 +273,12 @@ class DeterministicToolPlanner:
             )
             if plan_task is not None:
                 tasks.append(plan_task)
+            elif adoption_task is not None:
+                tasks.append(adoption_task)
+            elif "RECOMMEND_OPTION" in intents:
+                recommend_task = build_recommend_trips_task(parse_result, binding)
+                if recommend_task is not None:
+                    tasks.append(recommend_task)
             elif modify_task is not None:
                 tasks.append(modify_task)
             elif "SEARCH_TRAIN" in intents:

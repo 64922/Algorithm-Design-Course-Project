@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Request
@@ -16,10 +16,17 @@ from app.api.errors import error_body, request_id_for
 from app.conversation.models import ConversationState
 from app.conversation.state import update_conversation_state
 from app.core.config import Settings
+from app.core.time import utc_now
 from app.database.session import Database
 from app.planning.canvas import CanvasData, StopsLookup, build_canvas
 from app.planning.modification import PlanConflictError, modify_trip
 from app.planning.modification_schemas import KNOWN_CHANGE_FIELDS, PlanChanges
+from app.planning.result_sets import (
+    PlanningResultSet,
+    build_result_set,
+    merge_result_sets,
+    result_set_collection,
+)
 from app.planning.schemas import PlanningResult
 from app.planning.service import PlanningService
 from app.railway.enums import SOURCE_LOCAL_SIMULATED, DataSource, SeatType
@@ -64,6 +71,7 @@ class TripPatchRequest(BaseModel):
     segments: list[dict[str, Any]] | None = None
     stay_extension: dict[str, Any] | None = None
     stay_extensions: list[dict[str, Any]] | None = None
+    selection: dict[str, Any] | None = None
     conversation_id: uuid.UUID | None = None
 
     @field_validator("expected_revision", "revision", mode="before")
@@ -133,6 +141,12 @@ def _railway(request: Request) -> RailwayQueryService:
         return railway
     settings = cast(Settings, request.app.state.settings)
     return RailwayQueryService(database, settings=settings)
+
+
+def _clock(request: Request) -> Any:
+    registry = getattr(request.app.state, "tool_registry", None)
+    clock = getattr(registry, "clock", None)
+    return clock if callable(clock) else utc_now
 
 
 def _json_error(
@@ -220,7 +234,11 @@ def _matching_states(
 
 
 def _sync_conversation_binding(
-    session: Any, rows: list[ConversationState], trip_id: uuid.UUID, canvas: CanvasData
+    session: Any,
+    rows: list[ConversationState],
+    trip_id: uuid.UUID,
+    canvas: CanvasData,
+    result_set: PlanningResultSet | None = None,
 ) -> None:
     """PATCH 画布编辑后只同步已匹配的会话，不改历史消息与分支树。"""
 
@@ -230,6 +248,10 @@ def _sync_conversation_binding(
         refs = _conversation_refs(row)
         focus["last_canvas"] = canvas.model_dump(mode="json")
         focus["active_plan"] = {"trip_id": trip_text, "revision": canvas.revision}
+        if result_set is not None:
+            focus["planning_result_sets"] = merge_result_sets(
+                focus.get("planning_result_sets"), [result_set]
+            )
         refs.append(
             {"kind": "trip", "id": trip_text, "revision": canvas.revision}
         )
@@ -285,7 +307,7 @@ def patch_trip(request: Request, trip_id: uuid.UUID, payload: TripPatchRequest) 
         )
     expected_revision = payload.expected()
     railway = _railway(request)
-    planning = PlanningService(database, railway=railway)
+    planning = PlanningService(database, railway=railway, clock=_clock(request))
     online_errors: list[OnlineRailwayError] = []
     try:
         with database.session() as session:
@@ -306,6 +328,12 @@ def patch_trip(request: Request, trip_id: uuid.UUID, payload: TripPatchRequest) 
             source = resolve_effective_source(
                 focus_context, online_configured=railway.online_configured
             )
+            planning_sets = result_set_collection(
+                focus_context.get("planning_result_sets")
+            )
+            now_value = _clock(request)()
+            if not isinstance(now_value, datetime):
+                now_value = utc_now()
             result = modify_trip(
                 session,
                 trip_id=trip_id,
@@ -315,10 +343,15 @@ def patch_trip(request: Request, trip_id: uuid.UUID, payload: TripPatchRequest) 
                 stops_lookup=_stops_lookup(railway, source),
                 source=source,
                 on_online_error=online_errors.append,
+                planning_sets=planning_sets,
+                now=now_value,
             )
             if result.canvas is not None:
+                result_set = build_result_set(
+                    result.plan, result.planning_result, result.result_set_id
+                )
                 _sync_conversation_binding(
-                    session, matched_rows, trip_id, result.canvas
+                    session, matched_rows, trip_id, result.canvas, result_set
                 )
     except TripNotFound as error:
         raise HTTPException(status_code=404, detail="行程计划不存在或已被删除") from error

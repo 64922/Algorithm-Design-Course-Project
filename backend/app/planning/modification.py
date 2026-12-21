@@ -10,9 +10,11 @@ from datetime import datetime
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from app.planning.adoption import adopt_selection
 from app.planning.canvas import CanvasData, StopsLookup, build_canvas, result_set_id_for
 from app.planning.modification_plan import prepare_plan_modification
 from app.planning.modification_schemas import PlanChanges
+from app.planning.result_sets import ResultSetCollection
 from app.planning.schemas import OptionEvaluation, PlanningResult
 from app.planning.search import rank_feasible
 from app.planning.service import PlanningService
@@ -119,6 +121,7 @@ def modify_trip(
     source: DataSource = SOURCE_LOCAL_SIMULATED,
     cancel_check: Callable[[], bool] | None = None,
     on_online_error: OnlineFailureCallback | None = None,
+    planning_sets: ResultSetCollection = (),
 ) -> ModificationResult:
     if cancel_check is not None and cancel_check():
         raise OperationCancelled("执行已停止")
@@ -130,6 +133,16 @@ def modify_trip(
         if isinstance(changes, PlanChanges)
         else PlanChanges.model_validate(changes)
     )
+    if parsed_changes.selection is not None:
+        return adopt_selection(
+            session,
+            trip_id=trip_id,
+            expected_revision=expected_revision,
+            selection=parsed_changes.selection,
+            planning_sets=planning_sets,
+            now=now,
+            stops_lookup=stops_lookup,
+        )
     candidate, affected, old_legs = prepare_plan_modification(
         session, plan, parsed_changes
     )
@@ -179,12 +192,14 @@ def modify_trip(
         preferred_budget=final_candidate.preferred_budget,
         constraints=final_candidate.constraints,
     )
+    # 未注入时钟时沿用本次规划查询时间，避免调用方遗漏时写入真实墙钟。
+    effective_now = now if now is not None else planning_result.queried_at
     saved = trips_service.save_trip(
         session,
         trip_id,
         draft,
         expected_revision=expected_revision,
-        now=now,
+        now=effective_now,
     )
     if saved.revision != next_revision:
         raise TripRevisionConflict(next_revision, saved.revision)
@@ -194,6 +209,7 @@ def modify_trip(
         planning=planning_result,
         result_set_id=result_set_id,
         stops_lookup=stops_lookup,
+        now=effective_now,
     )
     return ModificationResult(
         plan=saved,

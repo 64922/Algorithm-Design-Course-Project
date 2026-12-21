@@ -237,6 +237,7 @@ def compute_missing_fields(
                 "departure_time_window", "arrival_time_window", "seat_type",
                 "seat_types", "train_type", "train_types", "passenger_count",
                 "budget", "outbound_option", "return_option",
+                "relative_time_shift",
             }
             if not (field_names & change_fields):
                 require("change")

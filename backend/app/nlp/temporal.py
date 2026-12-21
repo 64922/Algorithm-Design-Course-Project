@@ -207,6 +207,83 @@ def _parse_clock(
     return _format_time(hour, minute), period
 
 
+@dataclass(frozen=True)
+class RelativeTimeShift:
+    direction: Literal["LATER", "EARLIER"]
+    minutes: int
+    target_segment: Literal["RETURN", "OUTBOUND", "SEGMENTS"]
+    raw: str
+    start: int
+    end: int
+
+
+_RELATIVE_SHIFT_RE = re.compile(
+    r"(?P<direction>推迟|延后|顺延|后移|提前|提早|早|晚)\s*"
+    r"(?P<amount>"
+    r"(?:\d{1,3}|[零一二两三四五六七八九十]{1,3})\s*(?:个)?\s*(?:半)?\s*(?:小时|分钟|分)"
+    r"|半个?小时|一刻钟)"
+)
+_LATER_WORDS = {"推迟", "延后", "顺延", "后移", "晚"}
+
+
+def _relative_shift_minutes(amount: str) -> int | None:
+    cleaned = re.sub(r"\s+", "", amount)
+    if cleaned == "一刻钟":
+        return 15
+    if cleaned in {"半小时", "半个小时"}:
+        return 30
+    match = re.fullmatch(r"(.+?)(?:个)?(半)?(小时|分钟|分)", cleaned)
+    if match is None:
+        return None
+    number_text, half, unit = match.groups()
+    number = int(number_text) if number_text.isdigit() else _cn_small_number(number_text)
+    if number is None:
+        return None
+    minutes = number * (60 if unit == "小时" else 1)
+    if half is not None and unit == "小时":
+        minutes += 30
+    return minutes if 1 <= minutes <= 1440 else None
+
+
+def _relative_clause(text: str, start: int, end: int) -> str:
+    left = start
+    while left > 0 and text[left - 1] not in "，,。；;！!？?\n":
+        left -= 1
+    right = end
+    while right < len(text) and text[right] not in "，,。；;！!？?\n":
+        right += 1
+    return text[left:right]
+
+
+def extract_relative_time_shift(text: str) -> RelativeTimeShift | None:
+    match = _RELATIVE_SHIFT_RE.search(text)
+    if match is None:
+        return None
+    minutes = _relative_shift_minutes(match.group("amount"))
+    if minutes is None:
+        return None
+    clause = _relative_clause(text, match.start(), match.end())
+    return_target = re.search(r"返程|回程|回来|返回", clause) is not None
+    outbound_target = "去程" in clause
+    if return_target and not outbound_target:
+        target: Literal["RETURN", "OUTBOUND", "SEGMENTS"] = "RETURN"
+    elif outbound_target and not return_target:
+        target = "OUTBOUND"
+    else:
+        target = "SEGMENTS"
+    direction: Literal["LATER", "EARLIER"] = (
+        "LATER" if match.group("direction") in _LATER_WORDS else "EARLIER"
+    )
+    return RelativeTimeShift(
+        direction=direction,
+        minutes=minutes,
+        target_segment=target,
+        raw=match.group(0),
+        start=match.start(),
+        end=match.end(),
+    )
+
+
 def extract_times(text: str) -> list[TimeMatch]:
     matches: list[TimeMatch] = []
     occupied: list[tuple[int, int]] = []
@@ -223,6 +300,15 @@ def extract_times(text: str) -> list[TimeMatch]:
 
     for regex, colon in ((_COLON_TIME_RE, True), (_CLOCK_RE, False)):
         for match in regex.finditer(text):
+            if (
+                not colon
+                and match.group("hour") == "一"
+                and not match.group("minute")
+                and match.start() > 0
+                and text[match.start() - 1] in "早晚推迟延后顺移前"
+            ):
+                # “晚一点/早一点”等模糊表达不解析成 01:00 时间窗。
+                continue
             if any(
                 match.start() < used_end and match.end() > used_start
                 for used_start, used_end in occupied

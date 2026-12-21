@@ -23,6 +23,7 @@ from app.agent.trip_plan_fields import (
     _parse_day,
     _parse_time_window,
     _passengers,
+    _relative_shift_change,
     _seat_types,
     _session_utc,
     _stay_extension_change,
@@ -238,6 +239,12 @@ def build_modify_trip_task(
         segment_changes.setdefault(target_position, {})["arrival_before"] = (
             combined_arrival.isoformat()
         )
+    relative_changes = _relative_shift_change(binding, fields)
+    if relative_changes is not None:
+        for position, change in relative_changes.items():
+            target_change = segment_changes.setdefault(position, {})
+            for key, value in change.items():
+                target_change.setdefault(key, value)
     if segment_changes:
         changes["segments"] = [
             {"position": position, **segment_change}

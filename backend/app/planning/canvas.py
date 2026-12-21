@@ -15,6 +15,7 @@ from app.planning.canvas_protocol import (
     CANVAS_DISCLAIMER,
     CANVAS_ONLINE_DISCLAIMER,
     CanvasBudget,
+    CanvasComparison,
     CanvasData,
     CanvasLeg,
     CanvasLocation,
@@ -24,6 +25,7 @@ from app.planning.canvas_protocol import (
     StopsLookup,
     result_set_id_for,
 )
+from app.planning.comparison_canvas import build_canvas_comparison
 from app.planning.constraints import evaluate_option
 from app.planning.enums import IssueCode, OptionVerdict
 from app.planning.schemas import (
@@ -264,6 +266,8 @@ def build_canvas(
     planning: PlanningResult | None = None,
     result_set_id: uuid.UUID | None = None,
     stops_lookup: StopsLookup | None = None,
+    comparison: CanvasComparison | None = None,
+    now: datetime | None = None,
 ) -> CanvasData:
     """由计划（通常含已选区间）与规划结果构建严格 CanvasData。"""
     selected = _selected_evaluation(plan)
@@ -303,6 +307,11 @@ def build_canvas(
         ]
     source = _source(plan, planning)
     queried_at = _latest_queried_at(plan, planning)
+    resolved_comparison = comparison
+    if resolved_comparison is None and planning is not None and result_set_id is not None:
+        resolved_comparison = build_canvas_comparison(
+            plan, planning, result_set_id, now=now
+        )
     return CanvasData(
         plan_id=plan.id,
         revision=plan.revision,
@@ -329,6 +338,7 @@ def build_canvas(
         selected_option_id=selected.option.option_id if selected else None,
         result_set_id=result_set_id,
         search_scope=planning.search_scope if planning is not None else None,
+        comparison=resolved_comparison,
     )
 
 
@@ -346,12 +356,14 @@ def canvas_from_plan_data(
     *,
     result_set_id: uuid.UUID | None = None,
     stops_lookup: StopsLookup | None = None,
+    now: datetime | None = None,
 ) -> CanvasData:
     return build_canvas(
         plan,
         planning=planning,
         result_set_id=result_set_id,
         stops_lookup=stops_lookup,
+        now=now,
     )
 
 
@@ -367,6 +379,7 @@ __all__ = [
     "CANVAS_DISCLAIMER",
     "CANVAS_ONLINE_DISCLAIMER",
     "CanvasBudget",
+    "CanvasComparison",
     "CanvasData",
     "CanvasLeg",
     "CanvasLocation",

@@ -34,6 +34,11 @@ from app.conversation.state_models import (
     parse_working_memory,
 )
 from app.planning.canvas import CanvasData
+from app.planning.result_sets import (
+    PlanningResultSet,
+    build_result_set,
+    merge_result_sets,
+)
 
 DEFAULT_DISPLAY_TTL = timedelta(minutes=30)
 _PREPARE_OUTPUTS = {
@@ -49,6 +54,7 @@ class ToolStateRecords:
     pending_operations: tuple[PendingOperation, ...] = ()
     canvas: CanvasData | None = None
     focus_updates: dict[str, Any] = field(default_factory=dict)
+    planning_sets: tuple[PlanningResultSet, ...] = ()
 
 
 def _aware_utc(value: datetime) -> datetime:
@@ -313,6 +319,38 @@ def _canvas_update(outcome: TaskExecutionOutcome) -> CanvasData | None:
     return None
 
 
+def _planning_set_update(outcome: TaskExecutionOutcome) -> PlanningResultSet | None:
+    payload = _success_payload(outcome)
+    if payload is None:
+        return None
+    plan: Any = None
+    planning_result: Any = None
+    result_set_id: Any = None
+    try:
+        if outcome.task.tool == "plan_trip":
+            plan_output = PlanTripOutput.model_validate(payload)
+            if plan_output.data is None:
+                return None
+            plan = plan_output.data.plan
+            planning_result = plan_output.data.planning_result
+            result_set_id = plan_output.data.result_set_id
+        elif outcome.task.tool == "modify_trip":
+            modify_output = ModifyTripOutput.model_validate(payload)
+            if modify_output.data is None:
+                return None
+            plan = modify_output.data.plan
+            planning_result = modify_output.data.planning_result
+            result_set_id = modify_output.data.result_set_id
+    except ValidationError:
+        return None
+    if plan is None or planning_result is None or result_set_id is None:
+        return None
+    try:
+        return build_result_set(plan, planning_result, result_set_id)
+    except (ValidationError, ValueError):
+        return None
+
+
 def build_tool_state_records(
     outcomes: Sequence[TaskExecutionOutcome],
     *,
@@ -321,6 +359,7 @@ def build_tool_state_records(
     """仅从成功/非取消的真实工具输出提取展示映射、待确认报价与画布。"""
     collections: list[DisplayCollection] = []
     pendings: list[PendingOperation] = []
+    planning_sets: list[PlanningResultSet] = []
     canvas: CanvasData | None = None
     for outcome in outcomes:
         if outcome.status != "COMPLETED":
@@ -332,6 +371,9 @@ def build_tool_state_records(
             update = _canvas_update(outcome)
             if update is not None:
                 canvas = update
+            result_set = _planning_set_update(outcome)
+            if result_set is not None:
+                planning_sets.append(result_set)
         elif outcome.task.tool == "search_trains":
             collection = _search_trains_collection(outcome, display_ttl)
             if collection is not None:
@@ -344,6 +386,7 @@ def build_tool_state_records(
         display_collections=tuple(collections),
         pending_operations=tuple(pendings),
         canvas=canvas,
+        planning_sets=tuple(planning_sets),
     )
 
 
@@ -387,6 +430,10 @@ def apply_tool_records_to_state(
             updated["working_memory"] = working.model_dump(mode="json")
         if records.display_collections or "session_memory" in updated:
             updated["session_memory"] = session.model_dump(mode="json")
+    if records.planning_sets:
+        updated["planning_result_sets"] = merge_result_sets(
+            updated.get("planning_result_sets"), records.planning_sets
+        )
     refs = list(result_refs)
     if records.canvas is not None:
         canvas = records.canvas

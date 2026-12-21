@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from pydantic import BaseModel
@@ -271,6 +271,111 @@ def _canvas_dates(binding: ConversationBinding) -> list[date] | None:
             return None
         dates.append(parsed)
     return dates or None
+
+
+def _parse_leg_datetime(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    raw = value.strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=SHANGHAI_TZ)
+    return parsed.astimezone(UTC)
+
+
+def _canvas_segments(binding: ConversationBinding) -> list[dict[str, Any]] | None:
+    canvas = binding.focus.get("last_canvas")
+    if not isinstance(canvas, dict):
+        return None
+    segments = canvas.get("segments")
+    if not isinstance(segments, list) or not segments:
+        return None
+    dict_segments = [item for item in segments if isinstance(item, dict)]
+    if not dict_segments:
+        return None
+    return sorted(dict_segments, key=_position_key)
+
+
+def _segment_position(segment: dict[str, Any], fallback: int) -> int:
+    raw = segment.get("position")
+    if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 4:
+        return raw
+    return fallback
+
+
+def _relative_shift_spec(
+    fields: dict[str, object],
+) -> tuple[str, int, str] | None:
+    raw = _dump(fields.get("relative_time_shift"))
+    if not isinstance(raw, dict):
+        return None
+    direction = raw.get("direction")
+    minutes = raw.get("minutes")
+    target = raw.get("target_segment", "SEGMENTS")
+    if direction not in {"LATER", "EARLIER"}:
+        return None
+    if (
+        isinstance(minutes, bool)
+        or not isinstance(minutes, int)
+        or not 1 <= minutes <= 1440
+    ):
+        return None
+    if target not in {"RETURN", "OUTBOUND", "SEGMENTS"}:
+        target = "SEGMENTS"
+    return str(direction), minutes, str(target)
+
+
+def _relative_shift_change(
+    binding: ConversationBinding, fields: dict[str, object]
+) -> dict[int, dict[str, object]] | None:
+    spec = _relative_shift_spec(fields)
+    if spec is None:
+        return None
+    direction, minutes, target = spec
+    segments = _canvas_segments(binding)
+    if segments is None:
+        return None
+    if target == "RETURN":
+        if len(segments) < 2:
+            return None
+        index, segment = len(segments) - 1, segments[-1]
+    elif target == "OUTBOUND":
+        index, segment = 0, segments[0]
+    else:
+        if len(segments) != 1:
+            return None
+        index, segment = 0, segments[0]
+    position = _segment_position(segment, index + 1)
+    raw_legs = segment.get("legs")
+    legs = (
+        sorted(
+            [item for item in raw_legs if isinstance(item, dict)],
+            key=_position_key,
+        )
+        if isinstance(raw_legs, list)
+        else []
+    )
+    constraints = segment.get("constraints")
+    constraint_map = constraints if isinstance(constraints, dict) else {}
+    delta = timedelta(minutes=minutes)
+    if direction == "LATER":
+        base = (
+            _parse_leg_datetime(legs[0].get("departure_at")) if legs else None
+        ) or _parse_leg_datetime(constraint_map.get("departure_after"))
+        if base is None:
+            return None
+        return {position: {"departure_after": (base + delta).astimezone(UTC).isoformat()}}
+    base = (
+        _parse_leg_datetime(legs[-1].get("arrival_at")) if legs else None
+    ) or _parse_leg_datetime(constraint_map.get("arrival_before"))
+    if base is None:
+        return None
+    return {position: {"arrival_before": (base - delta).astimezone(UTC).isoformat()}}
 
 
 def _stay_extension_change(
