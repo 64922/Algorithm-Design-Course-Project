@@ -19,6 +19,7 @@ from app.planning.result_sets import ResultSetCollection, find_result_set
 from app.planning.schemas import OptionSegment, PlanningResult, RecommendedOption
 from app.railway.enums import AvailabilityStatus
 from app.trips import service as trips_service
+from app.trips.enums import TripStatus
 from app.trips.errors import TripRevisionConflict
 from app.trips.schemas import PlanLeg, TripDraft, TripPlan
 
@@ -188,7 +189,9 @@ def adopt_selection(
         )
         for segment in plan.segments
     ]
-    candidate = plan.model_copy(update={"segments": final_segments})
+    candidate = plan.model_copy(
+        update={"segments": final_segments, "status": TripStatus.DRAFT}
+    )
     try:
         candidate = TripPlan.model_validate(candidate.model_dump(mode="python"))
     except (ValidationError, ValueError) as error:

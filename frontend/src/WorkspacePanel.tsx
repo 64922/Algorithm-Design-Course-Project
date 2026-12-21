@@ -37,12 +37,15 @@ type Props = {
   library: ReturnType<typeof useLibrary>
   storeTrip: (trip: Trip) => void
   panel: ReactNode
+  conversationId?: string | null
+  resumedTripId?: string | null
 }
 
 export function WorkspacePanel({
   citationReader, setCitationReader, reading, readSource, mode, setMode, formal,
   serverCanvas, serverCompare, notice, retryServerCompare, width, setWidth, trip,
   querying, compare, active, adopt, updateTrip, library, storeTrip, panel,
+  conversationId = null, resumedTripId = null,
 }: Props) {
   const resize = (value: number) => setWidth(Math.max(42, Math.min(61, value)))
   function adoptServer() {
@@ -50,8 +53,13 @@ export function WorkspacePanel({
     serverCompare.setWide(false)
     notice('已采用方案，行程已更新')
   }
-  const applyServerCanvas = (next: Parameters<typeof serverCanvas.applyCanvas>[0]) => {
-    if (serverCanvas.applyCanvas(next)) setMode(prev => prev || 1)
+  const applyServerCanvas = (
+    next: Parameters<typeof serverCanvas.applyCanvas>[0],
+    options?: {allowNewPlan?: boolean},
+  ) => {
+    if (serverCanvas.applyCanvas(next, {allowNewPlan: options?.allowNewPlan === true})) {
+      setMode(prev => prev || 1)
+    }
   }
   return <>
     {citationReader ? <CitationReader citations={citationReader.citations}
@@ -66,7 +74,10 @@ export function WorkspacePanel({
             back={() => {serverCompare.setWide(false); setMode(1)}}
             commitCanvas={applyServerCanvas} onRetry={retryServerCompare}/>
           : <ServerPlanner canvas={serverCanvas.canvas} tab={setMode} width={width}
-            resize={resize} commitCanvas={applyServerCanvas} notice={notice}/>
+            resize={resize} commitCanvas={applyServerCanvas} notice={notice}
+            conversationId={conversationId}
+            resumed={!!resumedTripId && resumedTripId === serverCanvas.canvas.planId
+              || (serverCanvas.canvas.status === 'DRAFT' && serverCanvas.canvas.revision > 1)}/>
       ) : trip && !querying ? (
         mode === 2
           ? <Compare key={'compare-' + active} c={compare} t={trip} id={active}

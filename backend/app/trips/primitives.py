@@ -32,6 +32,17 @@ def validate_display_name(value: str) -> str:
     return stripped
 
 
+def validate_trip_title(value: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError("标题必须是文本")
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError("标题不能为空")
+    if len(stripped) > MAX_TITLE_LENGTH:
+        raise ValueError(f"标题不能超过 {MAX_TITLE_LENGTH} 个字符")
+    return stripped
+
+
 def _require_strict_int(value: object, field_name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f"{field_name} 必须是整数")

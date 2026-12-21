@@ -1,0 +1,196 @@
+// 正式“我的行程”纯逻辑：分类/搜索/排序/倒计时/比较指标与空态文案（可 Vitest 直接覆盖）。
+import {formatYuan, type CanvasData} from '../services/canvas'
+import type {TripDetail, TripListItem} from '../services/trips'
+
+export const TRIP_FILTERS = ['全部', '规划中', '待出发', '已结束'] as const
+export type TripFilter = 0 | 1 | 2 | 3
+
+export function tripStatus(item: Pick<TripListItem, 'status' | 'departureDate' | 'endDate'>, today: string): 1 | 2 | 3 {
+  if (item.status === 'DRAFT') return 1
+  const last = item.endDate ?? item.departureDate ?? ''
+  return last !== '' && last < today ? 3 : 2
+}
+
+export type TripQuery = {
+  query: string
+  filter: TripFilter
+  sort: 0 | 1
+  today: string
+}
+
+export function searchMatches(item: Pick<TripListItem, 'title' | 'cities'>, query: string): boolean {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return true
+  return [item.title, ...item.cities].some(value => value.toLowerCase().includes(needle))
+}
+
+export function filterTrips(items: TripListItem[], options: TripQuery): TripListItem[] {
+  const filtered = items.filter(item =>
+    (options.filter === 0 || tripStatus(item, options.today) === options.filter) &&
+    searchMatches(item, options.query),
+  )
+  return [...filtered].sort((a, b) => {
+    if (options.sort === 1) {
+      return Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
+    }
+    return (b.departureDate ?? '').localeCompare(a.departureDate ?? '')
+  })
+}
+
+export function countdownDays(item: Pick<TripListItem, 'departureDate'>, today: string): number | null {
+  if (!item.departureDate) return null
+  const start = Date.parse(item.departureDate)
+  const current = Date.parse(today)
+  if (Number.isNaN(start) || Number.isNaN(current)) return null
+  return Math.round((start - current) / 86400000)
+}
+
+export function bannerTrip(
+  items: TripListItem[],
+  options: TripQuery,
+): {item: TripListItem; days: number} | null {
+  if (options.query.length > 0 || options.sort !== 0) return null
+  const filtered = filterTrips(items, options)
+  const next = filtered.filter(item => tripStatus(item, options.today) === 2).at(-1)
+  if (!next) return null
+  const days = countdownDays(next, options.today)
+  if (days === null) return null
+  return {item: next, days}
+}
+
+export function formatDateRange(
+  item: Pick<TripListItem, 'departureDate' | 'endDate' | 'segmentCount'>,
+): string {
+  if (!item.departureDate) return '日期待定'
+  const first = item.departureDate.replaceAll('-', '.')
+  if (item.segmentCount > 1 && item.endDate) {
+    return `${first} – ${item.endDate.slice(5).replace('-', '.')}`
+  }
+  return first
+}
+
+export function tripPhotoCity(item: Pick<TripListItem, 'cities' | 'originCity'>): string {
+  return item.cities.find(city => city !== item.originCity) ?? item.cities[0] ?? ''
+}
+
+export function todayLabel(today: string): string {
+  return today.replaceAll('-', '.')
+}
+
+export function emptyCopy(hasAnyItems: boolean): {title: string; body: string; action: string} {
+  if (hasAnyItems) {
+    return {
+      title: '没有匹配的行程',
+      body: '换个城市名，或清除筛选条件。',
+      action: '清除筛选',
+    }
+  }
+  return {
+    title: '下一站，想去哪里？',
+    body: '与 RailMind 聊聊你的出行计划，保存后就能在这里继续。',
+    action: '开始规划',
+  }
+}
+
+export function formatMinutes(minutes: number | null): string {
+  if (minutes === null) return '待核实'
+  if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60)
+    const rest = minutes % 60
+    return `${hours}小时${rest ? `${rest}分` : ''}`
+  }
+  return `${minutes}分`
+}
+
+export function stayMinutes(previousArrivalAt: string, nextDepartureAt: string): number | null {
+  const previous = Date.parse(previousArrivalAt)
+  const next = Date.parse(nextDepartureAt)
+  if (Number.isNaN(previous) || Number.isNaN(next) || next < previous) return null
+  return Math.round((next - previous) / 60000)
+}
+
+export type CompareSegmentMetric = {
+  position: number
+  departureDate: string
+  destinationCity: string
+  trains: string[]
+}
+
+export type CompareMetrics = {
+  id: string
+  title: string
+  totalText: string
+  perPersonText: string
+  durationText: string
+  seatLabel: string
+  passengerCount: number
+  segments: CompareSegmentMetric[]
+}
+
+export function buildCompareMetrics(detail: TripDetail): CompareMetrics {
+  const {canvas, plan} = detail
+  const totalText = canvas.totalPriceFen === null ? '待核实' : formatYuan(canvas.totalPriceFen)
+  let perPersonText = '待核实'
+  if (canvas.perPassengerFen !== null) {
+    perPersonText = formatYuan(canvas.perPassengerFen)
+  } else if (canvas.totalPriceFen !== null && plan.passengers.length > 0) {
+    perPersonText = formatYuan(Math.round(canvas.totalPriceFen / plan.passengers.length))
+  }
+  const ordered = [...canvas.segments].sort((a, b) => a.position - b.position)
+  let seatLabel = '席别待定'
+  for (const segment of ordered) {
+    const leg = [...segment.legs].sort((a, b) => a.position - b.position)[0]
+    if (leg) {
+      seatLabel = leg.seatTypeName
+      break
+    }
+  }
+  return {
+    id: plan.id,
+    title: plan.title,
+    totalText,
+    perPersonText,
+    durationText: formatMinutes(canvas.totalTravelMinutes),
+    seatLabel,
+    passengerCount: plan.passengers.length,
+    segments: ordered.map(segment => ({
+      position: segment.position,
+      departureDate: segment.departureDate,
+      destinationCity: segment.destination.city,
+      trains: [...segment.legs]
+        .sort((a, b) => a.position - b.position)
+        .map(leg => leg.trainNumber),
+    })),
+  }
+}
+
+export function compareLine(segment: CompareSegmentMetric): string {
+  const trains = segment.trains.length ? segment.trains.join(' / ') : '车次待定'
+  return `${segment.departureDate.slice(5)}　到${segment.destinationCity} · ${trains}`
+}
+
+export type BudgetDisplay = {prefix: string; amountText: string}
+
+export function budgetInfo(canvas: CanvasData): BudgetDisplay | null {
+  const budget = canvas.hardBudget
+  if (!budget) return null
+  if (budget.scope === 'TRIP_PER_PERSON') {
+    return {
+      prefix: '总预算',
+      amountText: formatYuan(budget.amountFen * Math.max(1, canvas.passengers.length)),
+    }
+  }
+  if (budget.scope === 'TRIP_TOTAL') {
+    return {prefix: '总预算', amountText: formatYuan(budget.amountFen)}
+  }
+  return {prefix: '预算', amountText: formatYuan(budget.amountFen)}
+}
+
+export function seatLabelOf(canvas: CanvasData): string {
+  const ordered = [...canvas.segments].sort((a, b) => a.position - b.position)
+  for (const segment of ordered) {
+    const leg = [...segment.legs].sort((a, b) => a.position - b.position)[0]
+    if (leg) return leg.seatTypeName
+  }
+  return '席别待定'
+}

@@ -427,13 +427,12 @@ def test_knowledge_ask_malicious_document_is_isolated_and_never_authorizes_write
             "prepare_booking",
             "prepare_refund",
             "prepare_change",
-            "save_trip",
-            "rename_trip",
-            "copy_trip",
-            "delete_trip",
         ):
             spec = registry.spec(name)
             assert spec is not None and spec.handler is None and spec.available is False
+        for name in ("save_trip", "rename_trip", "copy_trip", "delete_trip"):
+            spec = registry.spec(name)
+            assert spec is not None and spec.handler is not None and spec.available is True
 
     all_bad_corpus = write_corpus(
         tmp_path / "all-bad-corpus",

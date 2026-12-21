@@ -30,6 +30,7 @@ from app.trips.primitives import (
     _require_strict_int,
     _require_strict_optional_int,
     validate_display_name,
+    validate_trip_title,
 )
 
 __all__ = [
@@ -49,6 +50,7 @@ __all__ = [
     "TripDraft",
     "TripPlan",
     "validate_display_name",
+    "validate_trip_title",
 ]
 
 class StationSnapshot(BaseModel):
@@ -298,12 +300,7 @@ class TripDraft(BaseModel):
     @field_validator("title")
     @classmethod
     def _validate_title(cls, value: str) -> str:
-        stripped = value.strip()
-        if not stripped:
-            raise ValueError("标题不能为空")
-        if len(stripped) > MAX_TITLE_LENGTH:
-            raise ValueError(f"标题不能超过 {MAX_TITLE_LENGTH} 个字符")
-        return stripped
+        return validate_trip_title(value)
 
     @field_validator("passenger_ids")
     @classmethod
@@ -340,12 +337,7 @@ class TripPlan(BaseModel):
     @field_validator("title")
     @classmethod
     def _validate_title(cls, value: str) -> str:
-        stripped = value.strip()
-        if not stripped:
-            raise ValueError("标题不能为空")
-        if len(stripped) > MAX_TITLE_LENGTH:
-            raise ValueError(f"标题不能超过 {MAX_TITLE_LENGTH} 个字符")
-        return stripped
+        return validate_trip_title(value)
 
     @field_validator("passengers")
     @classmethod
