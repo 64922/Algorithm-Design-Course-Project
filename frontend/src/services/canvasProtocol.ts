@@ -1,5 +1,6 @@
 // ??????????????CanvasData ????????????????
 import {ApiError} from './conversations'
+import {parseComparison, type CanvasComparison} from './comparisonProtocol'
 
 type JsonObject = Record<string, unknown>
 
@@ -99,6 +100,7 @@ export type CanvasData = {
   selectedOptionId: string | null
   resultSetId: string | null
   searchScope: Record<string, unknown> | null
+  comparison: CanvasComparison | null
 }
 
 export function invalid(message = '服务返回画布数据格式不正确，请稍后重试'): ApiError {
@@ -306,7 +308,7 @@ const ROOT_KEYS = [
   'per_passenger_fen', 'total_travel_minutes', 'budget_difference_fen', 'source',
   'queried_at', 'coverage_note', 'disclaimer', 'conflicts', 'pending',
   'coverage_gaps', 'recommended_option_ids', 'selected_option_id', 'result_set_id',
-  'search_scope',
+  'search_scope', 'comparison',
 ] as const
 
 export function parseCanvasData(value: unknown): CanvasData {
@@ -383,6 +385,7 @@ export function parseCanvasData(value: unknown): CanvasData {
       raw.search_scope === null || raw.search_scope === undefined
         ? null
         : obj(raw.search_scope, 'search_scope'),
+    comparison: parseComparison(raw.comparison, 'comparison'),
   }
 }
 

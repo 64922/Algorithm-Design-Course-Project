@@ -227,7 +227,7 @@ export function ServerPlanner({canvas, width, resize, tab, commitCanvas, notice}
     </div>
     <div className="prDock">
       <div><small>全程参考价</small><b key={total ?? 'unknown'}>{total === null ? '待核实' : formatYuan(total)}</b></div>
-      <button title="对比方案" onClick={() => notice('组合对比由后续票接入')}><Columns2/>对比方案</button>
+      <button title="对比方案" onClick={() => tab(2)}><Columns2/>对比方案</button>
       <button className="prPrimary" title="保存与交易由后续票接入" onClick={() => notice('保存与交易由后续票接入')}><Bookmark/>保存计划</button>
       <button title="更多操作" aria-expanded={more} onClick={() => menu(!more)}><Ellipsis/></button>
       {more && <div className="prMenu">

@@ -14,6 +14,7 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.agent.context_scopes import canvas_scopes
 from app.agent.knowledge_stage import (
     build_knowledge_qa_context,
     qa_knowledge_items,
@@ -42,6 +43,7 @@ from app.conversation.state_models import PendingOperation
 from app.database.session import Database
 from app.nlp.schemas import ParseResult
 from app.planning.canvas import CanvasData
+from app.planning.result_sets import PlanningResultSet
 from app.rag.qa_contracts import KnowledgeQaContext, KnowledgeQueryResolution
 from app.rag.tool_schemas import SearchRailwayKnowledgeOutput
 from app.railway.enums import DataSource
@@ -62,6 +64,7 @@ class ToolStageOutcome:
     pending_operations: tuple[PendingOperation, ...] = ()
     canvas: CanvasData | None = None
     focus_updates: dict[str, Any] = field(default_factory=dict)
+    planning_sets: tuple[PlanningResultSet, ...] = ()
 
 
 def evidence_relevance(rerank_score: float | None) -> float:
@@ -211,6 +214,8 @@ def build_agent_context(
             trip_revisions[trip_id] = active_revision
     for position in range(1, 6):
         allowed["passenger"].add(passenger_id_for(position))
+    scope_options, allowed_result_set_ids, planning_sets = canvas_scopes(binding)
+    allowed["option"].update(scope_options)
     draft_trip_id = uuid.uuid4()
     allowed["trip"].add(draft_trip_id)
     trip_revisions[draft_trip_id] = 1
@@ -225,7 +230,9 @@ def build_agent_context(
         allowed_ticket_ids=frozenset(allowed["ticket"]),
         allowed_candidate_ids=frozenset(allowed["candidate"]),
         allowed_option_ids=frozenset(allowed["option"]),
+        allowed_result_set_ids=allowed_result_set_ids,
         allowed_passenger_ids=frozenset(allowed["passenger"]),
+        planning_sets=planning_sets,
         trip_revisions=trip_revisions,
         allow_write_tools=allow_write_tools,
         knowledge_resolution=knowledge_resolution,
@@ -447,6 +454,7 @@ async def execute_tool_stage(
         pending_operations=records.pending_operations,
         canvas=records.canvas,
         focus_updates=focus_updates,
+        planning_sets=records.planning_sets,
     )
 
 

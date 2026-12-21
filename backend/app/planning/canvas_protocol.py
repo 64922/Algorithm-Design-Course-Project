@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.planning.comparison_protocol import CanvasComparison
 from app.planning.schemas import ConstraintIssue, SearchGap, SearchScope
 from app.railway.enums import DataSource, LocationKind, SeatType, TrainType
 from app.railway.schemas import TrainStop
@@ -138,6 +139,7 @@ class CanvasData(BaseModel):
     selected_option_id: uuid.UUID | None = None
     result_set_id: uuid.UUID | None = None
     search_scope: SearchScope | None = None
+    comparison: CanvasComparison | None = None
 
     @field_validator("queried_at", mode="after")
     @classmethod
@@ -157,6 +159,7 @@ __all__ = [
     "CANVAS_DISCLAIMER",
     "CANVAS_ONLINE_DISCLAIMER",
     "CanvasBudget",
+    "CanvasComparison",
     "CanvasData",
     "CanvasLeg",
     "CanvasLocation",
