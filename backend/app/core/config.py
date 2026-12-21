@@ -25,6 +25,7 @@ DEFAULT_KNOWLEDGE_RERANKER_MODEL_DIR = (
     PROJECT_ROOT / "artifacts" / "models" / "bge-reranker-base"
 )
 DEFAULT_SPEECH_MODEL_DIR = PROJECT_ROOT / "artifacts" / "models" / "speech"
+DEFAULT_EXPERIMENTS_DIR = PROJECT_ROOT / "artifacts" / "experiments"
 
 
 class Settings(BaseSettings):
@@ -53,6 +54,7 @@ class Settings(BaseSettings):
         default=DEFAULT_KNOWLEDGE_RERANKER_MODEL_DIR
     )
     speech_model_dir: Path = Field(default=DEFAULT_SPEECH_MODEL_DIR)
+    experiments_dir: Path = Field(default=DEFAULT_EXPERIMENTS_DIR)
     deepseek_api_key: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices("DEEPSEEK_API_KEY"),

@@ -334,6 +334,7 @@ def _running_service(
     *,
     seed: Callable[[str], None] | None = None,
     knowledge_index_dir: Path | None = None,
+    experiments_dir: Path | None = None,
 ) -> Iterator[tuple[str, Path, Path]]:
     database_path = tmp_path / "streaming-e2e.db"
     database_url = f"sqlite:///{database_path.as_posix()}"
@@ -359,6 +360,11 @@ def _running_service(
                 tmp_path / "missing" / "bge-reranker-base"
             ),
             "RAILMIND_SPEECH_MODEL_DIR": str(tmp_path / "missing" / "speech"),
+            **(
+                {"RAILMIND_EXPERIMENTS_DIR": str(experiments_dir)}
+                if experiments_dir is not None
+                else {}
+            ),
             "RAILMIND_HOST": "127.0.0.1",
             "RAILMIND_PORT": str(port),
             "RAILMIND_APP_MODE": "production",
