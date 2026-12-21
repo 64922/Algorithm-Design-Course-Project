@@ -64,13 +64,14 @@ if ($python) {
     Run-NativeCheck -Name 'mypy 类型检查' -FilePath $python -Arguments @('-m', 'mypy', 'app') -WorkingDirectory $backendDir
     Run-NativeCheck -Name 'pytest 与 HTTPX 接口测试' -FilePath $python -Arguments @('-m', 'pytest') -WorkingDirectory $backendDir
     $ruffConfig = Join-Path $backendDir 'pyproject.toml'
-    Run-NativeCheck -Name 'Ruff 静态检查（experiments）' -FilePath $python -Arguments @('-m', 'ruff', 'check', '--config', $ruffConfig, 'experiments/nlp', 'experiments/railway', 'experiments/planning') -WorkingDirectory $root
+    Run-NativeCheck -Name 'Ruff 静态检查（experiments）' -FilePath $python -Arguments @('-m', 'ruff', 'check', '--config', $ruffConfig, 'experiments/nlp', 'experiments/railway', 'experiments/planning', 'experiments/retrieval') -WorkingDirectory $root
     Run-NativeCheck -Name 'pytest NLP 离线实验' -FilePath $python -Arguments @('-m', 'pytest', 'experiments/nlp/tests', '-q') -WorkingDirectory $root
     Run-NativeCheck -Name 'pytest 铁路数据源验证' -FilePath $python -Arguments @('-m', 'pytest', 'experiments/railway/tests', '-q') -WorkingDirectory $root
     Run-NativeCheck -Name 'pytest 规划搜索离线实验' -FilePath $python -Arguments @('-m', 'pytest', 'experiments/planning/tests', '-q') -WorkingDirectory $root
+    Run-NativeCheck -Name 'pytest RAG 检索评测实验' -FilePath $python -Arguments @('-m', 'pytest', 'experiments/retrieval/tests', '-q') -WorkingDirectory $root
 }
 else {
-    foreach ($name in @('Ruff 静态检查', 'mypy 类型检查', 'pytest 与 HTTPX 接口测试', 'Ruff 静态检查（experiments）', 'pytest NLP 离线实验', 'pytest 铁路数据源验证', 'pytest 规划搜索离线实验')) {
+    foreach ($name in @('Ruff 静态检查', 'mypy 类型检查', 'pytest 与 HTTPX 接口测试', 'Ruff 静态检查（experiments）', 'pytest NLP 离线实验', 'pytest 铁路数据源验证', 'pytest 规划搜索离线实验', 'pytest RAG 检索评测实验')) {
         $script:CheckResults += [pscustomobject]@{ Name = $name; Status = '未执行（环境不可用）' }
     }
     $script:CheckFailed = $true

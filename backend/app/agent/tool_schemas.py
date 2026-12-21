@@ -12,6 +12,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.agent.recommend_tool_schemas import (
+    RecommendTripsData,
+    RecommendTripsInput,
+    RecommendTripsOutput,
+)
 from app.planning.schemas import PlanningResult
 from app.rag.tool_schemas import (
     GetKnowledgeSourceInput,
@@ -102,25 +107,6 @@ class CompareTripsData(BaseModel):
 
 
 class CompareTripsOutput(ToolResult[CompareTripsData]):
-    pass
-
-
-class RecommendTripsInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    result_set_id: uuid.UUID
-    preferences: dict[str, object] | None = None
-
-
-class RecommendTripsData(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    result_set_id: uuid.UUID
-    option_ids: list[uuid.UUID] = Field(default_factory=list, max_length=3)
-    reasons: list[str] = Field(default_factory=list)
-
-
-class RecommendTripsOutput(ToolResult[RecommendTripsData]):
     pass
 
 

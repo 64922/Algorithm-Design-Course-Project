@@ -5,14 +5,22 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
+from pydantic import JsonValue
 from sqlalchemy import literal_column, select
 from sqlalchemy.orm import Session
 
 from app.agent.model import ChatMessage
+from app.agent.tool_state_records import ToolStateRecords, apply_tool_records_to_focus
+from app.conversation.context_builder import TripContext
 from app.conversation.models import AgentRun, Conversation, ConversationState, Message
 from app.conversation.state import update_conversation_state
+from app.conversation.state_models import json_value, parse_session_memory
+from app.conversation.state_tracker import evolve_conversation_state
 from app.core.time import to_utc, utc_now
 from app.database.session import Database
+from app.nlp.schemas import ParseResult
+from app.trips.errors import TripNotFound, TripValidationError
+from app.trips.schemas import TripPlan
 
 TERMINAL_STATUSES = frozenset({"COMPLETED", "FAILED", "CANCELLED"})
 ASSISTANT_ROLE = "assistant"
@@ -47,6 +55,115 @@ class RunContext:
     messages: tuple[ChatMessage, ...]
     created_at: datetime
     state_revision: int
+
+
+@dataclass(frozen=True)
+class StateSnapshot:
+    focus: dict[str, object]
+    slots: dict[str, object]
+    summary: str | None
+    result_refs: list[dict[str, object]]
+    revision: int
+
+
+def load_state_snapshot(database: Database, conversation_id: uuid.UUID) -> StateSnapshot:
+    with database.session() as session:
+        row = session.scalar(
+            select(ConversationState).where(
+                ConversationState.conversation_id == conversation_id
+            )
+        )
+        if row is None:
+            return StateSnapshot({}, {}, None, [], 1)
+        return StateSnapshot(
+            focus=dict(row.focus or {}),
+            slots=dict(row.slots or {}),
+            summary=row.summary,
+            result_refs=[dict(item) for item in (row.result_refs or []) if isinstance(item, dict)],
+            revision=row.revision,
+        )
+
+
+def _bound_trip_plan(session: Session, result_refs: list[dict[str, object]]) -> TripPlan | None:
+    selected: tuple[uuid.UUID, int | None] | None = None
+    for item in reversed(result_refs):
+        kind = str(item.get("kind", "")).strip().lower()
+        if kind not in {"trip", "plan"}:
+            continue
+        raw_id = item.get("id")
+        revision = item.get("revision")
+        if not isinstance(raw_id, str):
+            continue
+        try:
+            trip_id = uuid.UUID(raw_id)
+        except ValueError:
+            continue
+        if revision is not None and (
+            isinstance(revision, bool) or not isinstance(revision, int) or revision < 1
+        ):
+            continue
+        selected = (trip_id, revision)
+        break
+    if selected is None:
+        return None
+    from app.trips import service as trips_service
+
+    try:
+        plan = trips_service.get_trip(session, selected[0])
+    except (TripNotFound, TripValidationError):
+        return None
+    if selected[1] is not None and plan.revision != selected[1]:
+        return None
+    return plan
+
+
+def _trip_context(plan: TripPlan) -> TripContext:
+    segments: list[JsonValue] = [
+        json_value(
+            {
+                "position": segment.position,
+                "origin": segment.origin.model_dump(mode="json"),
+                "destination": segment.destination.model_dump(mode="json"),
+                "departure_date": segment.constraints.departure_date.isoformat(),
+                "legs": len(segment.legs),
+            }
+        )
+        for segment in plan.segments
+    ]
+    preferences: dict[str, JsonValue] = {}
+    if plan.preferred_budget is not None:
+        preferences["preferred_budget"] = json_value(
+            plan.preferred_budget.model_dump(mode="json")
+        )
+    return TripContext(
+        plan_id=str(plan.id),
+        revision=plan.revision,
+        passengers=[item.display_name for item in plan.passengers],
+        segments=segments,
+        preferences=preferences,
+    )
+
+
+def _confirmed_plan_facts(plan: TripPlan) -> dict[str, JsonValue]:
+    if not plan.segments:
+        return {}
+    first = plan.segments[0]
+    return {
+        "origin": json_value(first.origin.model_dump(mode="json")),
+        "destination": json_value(first.destination.model_dump(mode="json")),
+        "departure_date": first.constraints.departure_date.isoformat(),
+        "passenger_count": len(plan.passengers),
+    }
+
+
+def load_bound_trip(
+    database: Database, snapshot: StateSnapshot
+) -> tuple[TripContext | None, dict[str, JsonValue]]:
+    with database.session() as session:
+        plan = _bound_trip_plan(session, snapshot.result_refs)
+    if plan is None:
+        return None, {}
+    return _trip_context(plan), _confirmed_plan_facts(plan)
 
 
 def assistant_client_message_id(run_id: uuid.UUID) -> str:
@@ -159,15 +276,66 @@ def _save_semantic_focus(
     session: Session,
     conversation_id: uuid.UUID,
     semantic_snapshot: dict[str, object],
+    *,
+    parse_result: ParseResult | None = None,
+    track_state: bool = True,
+    summary_update: str | None = None,
+    tool_records: ToolStateRecords | None = None,
+    summary_cursor: int | None = None,
 ) -> None:
     row = session.scalar(
         select(ConversationState).where(ConversationState.conversation_id == conversation_id)
     )
     if row is None:
         return
-    focus = dict(row.focus or {})
-    focus["last_semantic_parse"] = semantic_snapshot
-    update_conversation_state(session, conversation_id, focus=focus)
+    focus: dict[str, object] = dict(row.focus or {})
+    slots = dict(row.slots or {})
+    summary = row.summary
+    result_refs = [
+        dict(item) for item in (row.result_refs or []) if isinstance(item, dict)
+    ]
+    if track_state and parse_result is not None:
+        bound_plan = _bound_trip_plan(session, result_refs)
+        evolution = evolve_conversation_state(
+            focus=focus,
+            slots=slots,
+            summary=summary,
+            result_refs=result_refs,
+            parse_result=parse_result,
+            confirmed_plan=(
+                _confirmed_plan_facts(bound_plan) if bound_plan is not None else None
+            ),
+            summary_update=summary_update,
+        )
+        focus = dict(evolution.focus)
+        slots = dict(evolution.slots)
+        summary = evolution.summary
+        result_refs = list(evolution.result_refs)
+    elif summary_update is not None:
+        summary = summary_update
+    focus_raw: dict[str, object] = focus
+    if tool_records is not None:
+        focus_raw = apply_tool_records_to_focus(focus_raw, tool_records)
+    if summary_cursor is not None:
+        current_session = parse_session_memory(focus_raw)
+        if (
+            current_session.summarized_message_count != summary_cursor
+            or summary_cursor > 0
+            or "session_memory" in focus_raw
+        ):
+            updated_session = current_session.model_copy(
+                update={"summarized_message_count": max(0, summary_cursor)}
+            )
+            focus_raw["session_memory"] = updated_session.model_dump(mode="json")
+    focus_raw["last_semantic_parse"] = semantic_snapshot
+    update_conversation_state(
+        session,
+        conversation_id,
+        focus=focus_raw,
+        slots=slots,
+        summary=summary,
+        result_refs=result_refs,
+    )
 
 
 def persist_assistant_message(
@@ -178,6 +346,11 @@ def persist_assistant_message(
     status: str,
     citations: Sequence[object] = (),
     semantic_snapshot: dict[str, object] | None = None,
+    parse_result: ParseResult | None = None,
+    track_state: bool = True,
+    summary_update: str | None = None,
+    tool_records: ToolStateRecords | None = None,
+    summary_cursor: int | None = None,
 ) -> uuid.UUID | None:
     if not content.strip():
         return None
@@ -198,7 +371,16 @@ def persist_assistant_message(
             existing.status = status
             existing.citations = list(citations)
             if semantic_snapshot is not None:
-                _save_semantic_focus(session, run.conversation_id, semantic_snapshot)
+                _save_semantic_focus(
+                    session,
+                    run.conversation_id,
+                    semantic_snapshot,
+                    parse_result=parse_result,
+                    track_state=track_state,
+                    summary_update=summary_update,
+                    tool_records=tool_records,
+                    summary_cursor=summary_cursor,
+                )
             return existing.id
         message = Message(
             id=assistant_message_id(run_id),
@@ -217,7 +399,16 @@ def persist_assistant_message(
             conversation.updated_at = now
         session.flush()
         if semantic_snapshot is not None:
-            _save_semantic_focus(session, run.conversation_id, semantic_snapshot)
+            _save_semantic_focus(
+                session,
+                run.conversation_id,
+                semantic_snapshot,
+                parse_result=parse_result,
+                track_state=track_state,
+                summary_update=summary_update,
+                tool_records=tool_records,
+                summary_cursor=summary_cursor,
+            )
         return message.id
 
 
