@@ -43,6 +43,7 @@ from app.nlp.schemas import (
     StateUpdate,
     UpdateTarget,
 )
+from app.nlp.temporal import extract_relative_time_shift
 
 _REQUEST_ATTR_PATTERNS: tuple[tuple[str, str], ...] = (
     (
@@ -66,6 +67,18 @@ def parse_rules(
     revision: int,
 ) -> RuleParse:
     intents, confidence, confirmation_invalidated = detect_intents(text)
+    relative_shift = extract_relative_time_shift(text)
+    if relative_shift is not None:
+        blocked = bool(set(intents) & {
+            BusinessIntent.QUERY_POLICY, BusinessIntent.ESTIMATE_FEE,
+            BusinessIntent.BOOK_TICKET, BusinessIntent.CHANGE_TICKET,
+            BusinessIntent.REFUND_TICKET,
+        })
+        if blocked:
+            relative_shift = None
+        elif BusinessIntent.MODIFY_TRIP not in intents:
+            intents = [i for i in intents if i is not BusinessIntent.GENERAL_CHAT]
+            intents.append(BusinessIntent.MODIFY_TRIP)
     base_kind = target_kind(intents)
     updates: list[StateUpdate] = []
     conflicts: list[Conflict] = []
@@ -97,6 +110,15 @@ def parse_rules(
     masked: list[tuple[int, int]] = list(location_spans)
     for span in find_location_spans(text):
         masked.append((span.start, span.end))
+    if relative_shift is not None:
+        masked.append((relative_shift.start, relative_shift.end))
+        updates.append(StateUpdate(
+            op="SET", field="relative_time_shift",
+            value={"direction": relative_shift.direction, "minutes": relative_shift.minutes,
+                   "target_segment": relative_shift.target_segment},
+            raw_text=relative_shift.raw, start=relative_shift.start,
+            end=relative_shift.end, target=base_target, revision=revision,
+        ))
     if origin is not None:
         origin_span = next(
             (item for item in find_location_spans(text) if item.value == origin),
