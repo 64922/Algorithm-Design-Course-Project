@@ -136,3 +136,22 @@
 - Playwright（构建后，仓库根）：`python frontend/tests/w11_refund.py` → 通过（`OK: formal order-center refund ... full refund restores all inventory`，退出码 0）；`python frontend/tests/w10_orders.py` → 通过（退出码 0）；`python frontend/tests/studio.py` → `studio OK`（退出码 0，离线三张截图基准未改）；`python frontend/tests/w10_trips.py` → 通过（退出码 0）。
 - 文件物理行数（`backend/app`、`backend/tests`、`backend/migrations`、`frontend/src`、`frontend/tests`，排除 `node_modules`/`dist`）：全部 `.py/.ts/.tsx` ≤500 行；`frontend/src/main.tsx` 485、`backend/app/ticketing/booking_confirm.py` 499、`backend/app/nlp/rules.py` 499、`frontend/tests/w10_trips.py` 500 未增加；新增文件均 ≤500。
 - 未 push、未合并 main、未修改或关闭 GitHub issue；提交 SHA 由交接报告给出。
+
+## 9. W11 集成差异审查修复补记（2026-12-22）
+
+本次按 W11 集成差异审查在 `codex/w11-review-fixes` 修复 #29 相关差异：
+
+- **RefundQuote 严格一致性校验补全**：`refund_schemas.py` 现在校验票据 `passenger_id` 必须属于 `passengers`、乘客集合与票据乘车人集合一致且每名乘客的 `display_name`/`position` 与票据一致；每个分段影响的 `ticket_ids`（去重且集合等于该段票据）、`ticket_count`、`passenger_names`、`leg_positions`、`total_price_fen`/`total_fee_fen`/`total_refund_fen` 必须与票据一致且分段不重不漏；`impact` 的订单状态前后、票数、乘客数、分段列表、`ticket_ids` 顺序/去重与票据一致；本地库存返还不重复且仅对应 `LOCAL_SIMULATED` 票据（服务与候选一致、数量与票据一致），在线来源不产生本地返还且 `online_snapshot_only` 与来源一致，禁止 `real_payment`。
+- **确认复核补全**：`refund_confirm.py` 外部/前置复核新增核对 `Ticket.passenger_id` 与报价/快照乘客一致，以及 `pending_operations.targets` 与报价票集完全一致（去重/数量/顺序，支持有序 UUID 解析比较）；篡改时返回终态 `INVALIDATED/TICKET_CHANGED` 或 `FAILED/QUOTE_CORRUPT`，不修改票、库存、事件或订单状态。移除了 `confirm_refund` 未使用的 `online_review` 参数及 `del online_review`，调用处同步更新。
+- **确认执行辅助共享**：新增 `ticketing/confirmation_common.py`，购票/退票共用 `parse_result`/`order_detail`/`success_result`/`non_pending_result`/`mark_terminal`/`terminal_outcome`，`refund_confirm.py` 不再导入 `booking_confirm` 私有辅助，行为与既有测试保持一致。
+- **死代码/重复逻辑**：删除 `fee_estimate.py` 无生产调用的 `estimate_refund_by_ids` 与导出并清理未使用 import；`refund_intent.py` 提取私有 `_segment_endpoints` helper 消除重复端点构造；前端 `sameTicketBatch` 移至共享纯协议模块 `services/refundProtocol.ts`，`services/refunds.ts` 与模型测试共用，消除内联重复并更新测试导入。
+- **报价摘要键集统一**：新增 `agent/pending_quote.py` 共享待确认报价摘要构造（booking/refund 分派），`confirmation_stage.py` 与 `tool_state_records.py` 共用；工作记忆与确认阶段视图字段键集完全一致（含 `order_id`/`order_number`/`fee_rule_version`/`fee_rule_source`/`segment_positions`/`impact_summary`/`sources` 及既有 `plan_id`/`revision`/`option_id`）。
+- **追踪与文档**：确认任务 `display_text` 持久化与实验室追踪回退（见 `docs/w11-t29-lab.md` 第 7 节与 `docs/api.md`/`docs/database.md` W11 补充），确保购票/退票确认轨迹显示名与 SSE 一致；新增/更新回归测试覆盖非法乘客/分段/影响/返还校验、确认乘客与 `targets` 篡改无副作用、摘要键集一致、追踪显示名与旧数据回退。
+- **非代码项保留**：“新协议未先征得用户确认”仍保留为待用户知悉项，不改流程；既有离线截图基准未修改。
+
+审查修复后复跑结果（真实命令，工作目录按说明）：
+
+- 后端：`python -m ruff check app tests` → `All checks passed!`；`python -m mypy app` → `Success: no issues found in 246 source files`；W11 退票/实验室定向集合 → `39 passed in 21.39s`；W10/工具/知识/追踪回归集合 → `79 passed in 61.32s`；全量 `python -m pytest -q` → `742 passed in 349.98s (0:05:49)`（含新增 `test_w11_review_fixes.py` 4 项与既有全部回归）。
+- 前端：`npm run lint` 通过；`npx tsc --noEmit` 通过；`npm test` → `Test Files 23 passed (23)`、`Tests 108 passed (108)`；`npm run build` 通过（`dist/index.html` 7,555.43 kB）。
+- Playwright（仓库根）：`python frontend/tests/w11_refund.py` → 通过（`OK: formal order-center refund ... full refund restores all inventory`，退出码 0）；`python frontend/tests/w11_lab.py` → 通过（退出码 0）；`python frontend/tests/studio.py` → `studio OK`（退出码 0，离线基准未改）。
+- 行数：本次新增/修改文件均 ≤500 行；`backend/app/ticketing/refund_confirm.py` 492 行、`backend/app/ticketing/refund_schemas.py` 388 行。

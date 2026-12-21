@@ -6,15 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-RetrievalMode = Literal[
-    "REAL",
-    "DEGRADED",
-    "DEGRADED_RRF_FALLBACK",
-    "NO_EVIDENCE",
-    "NEEDS_CLARIFICATION",
-    "UNAVAILABLE",
-    "FAILED",
-]
+from app.rag.retrieval_analysis import RetrievalAnalysisSnapshot as RetrievalAnalysisSnapshot
 
 
 class ExperimentResources(BaseModel):
@@ -215,131 +207,6 @@ class NlpConflictView(BaseModel):
     code: str
     message: str
     fields: list[str] = Field(default_factory=list)
-
-
-class RetrievalHitView(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    rank: int = Field(ge=1)
-    chunk_id: str
-    score: float
-
-
-class RetrievalRrfHitView(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    rank: int = Field(ge=1)
-    chunk_id: str
-    rrf_score: float
-    bm25_rank: int | None = None
-    vector_rank: int | None = None
-
-
-class RetrievalRerankHitView(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    rank: int = Field(ge=1)
-    chunk_id: str
-    score: float
-    rrf_rank: int = Field(ge=1)
-
-
-class RetrievalTraceView(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    bm25: list[RetrievalHitView] = Field(default_factory=list)
-    vector: list[RetrievalHitView] = Field(default_factory=list)
-    rrf: list[RetrievalRrfHitView] = Field(default_factory=list)
-    rerank: list[RetrievalRerankHitView] | None = None
-    reranked: bool = False
-    final_chunk_ids: list[str] = Field(default_factory=list)
-
-
-class RetrievalTimingsView(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    lexical_ms: float = Field(ge=0.0)
-    vector_ms: float = Field(ge=0.0)
-    fusion_ms: float = Field(ge=0.0)
-    rerank_ms: float = Field(ge=0.0)
-    expansion_ms: float = Field(ge=0.0)
-    total_ms: float = Field(ge=0.0)
-
-
-class RetrievalConflictView(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    chunk_ids: list[str] = Field(default_factory=list)
-    reason: str
-
-
-class RetrievalSufficiencyView(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    level: str
-    sufficient: bool
-    requires_clarification: bool
-    missing_fields: list[str] = Field(default_factory=list)
-    reasons: list[str] = Field(default_factory=list)
-    conflicts: list[RetrievalConflictView] = Field(default_factory=list)
-    official_lookup_url: str
-
-
-class RetrievalEvidenceView(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    chunk_id: str
-    document_id: str
-    version: str
-    title: str
-    publisher: str
-    category: str
-    source_url: str
-    section: str
-    location: str
-    excerpt: str
-    verified_at: str | None = None
-    verification_status: str
-    rank: int = Field(ge=1)
-    rank_source: str
-    rrf_rank: int | None = None
-    bm25_rank: int | None = None
-    vector_rank: int | None = None
-    rerank_score: float | None = None
-    expanded_from: str | None = None
-    expansion_reason: str | None = None
-    elapsed_ms: float = Field(ge=0.0)
-
-
-class RetrievalErrorView(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    code: str
-    message: str
-    retryable: bool
-
-
-class RetrievalAnalysisSnapshot(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    status: str
-    mode: RetrievalMode
-    degraded: bool
-    degraded_reasons: list[str] = Field(default_factory=list)
-    reranked: bool = False
-    original_query: str
-    resolved_query: str
-    conditions: dict[str, str] = Field(default_factory=dict)
-    category: str | None = None
-    index_generation: str | None = None
-    embedding_model: str | None = None
-    queried_at: str | None = None
-    timings_ms: RetrievalTimingsView | None = None
-    sufficiency: RetrievalSufficiencyView | None = None
-    trace: RetrievalTraceView | None = None
-    evidence: list[RetrievalEvidenceView] = Field(default_factory=list)
-    error: RetrievalErrorView | None = None
-    run_id: str | None = None
 
 
 class RetrievalReadResponse(BaseModel):

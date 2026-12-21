@@ -3,6 +3,12 @@ import {arr, bool, int, keys, nint, nstr, obj, oneOf, str} from './canvasJson'
 import {ApiError} from './conversations'
 
 export const REFUND_CONFIRM_TEXT = '确认退票'
+
+export function sameTicketBatch(targets: string[], expected: string[]): boolean {
+  if (targets.length !== expected.length) return false
+  const set = new Set(targets)
+  return set.size === targets.length && expected.every(item => set.has(item))
+}
 const ORDER_STATUSES = ['ISSUED', 'PARTIALLY_REFUNDED', 'REFUNDED', 'COMPLETED'] as const
 const SEAT_TYPES = [
   'BUSINESS_CLASS', 'FIRST_CLASS', 'SECOND_CLASS', 'SOFT_SLEEPER',

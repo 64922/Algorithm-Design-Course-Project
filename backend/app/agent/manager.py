@@ -35,11 +35,11 @@ from app.agent.tool_stage import execute_tool_stage
 from app.agent.tool_state_records import ToolStateRecords
 from app.conversation.context_builder import render_context_sections
 from app.database.session import Database
-from app.laboratory.schemas import RetrievalAnalysisSnapshot
 from app.nlp.schemas import ParseResult
 from app.nlp.service import SemanticService
 from app.rag.qa_contracts import MAX_PROVIDED_EVIDENCE
 from app.rag.qa_prompt import render_knowledge_instruction
+from app.rag.retrieval_analysis import RetrievalAnalysisSnapshot
 
 logger = logging.getLogger("railmind")
 

@@ -13,6 +13,7 @@ import {
   parseConversationPendingRefund,
   parseRefundEstimate,
   REFUND_CONFIRM_TEXT,
+  sameTicketBatch,
   type PendingRefund,
   type RefundEstimate,
   type RefundRunResult,
@@ -22,6 +23,7 @@ export {
   parseConversationPendingRefund,
   parseRefundEstimate,
   REFUND_CONFIRM_TEXT,
+  sameTicketBatch,
   type PendingRefund,
   type RefundEstimate,
   type RefundFeeItem,
@@ -145,10 +147,7 @@ export async function submitRefundRequest(
     )
   }
   const pending = outcome.pending
-  const sameTargets = pending !== null
-    && pending.targets.length === uniqueIds.length
-    && new Set(pending.targets).size === uniqueIds.length
-    && pending.targets.every(item => uniqueIds.includes(item))
+  const sameTargets = pending !== null && sameTicketBatch(pending.targets, uniqueIds)
   if (!pending || pending.status !== 'PENDING' || !sameTargets) {
     throw new ApiError(
       outcome.reply || '未能生成退票待确认报价，请核对规则或票据状态后重试',

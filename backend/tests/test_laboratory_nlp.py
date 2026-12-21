@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -39,13 +41,18 @@ class _EmptyScoresPredictor:
 
 
 @contextmanager
-def _app(settings: Settings, predictor: Any) -> Iterator[tuple[Database, TestClient]]:
+def _app(
+    settings: Settings, predictor: Any, *, assist_parser: Any = None
+) -> Iterator[tuple[Database, TestClient]]:
     upgrade_database(settings.database_url)
     database = Database(settings)
     app = create_app(
         settings,
         database=database,
-        semantic_service=SemanticService(local_predictor=predictor),
+        semantic_service=SemanticService(
+            local_predictor=predictor,
+            assist_parser=assist_parser,
+        ),
     )
     with TestClient(app) as client:
         try:
@@ -246,3 +253,35 @@ def test_nlp_preview_state_diff_uses_previous_conversation_state_and_stays_read_
     assert missing.status_code == 404
     assert blank.status_code == 422
     assert too_long.status_code == 422
+
+
+def test_nlp_preview_never_calls_configured_assist_but_standard_parse_keeps_it(
+    settings: Settings,
+) -> None:
+    class _RecordingAssist:
+        def __init__(self) -> None:
+            self.requests: list[Any] = []
+
+        async def propose(self, request: Any) -> str:
+            self.requests.append(request)
+            return '{"intents": [], "fields": []}'
+
+    assist = _RecordingAssist()
+    predictor = FakeLocalPredictor(("GENERAL",))
+    text = "把它改到明天"
+    with _app(settings, predictor, assist_parser=assist) as (_database, client):
+        response = client.get("/api/lab/nlp/parse", params={"text": text})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert assist.requests == []
+    assert body["assistant"]["status"] == "NOT_NEEDED"
+    assert body["text"] == text
+    assert body["model"]["status"] == "OK"
+    assert body["degraded"] is False
+
+    service = SemanticService(local_predictor=predictor, assist_parser=assist)
+    result = asyncio.run(
+        service.parse(text, session_time=datetime(2026, 12, 20, 10, 0))
+    )
+    assert len(assist.requests) == 1
+    assert result.assistant.status == "APPLIED"

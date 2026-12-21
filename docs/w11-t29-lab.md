@@ -62,7 +62,7 @@
 
 ## 5. 未测项与已知边界
 
-- 未调用真实 DeepSeek 外部 API：NLP 预览的辅助解析在未配置凭据时按既有 `ASSIST_NOT_CONFIGURED` 降级；配置真实凭据后 `/api/lab/nlp/parse` 复用同一 `SemanticService` 可能触发既有辅助调用，未在本次消耗额度实测。
+- 未调用真实 DeepSeek 外部 API：审查修复后 `/api/lab/nlp/parse` 固定以 `allow_assist=False` 只使用本地 E1/规则，不触发任何辅助调用（即使配置真实凭据）；标准对话路径默认仍可触发辅助解析，未消耗额度实测。
 - 未加载真实 BGE 权重：后端实验室单测使用确定性假编码器/假重排器与临时 SQLite/索引；`w11_lab.py` 的正式服务测试使用缺失本地 BGE 模型目录，真实验证了“编码缺失/重排失败回退 RRF”的降级检索分析，但未在浏览器中验证真实 CUDA BGE 重排的 `REAL` 检索分析展示（`REAL` 路径由 `test_laboratory_retrieval.py` 注入假模型覆盖）。
 - P0～P2：主仓库当前 `artifacts/experiments` 无规划 `experiment_run.json`，因此仅验证缺失时如实空行/诊断与 404，不编造 P0～P2 指标；假定未来规划产物 id 为 `planning-p0`/`planning-p1`/`planning-p2`，若实际命名不同需调整映射。
 - 未执行训练脚本、未生成新的大产物、未提交 `artifacts/`、未修改或重跑离线实验算法；`RAG` 真实产物抽查只读，不改变主仓库文件。
@@ -75,6 +75,23 @@
 2. 新增配置项 `Settings.experiments_dir` / `RAILMIND_EXPERIMENTS_DIR`，默认 `artifacts/experiments`。
 3. 新增会话状态保留键 `conversation_states.focus["retrieval_analyses"]`（最多 8 个 run 的严格快照；成功完成轮次写入；失败/取消不提交；无数据库迁移）。
 4. 执行追踪任务 DAG 以既有 `tool_executions` 脱敏记录为节点（与 SSE `task.*` 同源），回答生成阶段以 run 级状态/总耗时/Token 呈现，不伪造未持久化的独立耗时；如用户希望将 `answer_generation` 也作为显式节点展示需确认依赖与耗时口径。
-5. NLP 预览复用当前 `SemanticService`（含已配置的辅助解析开关），如需实验室严格本地-only（绝不触发辅助调用）需确认新增参数或独立服务配置。
+5. NLP 预览复用当前 `SemanticService`（审查修复后已确认严格本地-only：`SemanticService.parse` 新增默认 `allow_assist=True` 兼容参数，实验室预览固定传 `allow_assist=False`，不触发辅助调用；标准对话路径行为不变）。
 6. 规划实验产物预期 id 映射 `planning-p0`～`planning-p2` 与 `label` 映射（E0～E3/R0~R3/P0～P2）；如用户确认不同命名可在后续仅调整映射表。
 7. `ServerLab` 支持的可选 URL 查询参数 `lab_conversation`/`conversation_id`、`lab_run`/`run_id`（只读选择查看对象，不切换/重放业务执行）。
+
+## 7. W11 集成差异审查修复补记（2026-12-22）
+
+本次按 W11 集成差异审查在 `codex/w11-review-fixes` 修复 #32 相关差异，均保持既有离线基准未改：
+
+- **依赖方向与脱敏**：检索分析领域类型/构建/校验/存储从 `app.laboratory.schemas`/`app.laboratory.retrieval` 迁至中性领域层 `app/rag/retrieval_analysis.py`，`agent` 只依赖 `rag`，`laboratory` 读取复用该领域类型；API 响应字段保持不变。`laboratory/experiments.py` 绝对路径脱敏升级为递归替换任意字符串内嵌 Windows 盘符/UNC 绝对路径（`[绝对路径已隐藏]`），不破坏 URL/相对路径/指标文本；`laboratory/experiments.py` 与 `experiment_counterexamples.py` 共用 `laboratory/paths.py` 的 `safe_child`。
+- **追踪显示名与 SSE 一致**：`RedactedSummary` 新增可选 `display_text`（默认 `None`，为 `None` 时不写入摘要 JSON）；确认内部任务 `confirm_pending_operation` 在开始与 `COMPLETED`/`FAILED`/`CANCELLED` 收尾写入 `确认模拟购票`/`确认模拟退票`；`laboratory/trace.py` 优先取 `display_text`，旧数据缺省时 `confirm_pending_operation` 回退 `确认模拟购票`，其余回退既有工具中文名。`docs/api.md` 与 `docs/database.md` 已补充该可选脱敏字段说明。
+- **NLP 预览不消耗付费辅助**：`SemanticService.parse` 新增默认兼容参数 `allow_assist: bool = True`；`/api/lab/nlp/parse` 调用固定传 `allow_assist=False`，只使用本地 E1/规则，不调用已配置的辅助解析；标准对话路径不变。新增测试注入记录调用的假 assist 断言实验室预览零调用且标准 `parse` 默认仍调用。
+- **文档修正**：`docs/api.md` 的“W11 #32 实现补充”描述由误写 `#29` 更正为 `#32`，并同步内嵌绝对路径脱敏、追踪 `display_text` 与 NLP 本地-only 说明。
+- **非代码项保留**：新增只读契约/配置/保留键仍标“待用户知悉”；`ServerLab` 未新增截图基准、既有离线基准未修改；P0～P2 产物 id 映射仍按文档说明保留可诊断缺失，未编造实验指标。
+
+审查修复后复跑结果（真实命令，工作目录按说明）：
+
+- 后端：`python -m ruff check app tests` → `All checks passed!`；`python -m mypy app` → `Success: no issues found in 246 source files`；全量 `python -m pytest -q` → `742 passed in 349.98s (0:05:49)`（含新增 `test_w11_review_fixes.py` 4 项与实验室/退票回归）。
+- 前端：`npm run lint` 通过；`npx tsc --noEmit` 通过；`npm test` → `Test Files 23 passed (23)`、`Tests 108 passed (108)`；`npm run build` 通过（`dist/index.html` 7,555.43 kB）。
+- Playwright（仓库根）：`python frontend/tests/w11_refund.py` → 通过（订单中心退票全流程，退出码 0）；`python frontend/tests/w11_lab.py` → `w11 lab OK: NLP preview, real trace, retrieval analysis, experiment artifacts`（退出码 0）；`python frontend/tests/studio.py` → `studio OK`（退出码 0，离线截图基准未改）。
+- 行数：本次新增/修改的 `.py/.ts/.tsx` 均 ≤500 行；`backend/app/ticketing/refund_confirm.py` 492 行。

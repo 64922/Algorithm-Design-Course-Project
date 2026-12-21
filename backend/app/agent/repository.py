@@ -20,9 +20,11 @@ from app.conversation.state_models import json_value, parse_session_memory
 from app.conversation.state_tracker import evolve_conversation_state
 from app.core.time import to_utc, utc_now
 from app.database.session import Database
-from app.laboratory.retrieval import store_retrieval_snapshot
-from app.laboratory.schemas import RetrievalAnalysisSnapshot
 from app.nlp.schemas import ParseResult
+from app.rag.retrieval_analysis import (
+    RetrievalAnalysisSnapshot,
+    store_retrieval_snapshot,
+)
 from app.trips.errors import TripNotFound, TripValidationError
 from app.trips.schemas import TripPlan
 

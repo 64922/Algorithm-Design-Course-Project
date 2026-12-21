@@ -145,6 +145,7 @@ async def preview_nlp(
         text,
         session_time=now,
         revision=snapshot.revision,
+        allow_assist=False,
     )
     _trip_context, confirmed = repository.load_bound_trip(database, snapshot)
     evolution = evolve_conversation_state(

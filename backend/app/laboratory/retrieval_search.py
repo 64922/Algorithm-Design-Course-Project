@@ -7,9 +7,12 @@ import uuid
 
 from app.agent.tool_registry import AgentContext, ToolRegistry
 from app.core.time import utc_now
-from app.laboratory.retrieval import snapshot_from_failure, snapshot_from_output
-from app.laboratory.schemas import RetrievalAnalysisSnapshot
 from app.rag.qa_service import prepare_knowledge_question
+from app.rag.retrieval_analysis import (
+    RetrievalAnalysisSnapshot,
+    snapshot_from_failure,
+    snapshot_from_output,
+)
 from app.rag.tool_schemas import SearchRailwayKnowledgeInput, SearchRailwayKnowledgeOutput
 
 logger = logging.getLogger("railmind")

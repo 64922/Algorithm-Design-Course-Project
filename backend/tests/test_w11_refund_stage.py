@@ -66,6 +66,17 @@ def test_refund_confirmation_stage_exception_logs_redacted_and_verifies_without_
         assert failed[0]["payload"]["error"]["code"] == "CONFIRMATION_FAILED"
         assert "退票" in failed[0]["payload"]["error"]["message"]
         assert "模拟购票" not in failed[0]["payload"]["error"]["message"]
+        trace = client.get(
+            f"/api/lab/conversations/{conversation_id}/trace",
+            params={"run_id": posted["run_id"]},
+        ).json()
+        failed_task = next(
+            item
+            for item in trace["run"]["tasks"]
+            if item["tool"] == "confirm_pending_operation"
+        )
+        assert failed_task["status"] == "FAILED"
+        assert failed_task["display_text"] == "确认模拟退票"
         with database.session() as session:
             row = session.get(PendingOperationRecord, uuid.UUID(pending.operation_id))
             assert row is not None and row.status == "PENDING"

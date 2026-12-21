@@ -105,15 +105,6 @@ export function refundSucceeded(pending: PendingRefund | null): boolean {
   return pending !== null && pending.status === 'SUCCEEDED' && pending.confirmed
 }
 
-export function sameTicketBatch(
-  targets: string[],
-  expected: string[],
-): boolean {
-  if (targets.length !== expected.length) return false
-  const set = new Set(targets)
-  return set.size === targets.length && expected.every(item => set.has(item))
-}
-
 export function estimateImpactSummary(estimate: RefundEstimate): string {
   if (estimate.impact) return estimate.impact.summary
   if (estimate.message) return estimate.message

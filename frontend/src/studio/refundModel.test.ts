@@ -1,6 +1,10 @@
 import {describe, expect, it} from 'vitest'
 import type {OrderDetail, OrderTicket} from '../services/orders'
-import type {PendingRefund, RefundEstimate} from '../services/refundProtocol'
+import {
+  sameTicketBatch,
+  type PendingRefund,
+  type RefundEstimate,
+} from '../services/refundProtocol'
 import {
   confirmGate,
   estimateCanSubmit,
@@ -8,7 +12,6 @@ import {
   pendingRefundStatusLabel,
   refundSucceeded,
   refundTicketGroups,
-  sameTicketBatch,
   selectableRefundTickets,
   toggleTicketSelection,
 } from './refundModel'

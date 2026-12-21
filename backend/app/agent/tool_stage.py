@@ -46,12 +46,15 @@ from app.conversation.context_builder import KnowledgeEvidence
 from app.conversation.display_refs import DisplayCollection
 from app.conversation.state_models import PendingOperation
 from app.database.session import Database
-from app.laboratory.retrieval import snapshot_from_failure, snapshot_from_output
-from app.laboratory.schemas import RetrievalAnalysisSnapshot
 from app.nlp.schemas import ParseResult
 from app.planning.canvas import CanvasData
 from app.planning.result_sets import PlanningResultSet
 from app.rag.qa_contracts import KnowledgeQaContext
+from app.rag.retrieval_analysis import (
+    RetrievalAnalysisSnapshot,
+    snapshot_from_failure,
+    snapshot_from_output,
+)
 from app.rag.tool_schemas import SearchRailwayKnowledgeOutput
 from app.railway.enums import DataSource
 

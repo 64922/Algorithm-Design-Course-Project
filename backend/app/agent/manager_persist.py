@@ -10,8 +10,8 @@ from app.agent.semantic_stage import semantic_focus_snapshot
 from app.agent.state import RunGone
 from app.agent.streaming import task_payload
 from app.agent.tool_state_records import ToolStateRecords
-from app.laboratory.schemas import RetrievalAnalysisSnapshot
 from app.nlp.schemas import ParseResult
+from app.rag.retrieval_analysis import RetrievalAnalysisSnapshot
 
 if TYPE_CHECKING:
     from app.agent.manager import RunManager

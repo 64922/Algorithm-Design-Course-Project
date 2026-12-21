@@ -47,6 +47,7 @@ class RedactedSummary(BaseModel):
     missing_fields: list[str] = Field(default_factory=list)
     blocked_by: list[str] = Field(default_factory=list)
     usage: RedactedUsage | None = None
+    display_text: str | None = Field(default=None, max_length=64)
 
 
 @dataclass(frozen=True)
@@ -90,7 +91,13 @@ def _record(row: ToolExecution) -> TaskExecutionRecord:
     )
 
 
-def start_task_execution(database: Database, run_id: uuid.UUID, task: TaskDefinition) -> bool:
+def start_task_execution(
+    database: Database,
+    run_id: uuid.UUID,
+    task: TaskDefinition,
+    *,
+    display_text: str | None = None,
+) -> bool:
     try:
         with database.session() as session:
             session.add(
@@ -103,7 +110,11 @@ def start_task_execution(database: Database, run_id: uuid.UUID, task: TaskDefini
                     status="RUNNING",
                     started_at=utc_now(),
                     finished_at=None,
-                    redacted_summary=None,
+                    redacted_summary=(
+                        {"display_text": display_text}
+                        if display_text is not None
+                        else None
+                    ),
                 )
             )
         return True
@@ -119,7 +130,10 @@ def start_task_execution(database: Database, run_id: uuid.UUID, task: TaskDefini
 
 
 def _validated_summary(summary: RedactedSummary) -> dict[str, object]:
-    return summary.model_dump(mode="json")
+    payload = summary.model_dump(mode="json")
+    if summary.display_text is None:
+        payload.pop("display_text", None)
+    return payload
 
 
 def _apply_terminal(
