@@ -3,6 +3,11 @@ import {seeds,type Entry,type HistoryStatus} from '../History'
 import type {Turn} from './demo'
 import {parseCitationsSafe} from './citations'
 import {
+  SubmissionIdempotency,
+  messageFingerprint,
+  versionFingerprint,
+} from './idempotency'
+import {
   getConversationBranches,
   restoreTurnsFromBranchView,
   selectConversationBranch,
@@ -20,7 +25,6 @@ import {
   getConversation,
   getConversationMessages,
   listConversations,
-  newClientMessageId,
   postConversationMessage,
   renameConversation,
   type Conversation,
@@ -76,6 +80,7 @@ export function useConversationHistory(
   const historyToken=useRef(0)
   const searchToken=useRef(0)
   const openToken=useRef(0)
+  const submissionKeys=useRef(new SubmissionIdempotency())
   const errorText=(error:unknown)=>
     error instanceof Error&&error.message?error.message:'操作失败，请稍后重试'
 
@@ -151,6 +156,13 @@ export function useConversationHistory(
     return serverId
   }
 
+  function settleFailure(scope:string,fingerprint:string,error:unknown){
+    if(
+      error instanceof ApiError &&
+      (error.status===409||error.status===404||error.status===422)
+    )submissionKeys.current.settle(scope,fingerprint,'conflict')
+  }
+
   async function submitMessage(
     key:number,
     content:string,
@@ -158,21 +170,30 @@ export function useConversationHistory(
     canvas?:Record<string,unknown>|null,
     writeGuard?:boolean,
   ):Promise<MessageSubmission>{
-    const serverId=await ensureServerId(key)
-    const submission=await postConversationMessage(serverId,{
-      clientMessageId:newClientMessageId(),
-      content,
-      source,
-      canvas,
-      writeGuard,
-    })
+    const scope=`message:${key}`
+    const fingerprint=messageFingerprint(content,source)
+    const clientMessageId=submissionKeys.current.keyFor(scope,fingerprint)
     try{
-      const conversation=await getConversation(serverId)
-      applyServerConversation(key,conversation)
+      const serverId=await ensureServerId(key)
+      const submission=await postConversationMessage(serverId,{
+        clientMessageId,
+        content,
+        source,
+        canvas,
+        writeGuard,
+      })
+      submissionKeys.current.settle(scope,fingerprint,'success')
+      try{
+        const conversation=await getConversation(serverId)
+        applyServerConversation(key,conversation)
+      }catch(error){
+        notify(`会话更新失败：${errorText(error)}`)
+      }
+      return submission
     }catch(error){
-      notify(`会话更新失败：${errorText(error)}`)
+      settleFailure(scope,fingerprint,error)
+      throw error
     }
-    return submission
   }
 
   async function submitVersion(
@@ -185,21 +206,35 @@ export function useConversationHistory(
       canvas?:Record<string,unknown>|null
     },
   ){
-    const serverId=await ensureServerId(key)
-    const submission=await submitConversationVersion(serverId,targetMessageId,{
-      clientMessageId:newClientMessageId(),
+    const scope=`version:${key}`
+    const fingerprint=versionFingerprint({
+      targetMessageId,
       action:input.action,
       content:input.content,
       source:input.source,
-      canvas:input.canvas,
     })
+    const clientMessageId=submissionKeys.current.keyFor(scope,fingerprint)
     try{
-      const conversation=await getConversation(serverId)
-      applyServerConversation(key,conversation)
+      const serverId=await ensureServerId(key)
+      const submission=await submitConversationVersion(serverId,targetMessageId,{
+        clientMessageId,
+        action:input.action,
+        content:input.content,
+        source:input.source,
+        canvas:input.canvas,
+      })
+      submissionKeys.current.settle(scope,fingerprint,'success')
+      try{
+        const conversation=await getConversation(serverId)
+        applyServerConversation(key,conversation)
+      }catch(error){
+        notify(`会话更新失败：${errorText(error)}`)
+      }
+      return submission
     }catch(error){
-      notify(`会话更新失败：${errorText(error)}`)
+      settleFailure(scope,fingerprint,error)
+      throw error
     }
-    return submission
   }
 
   async function loadMessages(key:number):Promise<ConversationMessage[]>{

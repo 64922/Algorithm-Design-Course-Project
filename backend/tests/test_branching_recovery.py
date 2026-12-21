@@ -41,9 +41,13 @@ def test_last_event_id_rejects_old_run_or_malformed_cursor_and_replays_tail_only
         old_run = uuid.uuid4()
         for cursor in (
             f"{old_run}:{events[-1]['sequence']}",
+            "0",
+            str(events[-1]["sequence"]),
             "not-a-cursor",
             f"{run_id}:not-a-sequence",
             f"{run_id}:{len(events) + 5}",
+            f"{run_id}:-1",
+            f"{run_id}:1:extra",
         ):
             notice = read_all_events(client, run_id, last_event_id=cursor)
             assert len(notice) == 1, (cursor, notice)
@@ -70,7 +74,7 @@ def test_buffer_overflow_while_running_resyncs_from_snapshot_cursor(settings: Se
         assert snapshot["last_sequence"] >= 3
         assert snapshot["status"] == "RUNNING"
 
-        resync = read_all_events(client, run_id, last_event_id="0")
+        resync = read_all_events(client, run_id, last_event_id=f"{run_id}:0")
         assert len(resync) == 1
         assert resync[0]["type"] == "resync.required"
         assert resync[0]["payload"]["reason"] == "buffer_overflow"

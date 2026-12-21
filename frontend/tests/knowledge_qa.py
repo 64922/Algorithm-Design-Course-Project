@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 
 import httpx
+from knowledge_qa_support import ask_response, citation_payload
 from playwright.sync_api import expect, sync_playwright
 from streaming_mock import TEST_KEY, _mock_openai, _running_service
 
@@ -19,14 +20,13 @@ for path in (BACKEND, BACKEND / "tests", FRONTEND / "tests"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from rag_retrieval_support import HashingEncoder  # noqa: E402
-
 from app.core.config import Settings  # noqa: E402
 from app.database.migrate import upgrade_database  # noqa: E402
 from app.database.session import Database  # noqa: E402
 from app.rag.build_index import build_knowledge_index  # noqa: E402
 from app.rag.importer import DEFAULT_SOURCE_DIR, import_knowledge  # noqa: E402
 from app.rag.models import KnowledgeChunk, KnowledgeDocument  # noqa: E402
+from rag_retrieval_support import HashingEncoder  # noqa: E402
 
 STUDENT_URL = "https://kyfw.12306.cn/otn/gonggao/student.html"
 HISTORICAL_VERSION = "2025-06-01"
@@ -154,7 +154,13 @@ def _verify_api(base: str, database_path: Path) -> None:
         assert _db_counts(database_path) == counts_before
 
 
-def _verify_page(base: str, database_path: Path, state: object) -> None:
+def _verify_page(
+    base: str,
+    database_path: Path,
+    state: object,
+    historical_id: str,
+    historical_chunk_id: str,
+) -> None:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="msedge")
         page = browser.new_page(
@@ -242,6 +248,68 @@ def _verify_page(base: str, database_path: Path, state: object) -> None:
         expect(loc(".sxAnswer")).to_contain_text("根据官方资料")
         page.unroute("**/api/knowledge/ask", handle_ask)
 
+        # 4b. 历史版本引用直接按原文档/版本回读，不因代表列表重置选择；
+        # 已移除版本明确提示历史版本不可用。
+        missing_id = str(uuid.uuid4())
+        missing_citation = citation_payload(
+            missing_id,
+            str(uuid.uuid4()),
+            "1999-01-01",
+            "已移除版本",
+            "已移除的历史版本摘要。",
+        )
+
+        def handle_history_ask(route):
+            payload = route.request.post_data_json or {}
+            question = payload.get("question", "")
+            if question == "历史引用回读测试":
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(
+                        ask_response(
+                            "历史版本引用答复 [1](#ref1)",
+                            citation_payload(
+                                historical_id,
+                                historical_chunk_id,
+                                HISTORICAL_VERSION,
+                                "学生",
+                                HISTORICAL_CONTENT,
+                            ),
+                        ),
+                        ensure_ascii=False,
+                    ),
+                )
+            elif question == "不可用引用回读测试":
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(
+                        ask_response("已移除版本引用答复 [1](#ref1)", missing_citation),
+                        ensure_ascii=False,
+                    ),
+                )
+            else:
+                route.continue_()
+
+        page.route("**/api/knowledge/ask", handle_history_ask)
+        label("铁路提问").fill("历史引用回读测试")
+        button("提问").click()
+        expect(loc(".sxAnswer")).to_contain_text("历史版本引用答复")
+        loc(".sxAnswer .ref").first.click()
+        expect(loc(".sxRead")).to_contain_text(HISTORICAL_CONTENT)
+        expect(loc(".sxRead .sxNotice")).to_contain_text("已失效")
+        expect(loc(".sxRead")).to_contain_text(HISTORICAL_VERSION)
+        label("铁路提问").fill("不可用引用回读测试")
+        button("提问").click()
+        expect(loc(".sxAnswer")).to_contain_text("已移除版本引用答复")
+        loc(".sxAnswer .ref").first.click()
+        alert = loc(".sxRead [role='alert']")
+        expect(alert).to_contain_text("引用的历史版本 1999-01-01")
+        expect(alert).to_contain_text("不可用")
+        expect(alert).to_contain_text("已移除版本")
+        page.unroute("**/api/knowledge/ask", handle_history_ask)
+
         # 5. 正式聊天：知识问答引用、悬停预览、来源阅读面板与历史版本回读。
         page.goto(f"{base}/", wait_until="networkidle")
         composer = loc("textarea[aria-label='出行需求']")
@@ -289,6 +357,25 @@ def _verify_page(base: str, database_path: Path, state: object) -> None:
         assert persisted[-1]["citations"] == []
 
         # 7. 分支版本切换只恢复旧视图与旧引用，不重放模型/工具调用。
+        # 来源阅读面板挂载聚焦关闭按钮一次，切换引用按钮时不抢焦点。
+        page.get_by_title("新建对话").click()
+        composer.fill("多引用退票费测试退票费怎么收？")
+        page.get_by_label("发送消息").click()
+        expect(page.get_by_label("发送消息")).to_be_visible()
+        expect(loc(".thread .reply").last).to_contain_text("根据官方资料")
+        expect(loc(".thread .reply").last.locator(".ref")).to_have_count(2)
+        loc(".thread .reply").last.locator(".ref").first.click()
+        reader = loc("aside.reader")
+        expect(reader).to_be_visible()
+        expect(reader.get_by_role("button", name="关闭来源")).to_be_focused()
+        nav = reader.locator(".citationNav button")
+        expect(nav).to_have_count(2)
+        nav.nth(1).click()
+        expect(nav.nth(1)).to_be_focused()
+        expect(reader.get_by_role("button", name="关闭来源")).not_to_be_focused()
+        page.keyboard.press("Escape")
+        expect(loc("aside.reader")).to_have_count(0)
+
         page.get_by_title("新建对话").click()
         composer.fill(QUESTIONS["student"])
         page.get_by_label("发送消息").click()
@@ -331,7 +418,22 @@ def main() -> None:
                 knowledge_index_dir=index_dir,
             ) as (base, database_path, log_path):
                 _verify_api(base, database_path)
-                _verify_page(base, database_path, state)
+                with httpx.Client(base_url=base, timeout=5.0, trust_env=False) as api:
+                    items = api.get("/api/knowledge").json()["items"]
+                    student = next(item for item in items if item["title"] == "学生")
+                    historical = api.get(
+                        f"/api/knowledge/{student['id']}",
+                        params={"version": HISTORICAL_VERSION},
+                    ).json()
+                    historical_id = historical["id"]
+                    historical_chunk_id = historical["chunks"][0]["id"]
+                _verify_page(
+                    base,
+                    database_path,
+                    state,
+                    historical_id,
+                    historical_chunk_id,
+                )
             log_text = log_path.read_text(encoding="utf-8", errors="replace")
             assert TEST_KEY not in log_text
             assert "Traceback" not in log_text

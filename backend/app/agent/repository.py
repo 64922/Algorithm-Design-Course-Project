@@ -13,6 +13,7 @@ from app.agent.context_loader import RunContext as RunContext
 from app.agent.context_loader import load_context as load_context
 from app.agent.tool_state_records import ToolStateRecords, apply_tool_records_to_focus
 from app.conversation.context_builder import TripContext
+from app.conversation.message_ids import assistant_client_message_id
 from app.conversation.models import AgentRun, Conversation, ConversationState, Message
 from app.conversation.state import update_conversation_state
 from app.conversation.state_models import json_value, parse_session_memory
@@ -156,10 +157,6 @@ def load_bound_trip(
     if plan is None:
         return None, {}
     return _trip_context(plan), _confirmed_plan_facts(plan)
-
-
-def assistant_client_message_id(run_id: uuid.UUID) -> str:
-    return f"assistant:{run_id}"
 
 
 def assistant_message_id(run_id: uuid.UUID) -> uuid.UUID:

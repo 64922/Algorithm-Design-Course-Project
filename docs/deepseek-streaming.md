@@ -19,7 +19,7 @@
 - `POST /api/conversations/{id}/messages` 保持 W02 契约：`202` 返回创建时的 `message_id`、`run_id`、`status=PENDING`；同 `client_message_id` 同内容复用原执行，不同内容 `409`。提交后异步启动执行，不阻塞响应。无密钥或失败时不会新增空助手消息。
 - 新增统一执行入口：
   - `GET /api/runs/{id}`：返回 `id`、`conversation_id`、`status`、`message_id`（用户消息）、`assistant_message_id`（如有）、`last_sequence`、`started_at`、`finished_at`、`token_usage`、`error_code`、`result`（`{message_id, citations}` 或 `null`）。未知执行 `404`。
-  - `GET /api/runs/{id}/events`：FastAPI `StreamingResponse`，`text/event-stream`，每帧包含 `id`（`{run_id}:{sequence}`）、`event`（事件类型）与 `data`（含 `event_id`、`run_id`、`sequence`、`type`、`timestamp`、`payload`）。支持晚订阅回放与 `Last-Event-ID` 增量补发（接受 `{run_id}:{sequence}` 或纯序号）。已终态且游标等于最后序号时直接关闭，不重复终态。
+  - `GET /api/runs/{id}/events`：FastAPI `StreamingResponse`，`text/event-stream`，每帧包含 `id`（`{run_id}:{sequence}`）、`event`（事件类型）与 `data`（含 `event_id`、`run_id`、`sequence`、`type`、`timestamp`、`payload`）。支持晚订阅回放与 `Last-Event-ID` 增量补发（游标必须为当前执行的 `{run_id}:{sequence}`，跨执行、格式错误、裸序号或越界游标返回 `resync.required`，reason=`invalid_cursor`）。已终态且游标等于最后序号时直接关闭，不重复终态。
   - `POST /api/runs/{id}/cancel`：幂等停止，返回 `{id, status}`；已终态直接返回当前状态；重复停止不新增事件或执行。
 - 事件生命周期：
   - `run.started` 后以 `task.started` 表示真实进度，`task_id="answer_generation"`、`tool="deepseek_chat"`、`display_text="生成回复"`；对应 `task.completed`、`task.failed`（附脱敏 `error`）、`task.cancelled`。

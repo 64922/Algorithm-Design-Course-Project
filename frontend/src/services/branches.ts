@@ -1,6 +1,7 @@
 // 回答版本与分支视图服务适配：只承载视图恢复、版本元数据与反馈持久化。
 import type {Turn} from './demo'
 import {parseCitationsSafe, type KnowledgeCitation} from './citations'
+import {runErrorInfo} from './runErrors'
 import {
   ApiError,
   requestApi,
@@ -207,51 +208,33 @@ export function canvasFromView(view: BranchView) {
   return undefined
 }
 
-export function normalizeCanvasSnapshot(raw: unknown): {
-  trip?: unknown
-  route?: unknown
-  id?: number
-  num?: number
-  mode?: number
-} | null {
-  if (!raw || typeof raw !== 'object') return null
-  const value = raw as Record<string, unknown>
-  const result: {
-    trip?: unknown
-    route?: unknown
-    id?: number
-    num?: number
-    mode?: number
-  } = {}
-  if ('trip' in value) result.trip = value.trip
-  if ('route' in value) result.route = value.route
-  if (typeof value.id === 'number') result.id = value.id
-  if (typeof value.num === 'number') result.num = value.num
-  if (typeof value.mode === 'number') result.mode = value.mode
-  return result
-}
-
 export function restoreTurnsFromBranchView(view: BranchView): Turn[] {
   const turns: Turn[] = []
   for (const item of view.items) {
+    const failed = item.runStatus === 'FAILED' || item.assistantStatus === 'FAILED'
+    const cancelled =
+      item.runStatus === 'CANCELLED' || item.assistantStatus === 'CANCELLED'
+    const pending =
+      !item.assistantMessageId &&
+      !failed &&
+      !cancelled &&
+      (item.runStatus === null ||
+        item.runStatus === 'PENDING' ||
+        item.runStatus === 'RUNNING')
     const turn: Turn = {
       q: item.question,
       a: item.answer,
       steps: [],
-      pendingReply: !item.assistantMessageId,
+      pendingReply: pending,
       turnId: item.turnId,
       userMessageId: item.userMessageId,
       runId: item.runId ?? undefined,
       assistantMessageId: item.assistantMessageId ?? undefined,
     }
-    if (item.assistantMessageId) {
-      if (item.assistantStatus === 'CANCELLED') turn.stopped = true
-      if (item.assistantStatus === 'FAILED') {
-        turn.error = {
-          title: '上次回复未完成',
-          message: '上次生成因超时或服务异常中断，可重试。',
-        }
-      }
+    if (cancelled) turn.stopped = true
+    if (failed) {
+      const info = runErrorInfo(item.errorCode)
+      turn.error = {title: info.title, message: info.message}
     }
     if (item.feedback === 'UP') turn.vote = 1
     else if (item.feedback === 'DOWN') turn.vote = -1

@@ -148,3 +148,12 @@ class ModelFailure(Exception):
     def __init__(self, info: ErrorInfo) -> None:
         super().__init__(info.code)
         self.info = info
+
+
+class KnowledgeAskUnavailable(Exception):
+    """知识页模型依赖不可用，由接口层转换为 503 中文错误体。"""
+
+    def __init__(self, message: str, code: str = "DEEPSEEK_UNAVAILABLE") -> None:
+        super().__init__(code)
+        self.message = message
+        self.code = code

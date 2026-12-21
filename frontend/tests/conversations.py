@@ -218,6 +218,21 @@ def main() -> None:
                         )
                         expect(sidebar_button(expected)).to_have_count(1)
 
+                    def wait_terminal_branches(cid: str) -> None:
+                        deadline = time.monotonic() + 5
+                        while time.monotonic() < deadline:
+                            items = api.get(
+                                f"/api/conversations/{cid}/branches"
+                            ).json()["items"]
+                            if all(
+                                item["run_status"]
+                                in {"COMPLETED", "CANCELLED", "FAILED"}
+                                for item in items
+                            ):
+                                return
+                            time.sleep(0.05)
+                        raise AssertionError(f"执行未在预期时间内收敛：{cid}")
+
                     # 第一条会话：新建、POST 消息触发服务端自动标题与今天分组。
                     send_message("学生票怎么买？")
                     wait_title("学生票怎么买？")
@@ -246,6 +261,7 @@ def main() -> None:
                         "学生票怎么买？",
                         "那毕业生呢？",
                     ]
+                    wait_terminal_branches(conversation_a_id)
                     expect(sidebar_button("学生票怎么买？")).to_have_count(1)
 
                     # 新建第二条会话，验证独立标题与分组。
@@ -259,6 +275,7 @@ def main() -> None:
                         for item in items
                         if item["title"] == "第一次坐高铁怎么进站"
                     )
+                    wait_terminal_branches(conversation_b_id)
 
                     # 会话间隔离：切换查看各自消息。
                     sidebar_button("学生票怎么买？").click()
@@ -342,14 +359,17 @@ def main() -> None:
                     expect(loc(".thread .question")).to_have_count(2)
                     expect(loc(".thread .question").first).to_have_text("学生票怎么买？")
                     expect(loc(".thread .question").last).to_have_text("那毕业生呢？")
-                    expect(loc(".thread .pendingReply")).to_have_count(2)
+                    expect(loc(".thread .pendingReply")).to_have_count(0)
+                    expect(loc(".thread .fault")).to_have_count(2)
+                    expect(loc(".thread .fault").first).to_contain_text("模型尚未配置")
                     expect(loc(".thread .source")).to_have_count(0)
                     expect(loc(".thread")).not_to_contain_text("仅凭出发地和目的地")
                     sidebar_button("第一次坐高铁怎么进站").click()
                     expect(loc(".thread .question")).to_have_count(1)
                     expect(loc(".thread .question")).to_contain_text("第一次坐高铁怎么进站")
                     expect(loc(".thread")).not_to_contain_text("学生票怎么买？")
-                    expect(loc(".thread .pendingReply")).to_have_count(1)
+                    expect(loc(".thread .pendingReply")).to_have_count(0)
+                    expect(loc(".thread .fault")).to_have_count(1)
                     expect(loc(".thread .source")).to_have_count(0)
 
                     # 通过真实 API 创建额外会话并设置上海日期：1 天前、3 天前、10 天前。
@@ -371,6 +391,7 @@ def main() -> None:
                         },
                     )
                     assert older_message.status_code == 202
+                    wait_terminal_branches(older["id"])
                     _set_updated_at(database_path, yesterday["id"], _shanghai_noon_utc_naive(1))
                     _set_updated_at(database_path, three_days["id"], _shanghai_noon_utc_naive(3))
                     _set_updated_at(database_path, older["id"], _shanghai_noon_utc_naive(10))
@@ -388,7 +409,8 @@ def main() -> None:
                     expect(page.get_by_role("dialog")).to_have_count(0)
                     expect(loc(".thread .question")).to_have_count(1)
                     expect(loc(".thread .question")).to_contain_text("去年夏天的旧问题")
-                    expect(loc(".thread .pendingReply")).to_have_count(1)
+                    expect(loc(".thread .pendingReply")).to_have_count(0)
+                    expect(loc(".thread .fault")).to_have_count(1)
                     expect(loc(".thread")).not_to_contain_text("学生票怎么买？")
                     expect(sidebar_button("去年夏天行程")).to_have_count(0)
 

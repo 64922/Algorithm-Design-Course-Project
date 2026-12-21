@@ -48,6 +48,7 @@ class ToolStageOutcome:
     cancelled: bool = False
     knowledge_items: tuple[KnowledgeEvidence, ...] = ()
     knowledge_qa: KnowledgeQaContext | None = None
+    knowledge_only: bool = False
     display_collections: tuple[DisplayCollection, ...] = ()
     pending_operations: tuple[PendingOperation, ...] = ()
 
@@ -287,10 +288,12 @@ async def execute_tool_stage(
         else extract_knowledge_evidence(outcome.outcomes, intents=intents)
     )
     sanitized_outcomes = sanitize_knowledge_outcomes(outcome.outcomes, qa_context)
+    tools = {item.task.tool for item in outcome.outcomes}
     return ToolStageOutcome(
         context_text=build_tool_context_text(sanitized_outcomes, registry),
         knowledge_items=knowledge_items,
         knowledge_qa=qa_context,
+        knowledge_only=qa_context is not None and tools == {"search_railway_knowledge"},
         display_collections=records.display_collections,
         pending_operations=records.pending_operations,
     )

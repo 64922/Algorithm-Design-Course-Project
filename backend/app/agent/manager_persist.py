@@ -22,6 +22,7 @@ async def finish_cancelled(
     content: str,
     token_usage: dict[str, object] | None,
     semantic_result: ParseResult | None = None,
+    citations: list[object] | None = None,
 ) -> None:
     manager._emit(run_id, "task.cancelled", task_payload())
     assistant_id = await persist_and_complete(
@@ -30,6 +31,7 @@ async def finish_cancelled(
         content,
         status="CANCELLED",
         semantic_result=semantic_result,
+        citations=citations,
     )
     payload: dict[str, Any] = {"status": "CANCELLED"}
     if assistant_id is not None:

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 
 from app.rag.qa_contracts import (
+    MAX_PROVIDED_EVIDENCE,
     OFFICIAL_LOOKUP_URL,
     CitationExistenceCheck,
     ConclusionSupportCheck,
@@ -21,8 +22,6 @@ from app.rag.qa_validation import (
     validate_generated_answer,
 )
 from app.rag.tool_schemas import SearchRailwayKnowledgeOutput
-
-MAX_PROVIDED_EVIDENCE = 7
 
 
 def build_qa_context(
@@ -307,38 +306,11 @@ def prepare_knowledge_question(
     return resolve_knowledge_query(question, history=history, force_knowledge=True)
 
 
-def knowledge_qa_context_from_terminal(
-    resolution: KnowledgeQueryResolution,
-    *,
-    output: SearchRailwayKnowledgeOutput | None,
-    error_code: str | None = None,
-    error_message: str | None = None,
-) -> KnowledgeQaContext:
-    status = (
-        output.status.value
-        if output is not None
-        else ("UNAVAILABLE" if error_code and "UNAVAILABLE" in error_code else "FAILED")
-    )
-    return build_qa_context(
-        resolution,
-        output=output,
-        tool_status=status,
-        error_code=error_code,
-        error_message=error_message,
-    )
-
-
-def provided_lookup(provided: Sequence[ProvidedEvidence]) -> Mapping[str, ProvidedEvidence]:
-    return {item.evidence_id: item for item in provided}
-
-
 __all__ = [
     "MAX_PROVIDED_EVIDENCE",
     "build_qa_context",
     "finalize_knowledge_answer",
-    "knowledge_qa_context_from_terminal",
     "prepare_knowledge_question",
     "provided_from_evidence",
-    "provided_lookup",
     "should_call_knowledge_model",
 ]

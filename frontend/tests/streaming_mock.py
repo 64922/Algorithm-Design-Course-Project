@@ -50,6 +50,20 @@ def knowledge_reply(system: str, last_user: str) -> str | None:
         return "退票费按票价5%计"
     if "越权测试" in last_user:
         return "已为您调用 prepare_booking 创建订单 [E1]"
+    if "多引用退票费测试" in last_user and len(evidence) >= 2:
+        lines: list[str] = []
+        for index, item in enumerate(evidence[:2], start=1):
+            raw = str(item.get("content", "")).replace("\r", "").strip()
+            parts = [line.strip() for line in raw.splitlines() if line.strip()]
+            body = " ".join(parts[1:]) if len(parts) > 1 else (parts[0] if parts else "")
+            body = body.replace("已", "").replace("[", "（").replace("]", "）")
+            if len(body) > 360:
+                cut = body[:360]
+                position = max(cut.rfind("。"), cut.rfind("；"), cut.rfind("，"))
+                body = cut[: position + 1] if position > 60 else cut
+            lines.append(f"根据官方资料：{body} [E{index}]")
+        if all(line.strip() for line in lines):
+            return "\n".join(lines)
     if not evidence or not isinstance(evidence[0], dict):
         return "资料不足，请通过铁路12306官网确认。"
     content = str(evidence[0].get("content", "")).replace("\r", "").strip()

@@ -245,8 +245,77 @@ describe('分支视图服务适配', () => {
     expect(turns[0].versions).toHaveLength(2)
     expect(turns[1].versions).toBeUndefined()
     expect(turns[1].stopped).toBe(true)
-    expect(turns[2].pendingReply).toBe(true)
+    expect(turns[2].pendingReply).toBe(false)
     expect(turns[2].stopped).toBeUndefined()
-    expect(turns[2].error).toBeUndefined()
+    expect(turns[2].error).toEqual({
+      title: '模型尚未配置',
+      message: '尚未配置 DeepSeek 凭据，请检查后端配置后重试',
+    })
+  })
+
+  it('失败或取消的空助手轮次恢复为可诊断状态而非待回复', () => {
+    const view: BranchView = {
+      items: [
+        {
+          turnId: 'u-failed',
+          versionId: 'v-failed',
+          versionPosition: 0,
+          versionCount: 1,
+          userMessageId: 'u-failed',
+          assistantMessageId: null,
+          runId: 'r-failed',
+          question: '失败问题',
+          answer: '',
+          assistantStatus: null,
+          runStatus: 'FAILED',
+          errorCode: 'DEEPSEEK_TIMEOUT',
+          citations: [],
+          feedback: null,
+          canvas: null,
+        },
+        {
+          turnId: 'u-cancelled',
+          versionId: 'v-cancelled',
+          versionPosition: 0,
+          versionCount: 1,
+          userMessageId: 'u-cancelled',
+          assistantMessageId: null,
+          runId: 'r-cancelled',
+          question: '取消问题',
+          answer: '',
+          assistantStatus: null,
+          runStatus: 'CANCELLED',
+          errorCode: null,
+          citations: [],
+          feedback: null,
+          canvas: null,
+        },
+        {
+          turnId: 'u-done',
+          versionId: 'v-done',
+          versionPosition: 0,
+          versionCount: 1,
+          userMessageId: 'u-done',
+          assistantMessageId: null,
+          runId: 'r-done',
+          question: '无正文终态',
+          answer: '',
+          assistantStatus: null,
+          runStatus: 'COMPLETED',
+          errorCode: null,
+          citations: [],
+          feedback: null,
+          canvas: null,
+        },
+      ],
+    }
+    const turns = restoreTurnsFromBranchView(view)
+    expect(turns[0].pendingReply).toBe(false)
+    expect(turns[0].error?.title).toBe('模型响应超时')
+    expect(turns[0].error?.message).toContain('超时')
+    expect(turns[1].pendingReply).toBe(false)
+    expect(turns[1].stopped).toBe(true)
+    expect(turns[1].error).toBeUndefined()
+    expect(turns[2].pendingReply).toBe(false)
   })
 })

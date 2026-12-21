@@ -69,11 +69,10 @@ _ABNORMAL_REASONS: tuple[tuple[str, str], ...] = (
     ("事故", "事故"),
 )
 _ORDINARY_REASON_RE = re.compile(
-    r"自己迟到|个人原因|自身原因|普通情况|普通情形|不是晚点|并非晚点|非晚点|不是停运|"
-    r"并非停运|没赶上车|错过了车|误车|迟到"
+    r"自己迟到|个人原因|自身原因|普通情况|普通情形|没赶上车|错过了车|误车|迟到|自行"
 )
-_NEGATED_ABNORMAL_RE = re.compile(
-    r"(?:不是|并非|非|没有|不属于).{0,3}(?:晚点|停运|故障|事故|自然灾害|运行中断)"
+_NEGATION_PREFIX_RE = re.compile(
+    r"(?:不是|并非|不属于|没有|非|不|未|无)(?:列车)?(?:因为|因|是|属于)?$"
 )
 _NEGATION_RE = re.compile(
     r"不办理|不得|不能|不可|不予|不收取|不收|无需|免收|禁止|无法|没有|未|不"
@@ -228,13 +227,46 @@ def _time_terms(text: str) -> list[str]:
     return found
 
 
-def _extract_refund_reason(text: str) -> tuple[str, str] | None:
-    if _NEGATED_ABNORMAL_RE.search(text):
-        return "ORDINARY", "个人原因误车"
+def _is_negated_at(text: str, index: int) -> bool:
+    prefix = text[max(0, index - 10) : index].strip()
+    return bool(_NEGATION_PREFIX_RE.search(prefix))
+
+
+def _has_positive_abnormal_cause(text: str) -> bool:
+    return _find_positive_abnormal_cause(text) is not None
+
+
+def _find_positive_abnormal_cause(text: str) -> tuple[str, str] | None:
     for keyword, canonical in _ABNORMAL_REASONS:
-        if keyword in text:
-            return "ABNORMAL", canonical
-    if _ORDINARY_REASON_RE.search(text):
+        start = 0
+        while True:
+            index = text.find(keyword, start)
+            if index < 0:
+                break
+            if not _is_negated_at(text, index):
+                return "ABNORMAL", canonical
+            start = index + len(keyword)
+    return None
+
+
+def _has_positive_ordinary_reason(text: str) -> bool:
+    for match in _ORDINARY_REASON_RE.finditer(text):
+        if not _is_negated_at(text, match.start()):
+            return True
+    return False
+
+
+def _mentions_refund_reason(text: str) -> bool:
+    if any(keyword in text for keyword, _canonical in _ABNORMAL_REASONS):
+        return True
+    return bool(_ORDINARY_REASON_RE.search(text))
+
+
+def _extract_refund_reason(text: str) -> tuple[str, str] | None:
+    abnormal = _find_positive_abnormal_cause(text)
+    if abnormal is not None:
+        return abnormal
+    if _has_positive_ordinary_reason(text):
         return "ORDINARY", "个人原因误车"
     return None
 
@@ -338,6 +370,9 @@ __all__ = [
     "_clean_current",
     "_detect_topic",
     "_extract_refund_reason",
+    "_has_positive_abnormal_cause",
+    "_has_positive_ordinary_reason",
+    "_mentions_refund_reason",
     "_negation_terms",
     "_normalize_standalone",
     "_normalize_time_phrase",

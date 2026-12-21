@@ -26,13 +26,15 @@ import {routes,type Route} from './services/routes'
 import {History,seeds,type Entry} from './History'
 import {Voice} from './Voice'
 import {VoiceRecorder} from './VoiceRecorder'
-import {Inspiration} from './Inspiration'
+import {HomeIntro} from './HomeIntro'
 import {isFormalRuntime, type MessageSource} from './services/conversations'
 import type {KnowledgeCitation} from './services/citations'
 import {useConversationHistory} from './services/conversationHistory'
 import {appendTranscript, degradedNotice, sourceAfterEdit, sourceAfterSend, sourceAfterTranscription} from './services/voice'
 import {createActiveRun,requestCancel,startFormalRun,type ActiveRun,type FormalRunDeps} from './services/formalRun'
-import {canvasFromTurns,canvasFromView,normalizeCanvasSnapshot,restoreTurnsFromBranchView} from './services/branches'
+import {canvasFromTurns,canvasFromView,restoreTurnsFromBranchView} from './services/branches'
+import {parseCanvasSnapshot} from './services/canvasSnapshot'
+import {branchVersionTurn,clearedRetryTurn,inPlaceRetryTurn} from './services/formalSubmission'
 
 const formal=isFormalRuntime()
 const studio=Number(location.pathname.match(/Studio-([234])[.]html$/)?.[1]??0)
@@ -103,9 +105,10 @@ function App(){
    return {trip:trip??null,route:current??null,id,num,mode}
  }
  function applyCanvasSnapshot(raw:unknown){
-   const v=normalizeCanvasSnapshot(raw);if(!v)return
-   if('trip' in v)setTrip((v.trip as Trip|null|undefined)??undefined)
-   if('route' in v)setCurrent((v.route as Route|null|undefined)??undefined)
+   const v=parseCanvasSnapshot(raw)
+   if(!v){F('画布快照格式不正确，已忽略');return}
+   if('trip' in v)setTrip(v.trip??undefined)
+   if('route' in v)setCurrent(v.route??undefined)
    if(v.id!==undefined)S(v.id);if(v.num!==undefined)N(v.num);if(v.mode!==undefined)H(v.mode)
  }
  function begin(long=false){
@@ -126,34 +129,46 @@ function App(){
    if(n===2||n===4)begin(n===2)
  }
  useEffect(()=>{if(studio)P(studio);if(entry)launchLibrary(0);if(layout)launchCompare(0,0);if(initialScene)launch(initialScene);if(planScene)launchPlan(sample(planScene-1));if(formal)void loadHistory()},[])
+ function resetForRun(){
+   readSource(0);setCitationReader(null);setVoice(false);setVoiceNotice('');updateSource('text');P(0);D('');Q('');F('')
+ }
  function revise(index:number,q:string,action:'edit'|'retry'|'regenerate'){
    if(running)return
    const old=turns[index]
    if(formal){
      if(!old)return
+     if(action==='retry'&&old.branchTarget&&old.branchAction&&!old.userMessageId){
+       const target=old.branchTarget,retryAction=old.branchAction
+       T(oldTurns=>oldTurns.map((turn,i)=>i===index?clearedRetryTurn(old):turn))
+       resetForRun()
+       const run=createActiveRun(active||0,index,'text',{
+         branchRequest:{targetMessageId:target,action:retryAction,content:old.branchContent},
+         canvas:canvasSnapshot(),
+       })
+       activeRunRef.current=run;setStep(0);C(FORMAL_COUNT)
+       void startFormalRun(run,old.q,formalDeps())
+       return
+     }
      if(action==='retry'&&!old.versions&&index===turns.length-1){
        const draft=input
-       sendFormal(q,false,true)
+       if(!old.userMessageId)sendFormal(q,false,true,index)
+       else sendFormal(q,false,true)
        I(draft)
        return
      }
      const target=old.userMessageId
      if(!target){F('当前消息尚未关联执行记录，请稍后重试');return}
      if(action==='edit'&&!q.trim())return
-     const oldCount=old.versions?.length??1
-     const newPosition=oldCount
      const newQuestion=action==='edit'?q.trim():old.q
-     const canvas=canvasSnapshot()
-     const nextTurn:Turn={q:newQuestion,a:'',steps:[],versions:Array.from({length:oldCount+1},()=>undefined),position:newPosition,turnId:old.turnId??target}
-     T(oldTurns=>[...oldTurns.slice(0,index),nextTurn])
-     readSource(0);setCitationReader(null);setVoice(false);setVoiceNotice('');updateSource('text');P(0);D('');Q('');F('')
+     T(oldTurns=>[...oldTurns.slice(0,index),branchVersionTurn(old,q,action,target)])
+     resetForRun()
      const run=createActiveRun(active||0,index,'text',{
        branchRequest:{
          targetMessageId:target,
          action:action==='edit'?'edit':action==='retry'?'retry':'regenerate',
          content:action==='edit'?q.trim():undefined,
        },
-       canvas,
+       canvas:canvasSnapshot(),
      })
      activeRunRef.current=run
      setStep(0);C(FORMAL_COUNT)
@@ -204,21 +219,23 @@ function App(){
    if(run)run.controller.abort()
    C(-1)
  }
- function sendFormal(raw:string,reset=false,writeGuard=false){
+ function sendFormal(raw:string,reset=false,writeGuard=false,retryIndex?:number){
    if(running)return
-   const messageSource:MessageSource=reset?'text':sourceRef.current
+   const inPlace=retryIndex!==undefined
+   const messageSource=reset?'text':sourceRef.current
    updateSource(sourceAfterSend());setVoiceNotice('')
-   let entryKey=reset?0:(active||0)
+   let entryKey=reset&&!inPlace?0:(active||0)
    if(!entryKey){
      entryKey=++sequence.current
      setActive(entryKey)
      Y(old=>[{key:entryKey,title:'新对话',group:'今天',q:raw,updatedAt:new Date().toISOString()},...old])
    }
-   const freshConversation=reset||entryKey!==active
-   const turnIndex=freshConversation?0:turns.length
-   T(old=>freshConversation?[{q:raw,a:'',steps:[]}]:[...old,{q:raw,a:'',steps:[]}])
-   setScene(0);setVoice(false);readSource(0);setCitationReader(null)
-   P(0);D('');Q('');I('');F('')
+   const freshConversation=!inPlace&&(reset||entryKey!==active)
+   const turnIndex=inPlace?retryIndex:(freshConversation?0:turns.length)
+   if(inPlace){
+     T(old=>old.map((turn,i)=>i===retryIndex?inPlaceRetryTurn(turn,raw):turn))
+   }else T(old=>freshConversation?[{q:raw,a:'',steps:[]}]:[...old,{q:raw,a:'',steps:[]}])
+   setScene(0);resetForRun();I('')
    const run=createActiveRun(entryKey,turnIndex,messageSource,{canvas:canvasSnapshot(),writeGuard})
    activeRunRef.current=run
    setStep(0)
@@ -385,19 +402,7 @@ function App(){
    <button className="send" aria-label={running?'停止生成':'发送消息'} disabled={!running&&!input.trim()} onClick={()=>running?stop():send(input)}>{running?<Square size={15} fill="white"/>:<ArrowUp/>}</button>
   </div></>}
   {!voice&&voiceNotice&&<div className="voiceStatus" role="status">{voiceNotice}</div>}</div>
- const intro=<div className="intro B">
- <div className="introText">
- <small><span className="miniLine"/> RAILMIND　/　出行工作台</small>
- <h1>你的下一站，<br/>在哪里<span>？</span></h1>
- <p>从一句话开始，规划一趟铁路旅行。</p>
- {composer}
- <div className="suggestions">{suggestions.map((q,i)=>{
-   const Icon=[MapPinned,Tickets,BookOpen][i]
-   return <button key={q} onClick={()=>{if(formal)updateSource('text');fill(q)}}><Icon/>{q}<ArrowUpRight/></button>
- })}</div>
- </div>
- <Inspiration editing={!!input||voice||!!dialog} onPlan={q=>send(q,true)}/>
- </div>
+ const intro=<HomeIntro composer={composer} formal={formal} input={input} voice={voice} dialog={dialog} fill={fill} send={send} updateSource={updateSource} suggestions={suggestions}/>
  // 已验收的对话演示文件保留原画布快照。正式入口只在等待查询期间使用进度占位。
  const panel=<aside className="canvas" style={{width:width+'%'}}>
  <div className="grip" onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))W(Math.max(42,Math.min(61,(innerWidth-e.clientX)/(innerWidth-72)*100)))}}/>

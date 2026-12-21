@@ -4,9 +4,10 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal, cast
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from app.api.conversation_errors import conversation_http_error
 from app.conversation import service as conversation_service
 from app.conversation.dto import ConversationDetail, ConversationRecord, MessageRecord
 from app.conversation.errors import (
@@ -147,21 +148,6 @@ def _database(request: Request) -> Database:
     return cast(Database, request.app.state.database)
 
 
-def _map_domain_error(error: Exception) -> HTTPException:
-    if isinstance(error, ConversationNotFound):
-        return HTTPException(status_code=404, detail="会话不存在或已被删除")
-    if isinstance(error, MessageNotFound):
-        return HTTPException(status_code=404, detail="消息不存在或不属于当前会话")
-    if isinstance(error, ClientMessageConflict):
-        return HTTPException(
-            status_code=409,
-            detail="同一客户端消息 ID 已用于不同内容，请更换消息 ID 后重试",
-        )
-    if isinstance(error, ConversationValidationError):
-        return HTTPException(status_code=422, detail=str(error))
-    return HTTPException(status_code=500, detail="服务内部错误，请稍后重试")
-
-
 @router.get(
     "/conversations",
     response_model=ConversationListResponse,
@@ -192,7 +178,7 @@ def create_conversation(
             conversation = conversation_service.create_conversation(session, title=title)
             return _conversation_payload(conversation)
     except ConversationValidationError as error:
-        raise _map_domain_error(error) from error
+        raise conversation_http_error(error) from error
 
 
 @router.get(
@@ -207,7 +193,7 @@ def get_conversation(request: Request, conversation_id: uuid.UUID) -> Conversati
             detail = conversation_service.get_conversation_detail(session, conversation_id)
             return _detail_payload(detail)
     except ConversationNotFound as error:
-        raise _map_domain_error(error) from error
+        raise conversation_http_error(error) from error
 
 
 @router.patch(
@@ -226,7 +212,7 @@ def rename_conversation(
             )
             return _conversation_payload(conversation)
     except (ConversationNotFound, ConversationValidationError) as error:
-        raise _map_domain_error(error) from error
+        raise conversation_http_error(error) from error
 
 
 @router.delete("/conversations/{conversation_id}", status_code=204, summary="删除会话")
@@ -236,7 +222,7 @@ def delete_conversation(request: Request, conversation_id: uuid.UUID) -> Respons
         with database.session() as session:
             conversation_service.delete_conversation(session, conversation_id)
     except ConversationNotFound as error:
-        raise _map_domain_error(error) from error
+        raise conversation_http_error(error) from error
     return Response(status_code=204)
 
 
@@ -252,7 +238,7 @@ def list_messages(request: Request, conversation_id: uuid.UUID) -> MessageListRe
             messages = conversation_service.list_messages(session, conversation_id)
             return MessageListResponse(items=[_message_payload(message) for message in messages])
     except ConversationNotFound as error:
-        raise _map_domain_error(error) from error
+        raise conversation_http_error(error) from error
 
 
 @router.post(
@@ -280,7 +266,7 @@ async def submit_message(
         ClientMessageConflict,
         ConversationValidationError,
     ) as error:
-        raise _map_domain_error(error) from error
+        raise conversation_http_error(error) from error
     response = MessageSubmitResponse(
         message_id=submission.message.id,
         run_id=submission.run.id,
@@ -322,4 +308,4 @@ def update_message_feedback(
         MessageNotFound,
         ConversationValidationError,
     ) as error:
-        raise _map_domain_error(error) from error
+        raise conversation_http_error(error) from error

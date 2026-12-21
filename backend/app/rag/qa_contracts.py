@@ -14,6 +14,7 @@ from app.rag.tool_schemas import (
 )
 
 OFFICIAL_LOOKUP_URL = "https://www.12306.cn/"
+MAX_PROVIDED_EVIDENCE = 7
 
 KnowledgeQaStatus = Literal[
     "ANSWERED",
@@ -141,6 +142,7 @@ class KnowledgeQaContext:
 
 
 __all__ = [
+    "MAX_PROVIDED_EVIDENCE",
     "CitationExistenceCheck",
     "ConclusionSupportCheck",
     "KnowledgeAnswerResult",

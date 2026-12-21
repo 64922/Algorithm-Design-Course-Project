@@ -17,7 +17,7 @@ from app.agent.execution_store import (
     TaskExecutionRecord,
     list_tool_executions,
 )
-from app.agent.knowledge_stage import provided_from_rendered
+from app.agent.knowledge_stage import provided_from_knowledge_items
 from app.agent.manager_lifecycle import (
     cancel_run,
     shutdown_runs,
@@ -45,6 +45,7 @@ from app.conversation.context_builder import render_context_sections
 from app.database.session import Database
 from app.nlp.schemas import ParseResult
 from app.nlp.service import SemanticService
+from app.rag.qa_contracts import MAX_PROVIDED_EVIDENCE
 from app.rag.qa_prompt import render_knowledge_instruction
 
 logger = logging.getLogger("railmind")
@@ -294,7 +295,11 @@ class RunManager:
                                 if qa_context is not None
                                 else ""
                             ),
-                            max_knowledge_items=7 if qa_context is not None else None,
+                            max_knowledge_items=(
+                                MAX_PROVIDED_EVIDENCE
+                                if qa_context is not None
+                                else None
+                            ),
                         )
                         if bundle.summary_updated:
                             summary_update = bundle.summary
@@ -318,13 +323,15 @@ class RunManager:
                         ]
                         strict_context = (
                             qa_context
-                            if is_pure_knowledge_turn(semantic_result, qa_context)
+                            if is_pure_knowledge_turn(
+                                qa_context,
+                                knowledge_only=tool_stage.knowledge_only,
+                            )
                             else None
                         )
                         provided = (
-                            provided_from_rendered(
-                                strict_context,
-                                bundle.sections.get("KNOWLEDGE", ""),
+                            provided_from_knowledge_items(
+                                bundle.knowledge_items, strict_context
                             )
                             if strict_context is not None
                             else []
@@ -368,7 +375,12 @@ class RunManager:
 
             if cancelled:
                 await finish_cancelled(
-                    self, run_id, content, token_usage, semantic_result=semantic_result
+                    self,
+                    run_id,
+                    content,
+                    token_usage,
+                    semantic_result=semantic_result,
+                    citations=citations if strict_content is not None else None,
                 )
             elif failure is not None:
                 logger.warning(

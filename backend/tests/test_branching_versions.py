@@ -176,6 +176,7 @@ def test_edit_regenerate_versions_keep_followups_canvas_and_branch_context(
         )
         assert len(model.calls) == model_calls_before
         detail_after = client.get(f"/api/conversations/{conversation_id}").json()
+        assert detail_after["state"]["revision"] == detail_before["state"]["revision"]
         assert detail_after["state"]["slots"] == detail_before["state"]["slots"]
         assert detail_after["state"]["result_refs"] == detail_before["state"]["result_refs"]
         assert detail_after["state"]["summary"] == detail_before["state"]["summary"]

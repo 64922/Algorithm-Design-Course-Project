@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import json
 from collections.abc import Sequence
 
 from pydantic import ValidationError
@@ -173,35 +172,28 @@ def sanitize_knowledge_outcomes(
     return tuple(sanitized)
 
 
-def provided_from_rendered(
+def provided_from_knowledge_items(
+    knowledge_items: Sequence[KnowledgeEvidence],
     qa_context: KnowledgeQaContext,
-    knowledge_section: str,
 ) -> list[ProvidedEvidence]:
     by_id = {
         item.evidence_id: item
         for item in provided_from_evidence(qa_context.trusted_evidence)
     }
-    first_line = knowledge_section.strip().splitlines()[0] if knowledge_section.strip() else ""
-    try:
-        payload = json.loads(first_line)
-    except (ValueError, TypeError):
-        return []
-    if not isinstance(payload, list):
-        return []
     provided: list[ProvidedEvidence] = []
-    for item in payload:
-        if not isinstance(item, dict):
-            continue
-        evidence_id = item.get("evidence_id")
-        if isinstance(evidence_id, str) and evidence_id in by_id:
+    seen: set[str] = set()
+    for item in knowledge_items:
+        evidence_id = item.evidence_id
+        if evidence_id and evidence_id in by_id and evidence_id not in seen:
             provided.append(by_id[evidence_id])
+            seen.add(evidence_id)
     return provided
 
 
 __all__ = [
     "build_knowledge_qa_context",
     "policy_topic_from_parse",
-    "provided_from_rendered",
+    "provided_from_knowledge_items",
     "qa_knowledge_items",
     "resolution_for_turn",
     "sanitize_knowledge_outcomes",

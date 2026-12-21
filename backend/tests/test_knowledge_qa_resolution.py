@@ -55,6 +55,38 @@ def test_after_departure_refund_follow_up_supplies_abnormal_reason_condition() -
     assert "退票" in ordinary.resolved_query
 
 
+def test_negation_scope_keeps_true_refund_reason_and_requests_clarification() -> None:
+    history = [KnowledgeTurn(role="user", content="列车已经开了还能退票吗？")]
+    stopped = resolve_knowledge_query("不是晚点，是停运", history=history)
+    assert stopped.is_followup is True
+    assert stopped.topic == "REFUND"
+    assert stopped.subtopic == "AFTER_DEPARTURE"
+    assert stopped.conditions["refund_reason"] == "列车停运"
+    assert "停运" in stopped.resolved_query
+    assert "列车停运" in stopped.explanation[-1] or any(
+        "列车停运" in item for item in stopped.explanation
+    )
+
+    ordinary = resolve_knowledge_query(
+        "不是自然灾害，是我自己迟到", history=history
+    )
+    assert ordinary.is_followup is True
+    assert ordinary.conditions["refund_reason"] == "个人原因误车"
+    assert (
+        "自然灾害" not in ordinary.resolved_query
+        or "不是自然灾害" in ordinary.resolved_query
+    )
+
+    unknown = resolve_knowledge_query("不是晚点", history=history)
+    assert unknown.is_followup is True
+    assert unknown.topic == "REFUND"
+    assert unknown.subtopic == "AFTER_DEPARTURE"
+    assert "refund_reason" not in unknown.conditions
+    assert unknown.conditions.get("policy_topic") == "REFUND"
+    assert "开车后" in unknown.resolved_query
+    assert "不是晚点" in unknown.resolved_query
+
+
 def test_topic_change_clears_unrelated_old_conditions_and_explains() -> None:
     history = [
         KnowledgeTurn(role="user", content="学生优惠票怎么买？"),

@@ -1,11 +1,19 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 
-from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from fastapi import APIRouter, Request
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
+from app.api.conversation_errors import conversation_http_error
 from app.conversation import branch_service
 from app.conversation import service as conversation_service
 from app.conversation.branching import validate_canvas_snapshot
@@ -19,6 +27,16 @@ from app.conversation.errors import (
 from app.database.session import Database
 
 router = APIRouter(tags=["branching"])
+
+
+def _validated_canvas(value: dict[str, Any] | None) -> dict[str, Any] | None:
+    try:
+        return validate_canvas_snapshot(value)
+    except ValueError as error:
+        raise ValueError(str(error)) from error
+
+
+CanvasSnapshot = Annotated[dict[str, Any] | None, AfterValidator(_validated_canvas)]
 
 
 class BranchTurnResponse(BaseModel):
@@ -48,15 +66,7 @@ class BranchSelectRequest(BaseModel):
 
     turn_id: uuid.UUID
     version_position: int = Field(ge=0)
-    canvas: dict[str, Any] | None = None
-
-    @field_validator("canvas")
-    @classmethod
-    def _validate_canvas(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
-        try:
-            return validate_canvas_snapshot(value)
-        except ValueError as error:
-            raise ValueError(str(error)) from error
+    canvas: CanvasSnapshot = None
 
 
 class VersionCreateRequest(BaseModel):
@@ -66,20 +76,12 @@ class VersionCreateRequest(BaseModel):
     action: Literal["EDIT", "REGENERATE", "RETRY"]
     content: str | None = None
     source: Literal["text", "voice"]
-    canvas: dict[str, Any] | None = None
+    canvas: CanvasSnapshot = None
 
     @field_validator("client_message_id")
     @classmethod
     def _validate_client_message_id(cls, value: str) -> str:
         return conversation_service.validate_client_message_id(value)
-
-    @field_validator("canvas")
-    @classmethod
-    def _validate_canvas(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
-        try:
-            return validate_canvas_snapshot(value)
-        except ValueError as error:
-            raise ValueError(str(error)) from error
 
     @model_validator(mode="after")
     def _validate_content(self) -> VersionCreateRequest:
@@ -103,16 +105,6 @@ class VersionSubmitResponse(BaseModel):
 
 def _database(request: Request) -> Database:
     return cast(Database, request.app.state.database)
-
-
-def _map_error(error: Exception) -> HTTPException:
-    if isinstance(error, (ConversationNotFound, MessageNotFound)):
-        return HTTPException(status_code=404, detail=str(error))
-    if isinstance(error, (BranchConflict, ClientMessageConflict)):
-        return HTTPException(status_code=409, detail=str(error))
-    if isinstance(error, ConversationValidationError):
-        return HTTPException(status_code=422, detail=str(error))
-    return HTTPException(status_code=500, detail="服务内部错误，请稍后重试")
 
 
 def _view_payload(items: list[branch_service.BranchTurnView]) -> BranchViewResponse:
@@ -154,7 +146,7 @@ def get_conversation_branches(
             items = branch_service.get_branch_view(session, conversation_id)
             return _view_payload(items)
     except (ConversationNotFound, ConversationValidationError) as error:
-        raise _map_error(error) from error
+        raise conversation_http_error(error) from error
 
 
 @router.post(
@@ -177,7 +169,7 @@ def select_conversation_branch(
             )
             return _view_payload(items)
     except (ConversationNotFound, BranchConflict, ConversationValidationError) as error:
-        raise _map_error(error) from error
+        raise conversation_http_error(error) from error
 
 
 @router.post(
@@ -211,7 +203,7 @@ async def submit_message_version(
         ClientMessageConflict,
         ConversationValidationError,
     ) as error:
-        raise _map_error(error) from error
+        raise conversation_http_error(error) from error
     response = VersionSubmitResponse(
         message_id=submission.message.id,
         run_id=submission.run.id,

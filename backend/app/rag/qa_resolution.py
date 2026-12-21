@@ -18,6 +18,7 @@ from app.rag.qa_resolution_rules import (
     _clean_current,
     _detect_topic,
     _extract_refund_reason,
+    _mentions_refund_reason,
     _negation_terms,
     _normalize_standalone,
     _normalize_time_phrase,
@@ -53,6 +54,7 @@ def _resolve_one(
         prior = None
 
     reason = _extract_refund_reason(original)
+    reason_mentioned = _mentions_refund_reason(original)
     ellipsis = bool(_ELLIPSIS_RE.search(original)) or bool(
         re.match(r"^(?:那|那么|还有)", original)
     )
@@ -68,7 +70,7 @@ def _resolve_one(
         and prior.topic == "REFUND"
         and prior.subtopic == "AFTER_DEPARTURE"
     )
-    reason_follow_up = bool(prior_after_departure and reason is not None)
+    reason_follow_up = bool(prior_after_departure and reason_mentioned)
     time_follow_up = bool(
         prior is not None
         and prior.topic in {"REFUND", "CHANGE"}
@@ -123,6 +125,10 @@ def _resolve_one(
             else:
                 resolved = "车票发站开车后哪些情况不办理退票"
             explanation.append(f"结合上一问补充个案条件：{canonical}")
+        elif topic == "REFUND" and reason_mentioned:
+            clean_negation = _clean_current(original)
+            resolved = f"{prior.resolved_query} {clean_negation}".strip()
+            explanation.append("用户否定了部分异常原因但尚未说明具体情形，继续核对开车后退票条件")
         elif topic == "REFUND" and re.search(
             r"提前\s*[零一二两三四五六七八九十\d]+\s*(?:天|日)", original
         ):

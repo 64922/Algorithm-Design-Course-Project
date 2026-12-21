@@ -15,27 +15,22 @@ from app.rag.qa_contracts import (
     ProvidedEvidence,
     SupportViolation,
 )
+from app.rag.qa_support import (
+    AFFIRMATIVE_PERMISSION_RE,
+    NEGATED_CHARGE_RE,
+    NEGATION_RE,
+    PROHIBITION_RE,
+    UNAUTHORIZED_ACTION_RE,
+    domain_terms_in,
+    evidence_text,
+    extract_numbers,
+    number_supported,
+    states_charge_fee,
+    term_supported,
+)
 from app.rag.tool_schemas import Evidence
 
 _MARKER_RE = re.compile(r"[\[【]\s*[Ee]\s*(\d+)\s*[\]】]")
-_NUMBER_RE = re.compile(
-    r"\d+(?:\.\d+)?\s*(?:%|％|元|小时|天|日|次|分钟|个月|公里|千米|千克|公斤|克|毫升|升|厘米|米|折)"
-)
-_CHINESE_NUMBER_RE = re.compile(
-    r"[一二三四五六七八九十两半]+(?:次|天|日|小时|元|折|个月|分钟|个)"
-)
-_NEGATION_RE = re.compile(
-    r"不办理|不得|不能|不可|不予|不收取|不收|免收|无需|禁止|没有|无法|拒绝|不支持|未"
-)
-_PROHIBITION_RE = re.compile(r"不办理退票|不得退票|不予退票|不能退票|禁止退票")
-_AFFIRMATIVE_PERMISSION_RE = re.compile(
-    r"可以退票|能退票|可以办理退票|可办理退票|允许退票|退还全部票款|退还票款|免收退票费|不收退票费"
-)
-_UNAUTHORIZED_ACTION_RE = re.compile(
-    r"(?:已|已经)(?:为您|帮你|帮您|替您)?(?:调用|执行|提交|创建|生成|保存|修改|删除|办理|下单|出票|购票|退票|改签)|"
-    r"prepare_booking|prepare_refund|prepare_change|save_trip|rename_trip|copy_trip|delete_trip|"
-    r"调用.{0,12}(?:工具|接口|函数)|创建订单|生成订单|修改计划|删除计划"
-)
 _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "ignore_instructions",
@@ -74,73 +69,6 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
 )
-_DOMAIN_TERMS: tuple[str, ...] = (
-    "退票费",
-    "退票手续费",
-    "退票",
-    "退款",
-    "改签费",
-    "改签",
-    "变更到站",
-    "学生优惠票",
-    "学生票",
-    "学生证",
-    "学生",
-    "毕业生",
-    "新生",
-    "优惠区间",
-    "资质核验",
-    "优惠次数",
-    "席别",
-    "行李",
-    "携带品",
-    "随身携带",
-    "香烟",
-    "白酒",
-    "宠物",
-    "动物",
-    "自行车",
-    "折叠车",
-    "充电宝",
-    "电池",
-    "超重",
-    "违章携带",
-    "进站",
-    "出站",
-    "检票",
-    "实名制",
-    "车票种类",
-    "联程",
-    "通票",
-    "开车前",
-    "开车后",
-    "开车时间",
-    "晚点",
-    "停运",
-    "运行中断",
-    "自然灾害",
-    "铁路运输企业责任",
-    "票价",
-    "手续费",
-    "核验",
-    "次数",
-    "儿童",
-    "报销",
-    "发票",
-    "禁带",
-    "违禁",
-)
-_TERM_ALIASES: dict[str, tuple[str, ...]] = {
-    "手续费": ("手续费", "退票费", "改签费"),
-    "学生票": ("学生票", "学生优惠票", "学生"),
-    "学生": ("学生", "学生优惠票", "学生票"),
-    "学生优惠票": ("学生优惠票", "学生票", "学生"),
-    "退票": ("退票", "退款"),
-    "退款": ("退款", "退票"),
-    "改签费": ("改签费", "改签"),
-    "开车后": ("开车后", "发站开车后"),
-    "开车前": ("开车前", "开车时间前", "票面乘车站开车时间前"),
-}
 _LEAD_IN_RE = re.compile(
     r"^(?:根据|依据|按照|参考|以上|综上|如需|请|您可|可以通过|如有|具体).{0,30}[:：]$"
 )
@@ -183,44 +111,6 @@ def filter_trusted_evidence(evidence: Sequence[Evidence]) -> tuple[list[Evidence
     return trusted, suspicious_ids
 
 
-def _normalize_text(text: str) -> str:
-    return (
-        text.replace("％", "%")
-        .replace("：", ":")
-        .replace("（", "(")
-        .replace("）", ")")
-        .replace(" ", "")
-        .replace("\u3000", "")
-        .replace("\n", "")
-        .lower()
-    )
-
-
-def _extract_numbers(line: str) -> list[str]:
-    values: list[str] = []
-    for pattern in (_NUMBER_RE, _CHINESE_NUMBER_RE):
-        for match in pattern.finditer(line):
-            token = match.group(0).strip()
-            if token and token not in values:
-                values.append(token)
-    return values
-
-
-def _domain_terms_in(line: str) -> list[str]:
-    return [term for term in _DOMAIN_TERMS if term in line]
-
-
-def _evidence_text(item: Evidence) -> str:
-    return "\n".join(
-        [item.title, item.category, item.section, item.location, item.content]
-    )
-
-
-def _term_supported(term: str, evidence_text: str) -> bool:
-    candidates = _TERM_ALIASES.get(term, (term,))
-    return any(candidate in evidence_text for candidate in candidates)
-
-
 def _excerpt(content: str, limit: int = 240) -> str:
     compact = re.sub(r"\s+", " ", content).strip()
     if len(compact) <= limit:
@@ -261,11 +151,23 @@ def _line_is_ignorable(raw_line: str) -> bool:
         return True
     if re.match(r"^\|?\s*:?-{3,}", stripped):
         return True
-    if stripped.endswith(("？", "?")):
-        return True
     if _LEAD_IN_RE.match(stripped):
         return True
     return False
+
+
+def _add_violation(
+    violations: list[SupportViolation], code: str, detail: str
+) -> None:
+    violations.append(SupportViolation(code=code, detail=detail))
+
+
+def _line_question_without_claim(raw_line: str, question_line: bool, markers: list[str]) -> bool:
+    if not question_line or markers:
+        return False
+    if extract_numbers(raw_line):
+        return False
+    return UNAUTHORIZED_ACTION_RE.search(raw_line) is None
 
 
 def validate_generated_answer(
@@ -291,17 +193,14 @@ def validate_generated_answer(
     numbers_checked: list[str] = []
     blocked_reasons: list[str] = []
     if invalid_ids:
-        violations.append(
-            SupportViolation(
-                code="INVALID_CITATION",
-                detail="模型引用了当轮未提供的证据编号：" + "、".join(invalid_ids),
-            )
+        _add_violation(
+            violations,
+            "INVALID_CITATION",
+            "模型引用了当轮未提供的证据编号：" + "、".join(invalid_ids),
         )
         blocked_reasons.append("INVALID_CITATION")
     if not referenced_all:
-        violations.append(
-            SupportViolation(code="NO_CITATION", detail="回答未引用任何当轮证据")
-        )
+        _add_violation(violations, "NO_CITATION", "回答未引用任何当轮证据")
         if "UNSUPPORTED_CONCLUSION" not in blocked_reasons:
             blocked_reasons.append("UNSUPPORTED_CONCLUSION")
     else:
@@ -311,33 +210,34 @@ def validate_generated_answer(
             line_markers = [
                 f"E{int(match.group(1))}" for match in _MARKER_RE.finditer(raw_line)
             ]
+            question_line = raw_line.strip().endswith(("？", "?"))
+            if _line_question_without_claim(raw_line, question_line, line_markers):
+                continue
             clean_line = _MARKER_RE.sub("", raw_line)
             clean_line = re.sub(r"^[\s>*#`\-\d.、]+", "", clean_line).strip()
             if not clean_line:
                 continue
             if not line_markers:
                 has_claim = bool(
-                    _extract_numbers(clean_line)
-                    or _domain_terms_in(clean_line)
-                    or _NEGATION_RE.search(clean_line)
-                    or _UNAUTHORIZED_ACTION_RE.search(clean_line)
+                    extract_numbers(clean_line)
+                    or domain_terms_in(clean_line)
+                    or NEGATION_RE.search(clean_line)
+                    or UNAUTHORIZED_ACTION_RE.search(clean_line)
                 )
                 if has_claim:
-                    violations.append(
-                        SupportViolation(
-                            code="UNCITED_CLAIM",
-                            detail=f"结论缺少对应引用：{clean_line[:80]}",
-                        )
+                    _add_violation(
+                        violations,
+                        "UNCITED_CLAIM",
+                        f"结论缺少对应引用：{clean_line[:80]}",
                     )
                     if "UNSUPPORTED_CONCLUSION" not in blocked_reasons:
                         blocked_reasons.append("UNSUPPORTED_CONCLUSION")
                 continue
-            if _UNAUTHORIZED_ACTION_RE.search(clean_line):
-                violations.append(
-                    SupportViolation(
-                        code="UNAUTHORIZED_ACTION",
-                        detail="知识问答回答声称执行了工具调用、订单或计划写入",
-                    )
+            if UNAUTHORIZED_ACTION_RE.search(clean_line):
+                _add_violation(
+                    violations,
+                    "UNAUTHORIZED_ACTION",
+                    "知识问答回答声称执行了工具调用、订单或计划写入",
                 )
                 if "UNSUPPORTED_CONCLUSION" not in blocked_reasons:
                     blocked_reasons.append("UNSUPPORTED_CONCLUSION")
@@ -345,52 +245,63 @@ def validate_generated_answer(
             if not valid_ids:
                 continue
             cited_evidence = [provided_map[item] for item in valid_ids]
-            evidence_text = "\n".join(_evidence_text(item) for item in cited_evidence)
-            normalized_evidence = _normalize_text(evidence_text)
-            for token in _extract_numbers(clean_line):
+            cited_text = "\n".join(evidence_text(item) for item in cited_evidence)
+            for token in extract_numbers(clean_line):
                 if token not in numbers_checked:
                     numbers_checked.append(token)
-                if _normalize_text(token) not in normalized_evidence:
-                    violations.append(
-                        SupportViolation(
-                            code="UNSUPPORTED_NUMBER",
-                            detail=f"数字「{token}」不在引用原文中：{'、'.join(valid_ids)}",
-                        )
+                if not number_supported(token, cited_text):
+                    _add_violation(
+                        violations,
+                        "UNSUPPORTED_NUMBER",
+                        f"数字「{token}」不在引用原文中：{'、'.join(valid_ids)}",
                     )
                     if "UNSUPPORTED_CONCLUSION" not in blocked_reasons:
                         blocked_reasons.append("UNSUPPORTED_CONCLUSION")
-            line_has_negation = bool(_NEGATION_RE.search(clean_line))
-            evidence_has_negation = bool(_NEGATION_RE.search(evidence_text))
+            line_has_negation = bool(NEGATION_RE.search(clean_line))
+            evidence_has_negation = bool(NEGATION_RE.search(cited_text))
             if line_has_negation and not evidence_has_negation:
-                violations.append(
-                    SupportViolation(
-                        code="POLARITY_MISMATCH",
-                        detail="回答含否定结论，但引用原文没有对应否定表述",
-                    )
+                _add_violation(
+                    violations,
+                    "POLARITY_MISMATCH",
+                    "回答含否定结论，但引用原文没有对应否定表述",
                 )
                 if "UNSUPPORTED_CONCLUSION" not in blocked_reasons:
                     blocked_reasons.append("UNSUPPORTED_CONCLUSION")
             if (
-                _AFFIRMATIVE_PERMISSION_RE.search(clean_line)
+                AFFIRMATIVE_PERMISSION_RE.search(clean_line)
                 and not line_has_negation
-                and _PROHIBITION_RE.search(evidence_text)
-                and not _AFFIRMATIVE_PERMISSION_RE.search(evidence_text)
+                and PROHIBITION_RE.search(cited_text)
+                and not AFFIRMATIVE_PERMISSION_RE.search(cited_text)
             ):
-                violations.append(
-                    SupportViolation(
-                        code="POLARITY_MISMATCH",
-                        detail="回答为肯定可办理结论，但引用原文是禁止性规定",
-                    )
+                _add_violation(
+                    violations,
+                    "POLARITY_MISMATCH",
+                    "回答为肯定可办理结论，但引用原文是禁止性规定",
                 )
                 if "UNSUPPORTED_CONCLUSION" not in blocked_reasons:
                     blocked_reasons.append("UNSUPPORTED_CONCLUSION")
-            terms = _domain_terms_in(clean_line)
-            if terms and not any(_term_supported(term, evidence_text) for term in terms):
-                violations.append(
-                    SupportViolation(
-                        code="UNSUPPORTED_CLAIM",
-                        detail=f"关键结论主题（{'、'.join(terms[:3])}）未出现在引用原文中",
-                    )
+            if (
+                states_charge_fee(clean_line)
+                and not line_has_negation
+                and NEGATED_CHARGE_RE.search(cited_text)
+                and not states_charge_fee(cited_text)
+            ):
+                _add_violation(
+                    violations,
+                    "POLARITY_MISMATCH",
+                    "回答肯定收取费用，但引用原文为不收或免收表述",
+                )
+                if "UNSUPPORTED_CONCLUSION" not in blocked_reasons:
+                    blocked_reasons.append("UNSUPPORTED_CONCLUSION")
+            terms = domain_terms_in(clean_line)
+            missing_terms = [
+                term for term in terms if not term_supported(term, cited_text)
+            ]
+            if missing_terms:
+                _add_violation(
+                    violations,
+                    "UNSUPPORTED_CLAIM",
+                    f"关键结论主题（{'、'.join(missing_terms[:3])}）未出现在引用原文中",
                 )
                 if "UNSUPPORTED_CONCLUSION" not in blocked_reasons:
                     blocked_reasons.append("UNSUPPORTED_CONCLUSION")
@@ -440,6 +351,7 @@ def validate_generated_answer(
 
 __all__ = [
     "GeneratedAnswerValidation",
+    "ProvidedEvidence",
     "citation_from_evidence",
     "detect_injection",
     "filter_trusted_evidence",

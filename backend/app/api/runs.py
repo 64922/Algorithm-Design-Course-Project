@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime
@@ -89,18 +90,19 @@ def parse_last_event_id(header: str | None, run_id: uuid.UUID) -> int | None:
     raw = header.strip()
     if not raw:
         return 0
-    parts = raw.split(":")
-    if parts[0] == str(run_id):
-        if len(parts) not in {2, 3}:
-            return None
-        if not parts[1].isdigit():
-            return None
-        if len(parts) == 3 and parts[2] != "resync":
-            return None
-        return int(parts[1])
-    if raw.isdigit():
-        return int(raw)
-    return None
+    prefix = f"{run_id}:"
+    if not raw.startswith(prefix):
+        return None
+    parts = raw[len(prefix) :].split(":")
+    if len(parts) == 1:
+        sequence_part = parts[0]
+    elif len(parts) == 2 and parts[1] == "resync":
+        sequence_part = parts[0]
+    else:
+        return None
+    if not re.fullmatch(r"[0-9]{1,20}", sequence_part):
+        return None
+    return int(sequence_part)
 
 
 def format_sse(event: RunEvent) -> str:

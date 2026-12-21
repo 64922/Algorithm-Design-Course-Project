@@ -10,14 +10,20 @@ import {
 } from './conversations'
 import type {Turn} from './demo'
 import {
+  finalizeRunTurn,
+  handleRunEvent,
+  terminalRunStatus,
+  updateTurnAt,
+} from './formalRunEvents'
+import {
   cancelRun,
-  extractRunError,
   getRun,
   runErrorInfo,
   streamRunEvents,
-  type RunEvent,
   type RunSnapshot,
 } from './runs'
+
+export {finalizeRunTurn, handleRunEvent} from './formalRunEvents'
 
 export type BranchRequest = {
   targetMessageId: string
@@ -75,10 +81,6 @@ export type FormalRunDeps = {
   fetchImpl?: FetchLike
 }
 
-function terminalRunStatus(status: string): boolean {
-  return status === 'COMPLETED' || status === 'CANCELLED' || status === 'FAILED'
-}
-
 export function createActiveRun(
   entryKey: number,
   turnIndex: number,
@@ -112,21 +114,15 @@ function versionPlaceholders(count: number): Turn['versions'] {
   return Array.from({length: count}, () => undefined)
 }
 
-function updateTurnAt(
-  run: ActiveRun,
-  update: (turn: Turn) => Turn,
-  deps: FormalRunDeps,
-): void {
-  const index = run.turnIndex
-  deps.setTurns(old => old.map((turn, i) => (i === index ? update(turn) : turn)))
-}
-
 async function reconcilePersistedText(
   run: ActiveRun,
   deps: FormalRunDeps,
   assistantId?: string,
 ): Promise<void> {
   if (!assistantId) return
+  run.assistantMessageId = assistantId
+  if (deps.activeKey() !== run.entryKey) return
+  updateTurnAt(run, turn => ({...turn, assistantMessageId: assistantId}), deps)
   try {
     const messages = await deps.loadMessages(run.entryKey)
     const message = messages.find(item => item.id === assistantId)
@@ -139,6 +135,7 @@ async function reconcilePersistedText(
       turn => ({
         ...turn,
         a: message.content,
+        assistantMessageId: assistantId,
         ...(citations.length ? {citations} : {}),
       }),
       deps,
@@ -148,124 +145,16 @@ async function reconcilePersistedText(
   }
 }
 
-export function finalizeRunTurn(
-  run: ActiveRun,
-  kind: 'completed' | 'cancelled' | 'failed',
-  deps: FormalRunDeps,
-  error?: {title: string; message: string},
-): void {
-  if (run.terminal) return
-  run.terminal = true
-  if (deps.getCurrent() === run) deps.setCurrent(null)
-  const elapsed = (performance.now() - run.startedAt) / 1000
-  updateTurnAt(
-    run,
-    turn => ({
-      ...turn,
-      a: turn.a || run.text,
-      pendingReply: false,
-      assistantMessageId: run.assistantMessageId ?? turn.assistantMessageId,
-      ...(run.citations?.length ? {citations: run.citations} : {}),
-      stopped: kind === 'cancelled' ? true : undefined,
-      error: kind === 'failed' ? error : undefined,
-      finished: kind === 'completed' ? turn.steps.length : 0,
-      elapsed: Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : undefined,
-    }),
-    deps,
-  )
-  deps.endRun()
-}
-
 function finalizeFromSnapshot(
   run: ActiveRun,
   snapshot: RunSnapshot,
   deps: FormalRunDeps,
 ): void {
+  if (snapshot.assistantMessageId) run.assistantMessageId = snapshot.assistantMessageId
   if (snapshot.status === 'COMPLETED') finalizeRunTurn(run, 'completed', deps)
   else if (snapshot.status === 'CANCELLED') finalizeRunTurn(run, 'cancelled', deps)
   else {
     const info = runErrorInfo(snapshot.errorCode)
-    finalizeRunTurn(run, 'failed', deps, {title: info.title, message: info.message})
-  }
-}
-
-export function handleRunEvent(run: ActiveRun, event: RunEvent, deps: FormalRunDeps): void {
-  if (deps.getCurrent() !== run || run.terminal) return
-  const payload = event.payload
-  const messageId = typeof payload.message_id === 'string' ? payload.message_id : ''
-  const assistantId =
-    typeof payload.assistant_message_id === 'string' ? payload.assistant_message_id : ''
-  if (assistantId) run.assistantMessageId = assistantId
-  if (event.type === 'task.started') {
-    const taskId = typeof payload.task_id === 'string' ? payload.task_id : ''
-    const display =
-      typeof payload.display_text === 'string' && payload.display_text
-        ? payload.display_text
-        : '生成回复'
-    if (taskId && !run.tasks.has(taskId)) {
-      const index = run.tasks.size
-      run.tasks.set(taskId, index)
-      updateTurnAt(run, turn => ({...turn, steps: [...turn.steps, display]}), deps)
-      deps.setStep(index)
-    } else if (taskId) {
-      const index = run.tasks.get(taskId)
-      if (index !== undefined) deps.setStep(index)
-    }
-    return
-  }
-  if (
-    event.type === 'task.completed' ||
-    event.type === 'task.cancelled' ||
-    event.type === 'task.failed'
-  ) {
-    const taskId = typeof payload.task_id === 'string' ? payload.task_id : ''
-    const index = run.tasks.get(taskId)
-    if (index !== undefined) deps.setStep(index + 1)
-    return
-  }
-  if (event.type === 'message.delta') {
-    const text = typeof payload.text === 'string' ? payload.text : ''
-    if (messageId) run.assistantMessageId = messageId
-    if (!text) return
-    run.text += text
-    updateTurnAt(
-      run,
-      turn => ({
-        ...turn,
-        a: turn.a + text,
-        pendingReply: false,
-        assistantMessageId: messageId || turn.assistantMessageId,
-      }),
-      deps,
-    )
-    return
-  }
-  if (event.type === 'message.completed') {
-    if (messageId) run.assistantMessageId = messageId
-    const citations = parseCitationsSafe(payload.citations)
-    if (citations.length) run.citations = citations
-    updateTurnAt(
-      run,
-      turn => ({
-        ...turn,
-        pendingReply: false,
-        assistantMessageId: messageId || turn.assistantMessageId,
-        ...(citations.length ? {citations} : {}),
-      }),
-      deps,
-    )
-    return
-  }
-  if (event.type === 'run.completed') {
-    finalizeRunTurn(run, 'completed', deps)
-    return
-  }
-  if (event.type === 'run.cancelled') {
-    finalizeRunTurn(run, 'cancelled', deps)
-    return
-  }
-  if (event.type === 'run.failed') {
-    const info = extractRunError(payload)
     finalizeRunTurn(run, 'failed', deps, {title: info.title, message: info.message})
   }
 }
@@ -356,8 +245,10 @@ export async function followFormalRun(run: ActiveRun, deps: FormalRunDeps): Prom
         persisted = null
       }
       if (deps.getCurrent() !== run || run.terminal) return
-      if (persisted && snapshot.assistantMessageId) {
-        const message = persisted.find(item => item.id === snapshot.assistantMessageId)
+      if (snapshot.assistantMessageId) {
+        const assistantId = snapshot.assistantMessageId
+        run.assistantMessageId = assistantId
+        const message = persisted?.find(item => item.id === assistantId)
         if (message) {
           run.text = message.content
           const citations = parseCitationsSafe(message.citations)
@@ -367,8 +258,15 @@ export async function followFormalRun(run: ActiveRun, deps: FormalRunDeps): Prom
             turn => ({
               ...turn,
               a: message.content,
+              assistantMessageId: assistantId,
               ...(citations.length ? {citations} : {}),
             }),
+            deps,
+          )
+        } else {
+          updateTurnAt(
+            run,
+            turn => ({...turn, assistantMessageId: assistantId}),
             deps,
           )
         }
@@ -437,6 +335,9 @@ export async function startFormalRun(
                 turnId: submission.turnId,
                 position: submission.versionPosition,
                 versions: versionPlaceholders(submission.versionCount),
+                branchTarget: undefined,
+                branchAction: undefined,
+                branchContent: undefined,
               }
             : turn,
         ),

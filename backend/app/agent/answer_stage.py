@@ -11,7 +11,6 @@ from typing import Any
 from app.agent.errors import ErrorInfo
 from app.agent.model import ChatMessage, ChatModel, TokenUsage
 from app.agent.streaming import StreamOutcome, consume_answer_stream
-from app.nlp.schemas import ParseResult
 from app.rag.qa_contracts import (
     KnowledgeAnswerResult,
     KnowledgeQaContext,
@@ -19,7 +18,6 @@ from app.rag.qa_contracts import (
 )
 from app.rag.qa_service import finalize_knowledge_answer
 
-_PURE_KNOWLEDGE_INTENTS = frozenset({"QUERY_POLICY", "GENERAL_CHAT"})
 _DELTA_CHUNK_CHARS = 320
 
 
@@ -36,14 +34,13 @@ class AnswerStageResult:
 
 
 def is_pure_knowledge_turn(
-    parse_result: ParseResult | None, qa_context: KnowledgeQaContext | None
+    qa_context: KnowledgeQaContext | None, *, knowledge_only: bool
 ) -> bool:
-    if qa_context is None or parse_result is None:
-        return False
-    if not qa_context.resolution.is_knowledge:
-        return False
-    intents = {item.value for item in parse_result.business_intents}
-    return bool(intents) and intents <= _PURE_KNOWLEDGE_INTENTS
+    return bool(
+        knowledge_only
+        and qa_context is not None
+        and qa_context.resolution.is_knowledge
+    )
 
 
 def knowledge_snapshot(result: KnowledgeAnswerResult) -> dict[str, Any]:
@@ -104,33 +101,34 @@ async def run_answer_stage(
     def _suppressed(_text: str) -> None:
         return None
 
+    strict_outcome = StreamOutcome()
     await consume_answer_stream(
         model,
         messages,
         run_id=run_id,
         cancel_event=cancel_event,
         emit_delta=_suppressed,
-        outcome=outcome,
+        outcome=strict_outcome,
     )
-    if outcome.cancelled or outcome.failure is not None:
+    if strict_outcome.cancelled or strict_outcome.failure is not None:
         return AnswerStageResult(
-            accumulated=outcome.accumulated,
-            model_name=outcome.model_name,
-            usage=outcome.usage,
-            failure=outcome.failure,
-            cancelled=outcome.cancelled,
+            accumulated=[],
+            model_name=strict_outcome.model_name,
+            usage=strict_outcome.usage,
+            failure=strict_outcome.failure,
+            cancelled=strict_outcome.cancelled,
         )
-    raw_answer = "".join(outcome.accumulated)
+    raw_answer = "".join(strict_outcome.accumulated)
     result = finalize_knowledge_answer(raw_answer, strict_context, provided)
     if result.answer:
         for index in range(0, len(result.answer), _DELTA_CHUNK_CHARS):
             emit_delta(result.answer[index : index + _DELTA_CHUNK_CHARS])
     return AnswerStageResult(
-        accumulated=outcome.accumulated,
-        model_name=outcome.model_name,
-        usage=outcome.usage,
-        failure=outcome.failure,
-        cancelled=outcome.cancelled,
+        accumulated=[],
+        model_name=strict_outcome.model_name,
+        usage=strict_outcome.usage,
+        failure=None,
+        cancelled=False,
         final_content=result.answer,
         citations=[item.model_dump(mode="json") for item in result.citations],
         knowledge_snapshot=knowledge_snapshot(result),

@@ -40,13 +40,18 @@ def read_layout(session: Session, conversation_id: uuid.UUID) -> BranchLayout | 
 
 
 def write_layout(
-    session: Session, conversation_id: uuid.UUID, layout: BranchLayout
+    session: Session,
+    conversation_id: uuid.UUID,
+    layout: BranchLayout,
+    *,
+    bump_revision: bool = True,
 ) -> None:
     focus = read_focus(session, conversation_id)
     update_conversation_state(
         session,
         conversation_id,
         focus=store_branch_layout(focus, layout),
+        bump_revision=bump_revision,
     )
 
 

@@ -23,7 +23,19 @@ export function CitationReader({
   const selected =
     citations.find(item => item.index === selectedIndex) ?? citations[0]
   const button = useRef<HTMLButtonElement>(null)
-  const [version, setVersion] = useState<string | undefined>(selected?.version)
+  const closeRef = useRef(close)
+  closeRef.current = close
+  const citationKey = selected
+    ? `${selected.documentId}\u0000${selected.chunkId}\u0000${selected.version}`
+    : ''
+  const [manualVersion, setManualVersion] = useState<{
+    key: string
+    version: string
+  } | null>(null)
+  const version =
+    manualVersion && manualVersion.key === citationKey
+      ? manualVersion.version
+      : selected?.version
   const [detail, setDetail] = useState<KnowledgeDetail | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState('')
@@ -32,15 +44,11 @@ export function CitationReader({
   useEffect(() => {
     button.current?.focus({preventScroll: true})
     function esc(event: KeyboardEvent) {
-      if (event.key === 'Escape') close()
+      if (event.key === 'Escape') closeRef.current()
     }
     window.addEventListener('keydown', esc)
     return () => window.removeEventListener('keydown', esc)
-  }, [close])
-
-  useEffect(() => {
-    setVersion(selected?.version)
-  }, [selected?.documentId, selected?.version, selected?.chunkId])
+  }, [])
 
   useEffect(() => {
     if (!selected) return
@@ -63,7 +71,7 @@ export function CitationReader({
     return () => {
       cancelled = true
     }
-  }, [selected?.documentId, selected?.chunkId, version, retry])
+  }, [selected?.documentId, selected?.chunkId, selected?.version, version, retry])
 
   if (!selected) return null
   const sectionNames = new Map(
@@ -183,7 +191,9 @@ export function CitationReader({
                     key={item.id}
                     type="button"
                     aria-pressed={item.version === detail.version}
-                    onClick={() => setVersion(item.version)}
+                    onClick={() =>
+                      setManualVersion({key: citationKey, version: item.version})
+                    }
                   >
                     {item.version}
                     {!item.available ? '（不可用）' : ''}

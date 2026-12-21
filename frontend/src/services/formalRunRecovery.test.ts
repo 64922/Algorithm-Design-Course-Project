@@ -199,6 +199,83 @@ describe('???????????', () => {
     expect(run.terminal).toBe(true)
   })
 
+  it('重同步快照回填助手消息 ID，刷新或重连后仍可保存反馈', async () => {
+    let eventCall = 0
+    const fetchImpl: FetchLike = async (url, _init) => {
+      if (url === '/api/runs/run-1/events') {
+        eventCall += 1
+        if (eventCall === 1) {
+          const notice = {
+            event_id: 'run-1:2:resync',
+            run_id: 'run-1',
+            sequence: 2,
+            type: 'resync.required',
+            timestamp: '2026-12-20T03:00:00+00:00',
+            payload: {reason: 'buffer_overflow', last_sequence: 2, status: 'RUNNING'},
+          }
+          return new Response(
+            `id: run-1:2:resync\nevent: resync.required\ndata: ${JSON.stringify(notice)}\n\n`,
+            {status: 200, headers: {'Content-Type': 'text/event-stream'}},
+          )
+        }
+        return sseResponse([
+          runEvent(3, 'run.completed', {status: 'COMPLETED'}),
+        ])
+      }
+      if (url === '/api/runs/run-1') {
+        return jsonResponse({...snapshot('RUNNING', 'assistant-1'), last_sequence: 2})
+      }
+      throw new Error(`unexpected ${url}`)
+    }
+    const {state, deps} = harness([{q: '问', a: '', steps: []}], fetchImpl)
+    state.persisted = [persisted('重同步已落库正文', 'COMPLETED')]
+    const run = createActiveRun(1, 0)
+    run.runId = 'run-1'
+    state.current = run
+
+    await followFormalRun(run, deps)
+
+    expect(run.assistantMessageId).toBe('assistant-1')
+    expect(state.turns[0].assistantMessageId).toBe('assistant-1')
+    expect(state.turns[0].a).toBe('重同步已落库正文')
+    expect(state.turns[0].pendingReply).toBe(false)
+  })
+
+  it('失败快照的空白轮次恢复为可诊断错误且不伪造回复', async () => {
+    const fetchImpl: FetchLike = async url => {
+      if (url === '/api/runs/run-1/events') {
+        const notice = {
+          event_id: 'run-1:2:resync',
+          run_id: 'run-1',
+          sequence: 2,
+          type: 'resync.required',
+          timestamp: '2026-12-20T03:00:00+00:00',
+          payload: {reason: 'buffer_overflow', last_sequence: 2, status: 'FAILED'},
+        }
+        return new Response(
+          `id: run-1:2:resync\nevent: resync.required\ndata: ${JSON.stringify(notice)}\n\n`,
+          {status: 200, headers: {'Content-Type': 'text/event-stream'}},
+        )
+      }
+      if (url === '/api/runs/run-1') {
+        return jsonResponse({...snapshot('FAILED', null), last_sequence: 2})
+      }
+      throw new Error(`unexpected ${url}`)
+    }
+    const {state, deps} = harness([{q: '知识失败问题', a: '', steps: []}], fetchImpl)
+    state.persisted = []
+    const run = createActiveRun(1, 0)
+    run.runId = 'run-1'
+    state.current = run
+
+    await followFormalRun(run, deps)
+
+    expect(state.turns[0].a).toBe('')
+    expect(state.turns[0].pendingReply).toBe(false)
+    expect(state.turns[0].assistantMessageId).toBeUndefined()
+    expect(state.turns[0].error).toMatchObject({title: '模型服务不可用'})
+  })
+
   it('断线重连只续订事件流并用 Last-Event-ID 去重，不重发原业务 POST', async () => {
     const posts: string[] = []
     let eventCall = 0

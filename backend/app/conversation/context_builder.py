@@ -94,6 +94,7 @@ class ContextBundle(BaseModel):
 
     sections: dict[str, str]
     messages: list[ContextMessage]
+    knowledge_items: list[KnowledgeEvidence] = Field(default_factory=list)
     summary: str | None = None
     summary_updated: bool = False
     summary_failed: bool = False
@@ -239,6 +240,7 @@ def build_context(
     return ContextBundle(
         sections=sections,
         messages=messages,
+        knowledge_items=list(knowledge),
         summary=summary,
         summary_updated=summary_updated,
         summary_failed=summary_failed,

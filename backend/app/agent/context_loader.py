@@ -14,6 +14,7 @@ from app.conversation.branching import (
     load_branch_layout,
     write_guard_run_ids,
 )
+from app.conversation.message_ids import assistant_client_message_id
 from app.conversation.models import AgentRun, ConversationState, Message
 from app.core.time import to_utc
 from app.database.session import Database
@@ -30,10 +31,6 @@ class RunContext:
     created_at: datetime
     state_revision: int
     allow_write_tools: bool = True
-
-
-def _assistant_client_id(run_id: uuid.UUID) -> str:
-    return f"assistant:{run_id}"
 
 
 def load_context(database: Database, run_id: uuid.UUID) -> RunContext | None:
@@ -87,7 +84,7 @@ def load_context(database: Database, run_id: uuid.UUID) -> RunContext | None:
                 assistant_row = None
                 if version.run_id is not None:
                     assistant_row = by_client_id.get(
-                        _assistant_client_id(version.run_id)
+                        assistant_client_message_id(version.run_id)
                     )
                 if assistant_row is None and version.assistant_message_id is not None:
                     assistant_row = rows_by_id.get(version.assistant_message_id)
