@@ -155,7 +155,7 @@ def test_state_stage_validates_boundary_and_degrades_corrupted_rows_safely(
         database.dispose()
 
 
-def test_build_agent_context_ignores_invalid_refs_and_uses_latest_trip_revision() -> None:
+def test_build_agent_context_ignores_invalid_refs_and_conflicting_revisions() -> None:
     trip_id = uuid.uuid4()
     binding = ConversationBinding.model_validate(
         {
@@ -171,7 +171,43 @@ def test_build_agent_context_ignores_invalid_refs_and_uses_latest_trip_revision(
     context = build_agent_context(uuid.uuid4(), uuid.uuid4(), binding)
     assert context.draft_trip_id is not None
     assert context.allowed_trip_ids == frozenset({trip_id, context.draft_trip_id})
+    # 未由 focus.active_plan 明确确认当前版本时，冲突 revision 不绑定，保留伪造拒绝语义。
+    assert trip_id not in context.trip_revisions
+    assert context.trip_revisions == {context.draft_trip_id: 1}
+
+
+def test_build_agent_context_binds_appended_history_only_when_active_plan_confirms_latest() -> None:
+    trip_id = uuid.uuid4()
+    binding = ConversationBinding.model_validate(
+        {
+            "revision": 4,
+            "focus": {
+                "active_plan": {"trip_id": str(trip_id), "revision": 3},
+            },
+            "result_refs": [
+                {"kind": "trip", "id": str(trip_id), "revision": 2},
+                {"kind": "trip", "id": str(trip_id), "revision": 3},
+            ],
+        }
+    )
+    context = build_agent_context(uuid.uuid4(), uuid.uuid4(), binding)
+    assert context.draft_trip_id is not None
     assert context.trip_revisions == {trip_id: 3, context.draft_trip_id: 1}
+
+    stale_active = ConversationBinding.model_validate(
+        {
+            "revision": 4,
+            "focus": {
+                "active_plan": {"trip_id": str(trip_id), "revision": 2},
+            },
+            "result_refs": [
+                {"kind": "trip", "id": str(trip_id), "revision": 2},
+                {"kind": "trip", "id": str(trip_id), "revision": 3},
+            ],
+        }
+    )
+    stale_context = build_agent_context(uuid.uuid4(), uuid.uuid4(), stale_active)
+    assert trip_id not in stale_context.trip_revisions
 
 
 def test_nested_plan_revision_requires_bound_current_version_and_rejects_stale_or_unbound(

@@ -42,7 +42,6 @@ from app.rag.tool_schemas import (  # noqa: F401  # 复用 #19 知识工具契�
 from app.rag.tools import KnowledgeToolService
 from app.railway.online_client import JisuOnlineClient
 from app.railway.service import RailwayQueryService
-from app.tool_contract import ToolError, ToolStatus
 
 
 class ToolMode(StrEnum):
@@ -238,24 +237,6 @@ ALL_TOOL_NAMES: tuple[str, ...] = tuple(item.name for item in _TOOL_CATALOG)
 _UNAVAILABLE_REASON = "该工具能力尚未交付或当前不可用（TOOL_NOT_AVAILABLE）"
 
 
-def _error_output(
-    output_model: type[BaseModel],
-    status: ToolStatus,
-    code: str,
-    message: str,
-    retryable: bool,
-) -> BaseModel:
-    return output_model.model_validate(
-        {
-            "status": status,
-            "data": None,
-            "error": ToolError(code=code, message=message, retryable=retryable),
-            "missing_fields": [],
-            "degraded": False,
-        }
-    )
-
-
 def _railway_handler(method: Callable[[Any], BaseModel]) -> ToolHandler:
     def handle(payload: Any, _context: AgentContext) -> BaseModel:
         return method(payload)
@@ -267,6 +248,7 @@ class ToolRegistry:
     def __init__(self, *, online_railway_configured: bool = False) -> None:
         self._specs: dict[str, ToolSpec] = {}
         self.online_railway_configured = online_railway_configured
+        self.railway: RailwayQueryService | None = None
 
     @classmethod
     def create_default(
@@ -286,6 +268,7 @@ class ToolRegistry:
             settings=resolved_settings,
         )
         registry = cls(online_railway_configured=railway.online_configured)
+        registry.railway = railway
         planning = _build_planning_service(database, clock=clock, railway=railway)
         knowledge = knowledge_service or KnowledgeToolService.from_settings(
             database, resolved_settings, clock=clock

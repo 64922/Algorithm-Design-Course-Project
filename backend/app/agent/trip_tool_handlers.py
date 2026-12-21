@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent import tool_schemas
-from app.agent.railway_source_stage import plan_online_error_callback
+from app.agent.railway_source_stage import context_source, plan_online_error_callback
 from app.agent.tool_schemas import (
     ModifyTripData,
     ModifyTripInput,
@@ -22,9 +22,9 @@ from app.agent.tool_schemas import (
 from app.planning.canvas import StopsLookup, build_canvas, result_set_id_for
 from app.planning.modification import OperationCancelled, PlanConflictError, modify_trip
 from app.planning.search import rank_feasible
-from app.railway.enums import SOURCE_LOCAL_SIMULATED, DataSource
+from app.railway.enums import DataSource
 from app.railway.service import RailwayQueryService
-from app.tool_contract import ToolError, ToolStatus
+from app.tool_contract import ToolStatus, error_result
 from app.trips import service as trips_service
 from app.trips.errors import TripNotFound, TripRevisionConflict, TripValidationError
 from app.trips.models import Passenger
@@ -33,24 +33,6 @@ from app.trips.seed import seed_passengers
 
 if TYPE_CHECKING:
     from app.agent.tool_registry import AgentContext, ToolHandler
-
-
-def _error_output(
-    output_model: type[BaseModel],
-    status: ToolStatus,
-    code: str,
-    message: str,
-    retryable: bool,
-) -> BaseModel:
-    return output_model.model_validate(
-        {
-            "status": status,
-            "data": None,
-            "error": ToolError(code=code, message=message, retryable=retryable),
-            "missing_fields": [],
-            "degraded": False,
-        }
-    )
 
 
 def _select_plan_legs(plan: TripPlan, result: Any) -> TripPlan:
@@ -84,13 +66,13 @@ def build_trip_handlers(
     planning: Any,
     clock: Callable[[], Any],
 ) -> dict[str, ToolHandler]:
-    def stops_lookup_for(plan: TripPlan) -> StopsLookup:
+    def stops_lookup_for(plan: TripPlan, source: DataSource) -> StopsLookup:
         candidate_ids = [
             leg.service_snapshot.candidate_id
             for segment in plan.segments
             for leg in segment.legs
         ]
-        stops_map = railway.stops_for(candidate_ids)
+        stops_map = railway.stops_for(candidate_ids, source=source)
         return lambda candidate_id: stops_map.get(candidate_id)
 
     def persist_new_draft(
@@ -151,14 +133,8 @@ def build_trip_handlers(
             return True
         return bool(context.cancel_check is not None and context.cancel_check())
 
-    def _context_source(context: AgentContext) -> DataSource:
-        try:
-            return DataSource(context.railway_source)
-        except ValueError:
-            return SOURCE_LOCAL_SIMULATED
-
     def _cancelled_output(output_model: type[BaseModel]) -> BaseModel:
-        return _error_output(
+        return error_result(
             output_model,
             ToolStatus.FAILED,
             "TOOL_CANCELLED",
@@ -169,10 +145,11 @@ def build_trip_handlers(
     def plan_trip_handler(payload: Any, context: AgentContext) -> BaseModel:
         request = PlanTripInput.model_validate(payload)
         plan = request.plan
+        source = context_source(context)
         selection_plan = plan.model_copy(update={"hard_budget": None})
         result = planning.plan_trip(
             selection_plan,
-            source=_context_source(context),
+            source=source,
             cancel_check=lambda: _cancelled(context),
             on_online_error=plan_online_error_callback(context),
         )
@@ -190,7 +167,7 @@ def build_trip_handlers(
             returned_plan,
             planning=result,
             result_set_id=result_set_id,
-            stops_lookup=stops_lookup_for(returned_plan),
+            stops_lookup=stops_lookup_for(returned_plan, source),
         )
         return PlanTripOutput(
             status=ToolStatus.SUCCESS,
@@ -208,7 +185,7 @@ def build_trip_handlers(
     def modify_trip_handler(payload: Any, context: AgentContext) -> BaseModel:
         request = ModifyTripInput.model_validate(payload)
         if request.trip_id not in context.allowed_trip_ids:
-            return _error_output(
+            return error_result(
                 ModifyTripOutput,
                 ToolStatus.CONFLICT,
                 "UNAUTHORIZED_OBJECT",
@@ -229,7 +206,7 @@ def build_trip_handlers(
                 )
             except (TripValidationError, SQLAlchemyError):
                 latest = request.revision
-            return _error_output(
+            return error_result(
                 ModifyTripOutput,
                 ToolStatus.CONFLICT,
                 "REVISION_CONFLICT",
@@ -239,25 +216,33 @@ def build_trip_handlers(
                 ),
                 True,
             )
+        source = context_source(context)
+
+        def stops_for_new_legs(candidate_id: Any) -> Any:
+            return railway.stops_for(
+                [candidate_id],
+                source=source,
+                cancel_check=lambda: _cancelled(context),
+            ).get(candidate_id)
+
         try:
             with database.session() as session:
-                current = trips_service.get_trip(session, request.trip_id)
                 result = modify_trip(
                     session,
                     trip_id=request.trip_id,
                     expected_revision=request.revision,
                     changes=request.changes,
                     planning_service=planning,
-                    stops_lookup=stops_lookup_for(current),
+                    stops_lookup=stops_for_new_legs,
                     now=clock(),
-                    source=_context_source(context),
+                    source=source,
                     cancel_check=lambda: _cancelled(context),
                     on_online_error=plan_online_error_callback(context),
                 )
         except OperationCancelled:
             return _cancelled_output(ModifyTripOutput)
         except TripRevisionConflict as error:
-            return _error_output(
+            return error_result(
                 ModifyTripOutput,
                 ToolStatus.CONFLICT,
                 "REVISION_CONFLICT",
@@ -268,7 +253,7 @@ def build_trip_handlers(
                 True,
             )
         except PlanConflictError as error:
-            return _error_output(
+            return error_result(
                 ModifyTripOutput,
                 ToolStatus.CONFLICT,
                 "PLAN_CONFLICT",
@@ -284,7 +269,7 @@ def build_trip_handlers(
                 degraded=False,
             )
         except ValidationError:
-            return _error_output(
+            return error_result(
                 ModifyTripOutput,
                 ToolStatus.FAILED,
                 "INVALID_PARAMS",
@@ -292,7 +277,7 @@ def build_trip_handlers(
                 False,
             )
         except (TripValidationError, ValueError) as error:
-            return _error_output(
+            return error_result(
                 ModifyTripOutput,
                 ToolStatus.CONFLICT,
                 "PLAN_CONFLICT",
@@ -300,7 +285,7 @@ def build_trip_handlers(
                 False,
             )
         except SQLAlchemyError:
-            return _error_output(
+            return error_result(
                 ModifyTripOutput,
                 ToolStatus.UNAVAILABLE,
                 "DATA_SOURCE_UNAVAILABLE",
@@ -338,7 +323,7 @@ def build_trip_handlers(
                 degraded=False,
             )
         except TripValidationError:
-            return _error_output(
+            return error_result(
                 tool_schemas.GetTripOutput,
                 ToolStatus.FAILED,
                 "TRIP_INVALID",
@@ -346,7 +331,7 @@ def build_trip_handlers(
                 False,
             )
         except SQLAlchemyError:
-            return _error_output(
+            return error_result(
                 tool_schemas.GetTripOutput,
                 ToolStatus.UNAVAILABLE,
                 "DATA_SOURCE_UNAVAILABLE",

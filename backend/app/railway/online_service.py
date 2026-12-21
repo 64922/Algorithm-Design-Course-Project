@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import date, datetime, timedelta
@@ -45,7 +46,9 @@ from app.railway.schemas import (
     ToolError,
     Train,
     TrainDetailsData,
+    TrainStop,
 )
+from app.tool_contract import error_result_from
 
 logger = logging.getLogger("railmind.railway")
 
@@ -55,20 +58,6 @@ OutputT = TypeVar("OutputT", bound=BaseModel)
 
 class SessionProvider(Protocol):
     def session(self) -> AbstractContextManager[Session]: ...
-
-
-def _error_output(
-    output_type: type[OutputT], status: ToolStatus, error: ToolError
-) -> OutputT:
-    return output_type.model_validate(
-        {
-            "status": status,
-            "data": None,
-            "error": error,
-            "missing_fields": [],
-            "degraded": False,
-        }
-    )
 
 
 def _cache_miss_error() -> ToolError:
@@ -140,7 +129,7 @@ class OnlineRailwayService:
             "railway online tool %s failed: %s", operation, error.category
         )
         status = ToolStatus(status_for_error(error))
-        return _error_output(
+        return error_result_from(
             output_type,
             status,
             ToolError(
@@ -157,11 +146,11 @@ class OnlineRailwayService:
             logger.warning(
                 "railway tool %s unavailable: %s", operation, type(error).__name__
             )
-            return _error_output(
+            return error_result_from(
                 output_type, ToolStatus.UNAVAILABLE, _directory_unavailable()
             )
         logger.error("railway tool %s failed: %s", operation, type(error).__name__)
-        return _error_output(output_type, ToolStatus.FAILED, _query_failed())
+        return error_result_from(output_type, ToolStatus.FAILED, _query_failed())
 
     def search_trains(
         self,
@@ -354,6 +343,29 @@ class OnlineRailwayService:
             missing_fields=[],
             degraded=False,
         )
+
+    def stops_for(
+        self,
+        candidate_id: uuid.UUID,
+        *,
+        cancel_check: CancelCheck | None = None,
+        on_online_error: OnlineFailureCallback | None = None,
+    ) -> list[TrainStop] | None:
+        """按候选车次 ID 读取在线经停；失败/缺失返回 None，不编造。"""
+
+        try:
+            return self._gateway.stops(candidate_id, cancel_check=cancel_check)
+        except OnlineRailwayError as error:
+            _notify(on_online_error, error)
+            logger.warning(
+                "railway online stops failed: %s", error.category
+            )
+            return None
+        except Exception as error:
+            logger.warning(
+                "railway online stops failed: %s", type(error).__name__
+            )
+            return None
 
     def find_trains_between(
         self,

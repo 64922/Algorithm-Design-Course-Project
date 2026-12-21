@@ -367,8 +367,11 @@ def test_plan_trip_tool_handler_uses_context_source_and_records_online_failure(
         assert result.data.planning_result.source is ONLINE
         assert result.data.planning_result.feasible
         assert context.railway_failures == []
-        assert len(transport.requests) == 1
-        assert transport.requests[0].url.path == "/train/ticket"
+        paths = [request.url.path for request in transport.requests]
+        assert paths.count("/train/ticket") == 1
+        assert paths.count("/train/line") == 1
+        assert result.data.canvas is not None
+        assert result.data.canvas.segments[0].legs[0].stops is not None
 
         local_context = AgentContext(
             run_id=uuid.uuid4(), conversation_id=uuid.uuid4()
@@ -377,7 +380,7 @@ def test_plan_trip_tool_handler_uses_context_source_and_records_online_failure(
         assert local_result.status is ToolStatus.SUCCESS
         assert local_result.data is not None
         assert local_result.data.planning_result.source is DataSource.LOCAL_SIMULATED
-        assert len(transport.requests) == 1
+        assert len(transport.requests) == 2
 
         def timeout_handler(request: httpx.Request) -> httpx.Response:
             raise httpx.ReadTimeout("slow")

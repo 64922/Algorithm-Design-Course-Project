@@ -10,9 +10,7 @@ import logging
 import uuid
 from collections.abc import Callable, Iterable
 from datetime import datetime
-from typing import TypeVar
 
-from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.core.config import Settings
@@ -43,14 +41,12 @@ from app.railway.schemas import (
     ResolveStationOutput,
     SearchTrainsInput,
     SearchTrainsOutput,
-    ToolError,
     Train,
     TrainStop,
 )
+from app.tool_contract import error_result
 
 logger = logging.getLogger("railmind.railway")
-
-OutputT = TypeVar("OutputT", bound=BaseModel)
 
 
 def build_default_online_client(settings: Settings) -> JisuOnlineClient | None:
@@ -71,24 +67,6 @@ def _coerce_source(source: DataSource | str | None) -> DataSource:
     if isinstance(source, DataSource):
         return source
     return DataSource(source)
-
-
-def _error_output(
-    output_type: type[OutputT],
-    status: ToolStatus,
-    code: str,
-    message: str,
-    retryable: bool,
-) -> OutputT:
-    return output_type.model_validate(
-        {
-            "status": status,
-            "data": None,
-            "error": ToolError(code=code, message=message, retryable=retryable),
-            "missing_fields": [],
-            "degraded": False,
-        }
-    )
 
 
 def _notify(callback: OnlineFailureCallback | None, error: OnlineRailwayError) -> None:
@@ -142,7 +120,7 @@ class RailwayQueryService:
         if self._online_service is None:
             error = not_configured_error()
             _notify(on_online_error, error)
-            return _error_output(
+            return error_result(
                 SearchTrainsOutput,
                 ToolStatus.UNAVAILABLE,
                 error.code,
@@ -166,7 +144,7 @@ class RailwayQueryService:
         if self._online_service is None:
             error = not_configured_error()
             _notify(on_online_error, error)
-            return _error_output(
+            return error_result(
                 GetTrainDetailsOutput,
                 ToolStatus.UNAVAILABLE,
                 error.code,
@@ -190,7 +168,7 @@ class RailwayQueryService:
         if self._online_service is None:
             error = not_configured_error()
             _notify(on_online_error, error)
-            return _error_output(
+            return error_result(
                 CheckAvailabilityOutput,
                 ToolStatus.UNAVAILABLE,
                 error.code,
@@ -202,12 +180,43 @@ class RailwayQueryService:
         )
 
     def stops_for(
-        self, candidate_ids: Iterable[uuid.UUID]
+        self,
+        candidate_ids: Iterable[uuid.UUID],
+        *,
+        source: DataSource | str | None = None,
+        cancel_check: CancelCheck | None = None,
+        on_online_error: OnlineFailureCallback | None = None,
     ) -> dict[uuid.UUID, list[TrainStop] | None]:
-        """按候选车次 ID 批量读取经停站；缺失保持 null，不推导补齐。"""
+        """按候选车次 ID 批量读取经停站；在线候选走 /train/line，缺失保持 null。"""
         ids = list(set(candidate_ids))
         if not ids:
             return {}
+        if _coerce_source(source) is DataSource.ONLINE_JISU:
+            result: dict[uuid.UUID, list[TrainStop] | None] = {}
+            missing_local: list[uuid.UUID] = []
+            for candidate_id in ids:
+                stops = None
+                if self._online_service is not None:
+                    stops = self._online_service.stops_for(
+                        candidate_id,
+                        cancel_check=cancel_check,
+                        on_online_error=on_online_error,
+                    )
+                if stops is not None:
+                    result[candidate_id] = stops
+                else:
+                    missing_local.append(candidate_id)
+            if missing_local:
+                # 修改后可能保留本地锁定区间：仅对确实存在的本地候选读取真实经停。
+                local_result = self._local_stops(missing_local)
+                for candidate_id in missing_local:
+                    result[candidate_id] = local_result.get(candidate_id)
+            return result
+        return self._local_stops(ids)
+
+    def _local_stops(
+        self, ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, list[TrainStop] | None]:
         with self._database.session() as session:
             rows = list(
                 session.scalars(

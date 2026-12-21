@@ -168,7 +168,26 @@ def build_agent_context(
         "option": "option",
         "passenger": "passenger",
     }
+    active_plan = binding.focus.get("active_plan")
+    active_trip_id: uuid.UUID | None = None
+    active_revision: int | None = None
+    if isinstance(active_plan, dict):
+        raw_trip_id = active_plan.get("trip_id")
+        raw_revision = active_plan.get("revision")
+        if (
+            isinstance(raw_trip_id, str)
+            and isinstance(raw_revision, int)
+            and not isinstance(raw_revision, bool)
+            and raw_revision >= 1
+        ):
+            try:
+                active_trip_id = uuid.UUID(raw_trip_id)
+                active_revision = raw_revision
+            except ValueError:
+                pass
     trip_revisions: dict[uuid.UUID, int] = {}
+    revisions_by_trip: dict[uuid.UUID, set[int]] = {}
+    last_revision_by_trip: dict[uuid.UUID, int] = {}
     for ref in binding.result_refs:
         kind = kind_map.get(ref.kind.strip().lower())
         if kind is None:
@@ -178,7 +197,18 @@ def build_agent_context(
             continue
         allowed[kind].add(parsed)
         if kind == "trip" and ref.revision is not None:
-            trip_revisions[parsed] = ref.revision
+            revisions_by_trip.setdefault(parsed, set()).add(ref.revision)
+            last_revision_by_trip[parsed] = ref.revision
+    for trip_id, revisions in revisions_by_trip.items():
+        if len(revisions) == 1:
+            trip_revisions[trip_id] = next(iter(revisions))
+        elif (
+            trip_id == active_trip_id
+            and active_revision in revisions
+            and last_revision_by_trip.get(trip_id) == active_revision
+        ):
+            # 追加式历史 refs 只有在 focus.active_plan 明确指向最新版本时才绑定当前版本。
+            trip_revisions[trip_id] = active_revision
     for position in range(1, 6):
         allowed["passenger"].add(passenger_id_for(position))
     draft_trip_id = uuid.uuid4()
@@ -225,7 +255,9 @@ def _finalize_source_notice(
     finalized = dict(notice)
     finalized["effective_source"] = effective_source.value
     finalized["pending_switch"] = bool(
-        record.get("pending_switch") if record is not None else False
+        record.get("pending_switch")
+        if record is not None
+        else bool(notice.get("pending_switch"))
     )
     return finalized
 
@@ -301,18 +333,16 @@ async def execute_tool_stage(
     tasks: list[TaskDefinition] = (
         list(planned.graph.tasks) if planned is not None else []
     )
-    if (
-        source_plan is not None
-        and source_plan.recovery_params is not None
-        and not any(task.tool == "search_trains" for task in tasks)
-    ):
-        tasks.append(
-            TaskDefinition(
-                task_id="search_trains",
-                tool="search_trains",
-                params=dict(source_plan.recovery_params),
+    if source_plan is not None and source_plan.recovery_params is not None:
+        recovery_tool = source_plan.recovery_tool or "search_trains"
+        if not any(task.tool == recovery_tool for task in tasks):
+            tasks.append(
+                TaskDefinition(
+                    task_id=recovery_tool,
+                    tool=recovery_tool,
+                    params=dict(source_plan.recovery_params),
+                )
             )
-        )
     graph = TaskGraph(tasks=tasks)
     if not graph.tasks:
         record = source_plan.focus_record if source_plan is not None else None
@@ -379,6 +409,7 @@ async def execute_tool_stage(
         if source_plan is not None and source_plan.notice is not None
         else None
     )
+    # 未产生任务且无需更新状态时，保留原有 railway_source 记录（如无重跑参数的在线重试）。
     if effective is DataSource.ONLINE_JISU:
         failure = build_failure_source_update(agent_context.railway_failures)
         if failure is not None:

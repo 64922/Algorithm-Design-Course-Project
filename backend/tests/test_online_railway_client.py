@@ -20,6 +20,7 @@ from online_railway_support import (
 )
 
 from app.railway.enums import DataSource, ToolStatus
+from app.railway.online_client import JisuOnlineClient
 from app.railway.online_errors import OnlineRailwayError
 from app.railway.schemas import SearchTrainsInput
 from app.railway.service import RailwayQueryService
@@ -344,3 +345,109 @@ def test_search_filters_apply_like_local_contract(settings) -> None:
     assert filtered.data is not None and filtered.data.items == []
     assert no_seat.status is ToolStatus.NO_RESULT
     assert after.status is ToolStatus.NO_RESULT
+
+
+def test_total_deadline_aborts_slow_trickle_and_closes_response() -> None:
+    state = {"closed": False, "yielded": 0}
+    now = [0.0]
+
+    class SlowStream(httpx.SyncByteStream):
+        def __iter__(self):
+            for chunk in (
+                b'{"status":0,',
+                b'"msg":"ok",',
+                b'"result":{"list":[]}}',
+            ):
+                state["yielded"] += 1
+                now[0] += 0.04
+                yield chunk
+
+        def close(self) -> None:
+            state["closed"] = True
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            stream=SlowStream(),
+            request=request,
+        )
+
+    transport = httpx.MockTransport(handler)
+    client = JisuOnlineClient(
+        appkey=FAKE_APPKEY,
+        base_url="https://jisu.test.local",
+        timeout_seconds=0.05,
+        transport=transport,
+        monotonic=lambda: now[0],
+    )
+    with pytest.raises(OnlineRailwayError) as caught:
+        client.fetch_ticket("武汉", "上海", "2026-12-25")
+    assert caught.value.code == "RAILWAY_TIMEOUT"
+    assert caught.value.category == "TIMEOUT"
+    assert state["closed"] is True
+    assert state["yielded"] == 2
+
+
+def test_cancel_mid_stream_closes_response_and_writes_no_cache() -> None:
+    from app.railway.online_gateway import OnlineRailwayGateway
+
+    normal = OnlineRailwayGateway(
+        make_client(
+            lambda request: httpx.Response(200, json=ticket_live_payload())
+        ),
+        clock=lambda: FIXED_NOW,
+    )
+    expected = normal.search(
+        query_start="武汉",
+        query_end="上海",
+        date_text="2026-12-24",
+        passenger_count=2,
+        stations=[],
+    )
+    assert expected and normal.is_cached(expected[0].candidate_id)
+
+    state = {"cancel": False, "closed": False, "yielded": 0}
+    body = ticket_live_payload()
+    import json as _json
+
+    encoded = _json.dumps(body, ensure_ascii=False).encode("utf-8")
+    cut = len(encoded) // 3
+    chunks = (encoded[:cut], encoded[cut : cut * 2], encoded[cut * 2 :])
+
+    class CancelStream(httpx.SyncByteStream):
+        def __iter__(self):
+            for chunk in chunks:
+                state["yielded"] += 1
+                if state["yielded"] == 1:
+                    state["cancel"] = True
+                yield chunk
+
+        def close(self) -> None:
+            state["closed"] = True
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            stream=CancelStream(),
+            request=request,
+        )
+
+    gateway = OnlineRailwayGateway(
+        make_client(handler), clock=lambda: FIXED_NOW
+    )
+    with pytest.raises(OnlineRailwayError) as caught:
+        gateway.search(
+            query_start="武汉",
+            query_end="上海",
+            date_text="2026-12-24",
+            passenger_count=2,
+            stations=[],
+            cancel_check=lambda: state["cancel"],
+        )
+    assert caught.value.code == "RAILWAY_CANCELLED"
+    assert caught.value.category == "CANCELLED"
+    assert state["closed"] is True
+    assert state["yielded"] == 1
+    assert gateway.is_cached(expected[0].candidate_id) is False

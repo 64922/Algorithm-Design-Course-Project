@@ -15,17 +15,17 @@
 | `backend/app/core/config.py` | `railway_api_key` 支持 `RAILWAY_API_KEY` 与 `RAILWAY_JISU_APPKEY`（并兼容 `JISU_API_KEY`/`JISU_APPKEY`，空占位不遮蔽非空别名）；新增 `railway_timeout_seconds`（默认 8，>0 且 ≤60）与 `railway_jisu_base_url`（默认官方，http/https 校验）；SecretStr 不泄露值 |
 | `backend/app/railway/enums.py` | `DataSource` 新增 `ONLINE_JISU`，保留 `LOCAL_SIMULATED` |
 | `backend/app/railway/online_errors.py` | 脱敏 `OnlineRailwayError`、错误分类（业务码/HTTP/超时/网络/畸形/响应超限/取消/空数据）、有界脱敏 `failed_query` 参数 |
-| `backend/app/railway/online_client.py` | 极速数据官方 `/train/ticket`、`/train/line` 只读 GET 客户端：超时、2,000,000 字节流式上限、请求前与流式读取中取消检查并关闭响应、不自动重试、响应解析与脱敏；抑制 `httpx`/`httpcore` URL 日志 |
+| `backend/app/railway/online_client.py` | 极速数据官方 `/train/ticket`、`/train/line` 只读 GET 客户端：从请求开始计算的整体时限（跨连接/响应头/流式分块检查，慢速滴流总耗时超限中止并映射超时）、2,000,000 字节流式上限、请求前与流式读取中取消检查并关闭响应、不自动重试、响应解析与脱敏；抑制 `httpx`/`httpcore` URL 日志 |
 | `backend/app/railway/online_mapping.py` | 脱敏响应到标准 `Train`/`SeatOffer`/`TrainStop`/`StationInfo` 的纯函数映射：站码/站名映射本地目录与未知站确定性 UUID/占位码、Asia/Shanghai→UTC、耗时与跨日回退、金额元→分、7 类席别、余票语义、经停顺序与 `day_offset` 推断、稳定候选 ID |
 | `backend/app/railway/online_cache.py` | 进程内线程安全有界 LRU+TTL 缓存（默认 256 项/30 分钟，可注入时钟），保存候选查询上下文与标准化快照 |
-| `backend/app/railway/online_gateway.py` | 组合客户端/映射/缓存：搜索并缓存候选、详情调 `/train/line`（基线人数 1）、余票刷新用原查询参数重调 `/train/ticket` 按车次+站码匹配刷新 |
+| `backend/app/railway/online_gateway.py` | 组合客户端/映射/缓存：搜索并缓存候选、详情/经停调 `/train/line`（基线人数 1；`stops()` 对缓存候选读取在线经停，缺失/无数据返回 `null`，取消/失败不写缓存）、余票刷新用原查询参数重调 `/train/ticket` 按车次+站码匹配刷新 |
 | `backend/app/railway/online_service.py` | 在线工具服务：复用本地站点解析与标准查询契约、按来源过滤车型/席别/时间窗、统一错误信封、规划窗口查询（上海业务日最多 3 天） |
 | `backend/app/railway/local_service.py` | 从原 `service.py` 拆出的本地模拟查询实现，行为保持不变（避免单文件超 500 行） |
-| `backend/app/railway/service.py` | `RailwayQueryService` 门面：`resolve_station` 始终本地目录；`search_trains`/`get_train_details`/`check_availability`/`find_trains_between` 按显式有效来源分发本地或在线，新增可选 `online_client`/`settings` 注入与取消/故障观察回调 |
+| `backend/app/railway/service.py` | `RailwayQueryService` 门面：`resolve_station` 始终本地目录；`search_trains`/`get_train_details`/`check_availability`/`find_trains_between` 按显式有效来源分发本地或在线，`stops_for` 支持在线来源走 `/train/line`（失败/缺失 `null`，本地锁定区间回退本地真实经停），新增可选 `online_client`/`settings` 注入与取消/故障观察回调 |
 | `backend/app/planning/source_support.py` | 规划查询来源包装、来源一致的覆盖说明与免责声明（本地默认文案逐字保持） |
 | `backend/app/planning/service.py` | `PlanningService.plan_trip` 按有效来源调用同一查询服务/在线网关，失败经 `CandidateCollector` 标记 `DATA_UNAVAILABLE` 待核实，不判无票；输出与推荐来源一致 |
 | `backend/app/planning/recommendation.py`、`recommendation_core.py` | 推荐免责声明/说明支持来源参数；本地默认文案不变 |
-| `backend/app/agent/railway_source_stage.py` | 确定性来源阶段：解析会话有效来源；仅在后端按用户原话识别同意/拒绝（否定优先）；在线失败写入 `pending_switch` 记录与上下文引导；`failed_query` 校验与同意后本地重跑任务注入；工具处理器绑定来源/取消/故障观察 |
+| `backend/app/agent/railway_source_stage.py` | 确定性来源阶段：解析会话有效来源；仅在后端按用户原话精确识别同意模拟（须“本地模拟/模拟/同意切换”且不含在线偏好/拒绝词）、拒绝/否定（优先）与单独“重试”（不误判拒绝，保持在线按 `failed_query` 只读重试在线）；在线失败写入 `pending_switch` 记录与上下文引导；`failed_query` 校验与同意本地重跑/重试在线任务注入；共享 `context_source` 供工具 handler 复用 |
 | `backend/app/agent/tool_registry.py` | `AgentContext` 新增可选 `railway_source`、`cancel_check`、`railway_failures`；注入在线客户端；工具 handler 按上下文来源调用；`plan_trip` 传递来源/取消/观察回调 |
 | `backend/app/agent/tool_stage.py` | 单轮来源准备、恢复任务注入、在线失败状态收集、来源引导写入同源工具上下文；成功/取消语义不变 |
 | `backend/app/agent/tool_context.py` | 工具结果 JSON 增加可选 `railway_source` 引导字段（仍为同一合法 JSON 段，兼容既有解析） |
@@ -52,9 +52,9 @@
 
 ### 1.3 调用界限、取消与安全
 
-- 每请求 `timeout=railway_timeout_seconds`（默认 8 秒），httpx 默认不重试；不使用自动重试或无限重试。
+- 每请求 `timeout=railway_timeout_seconds`（默认 8 秒），httpx 默认不重试；同时以单调时钟从请求开始计算**整体 deadline**，在连接前、响应头后、每个流式分块读取前后检查，慢速滴流累计耗时超限立即中止并关闭响应、映射 `RAILWAY_TIMEOUT`（不无限读取）；不使用自动重试。
 - 流式读取累计响应字节，超过 2,000,000 字节立即中止并关闭响应，返回 `RAILWAY_RESPONSE_TOO_LARGE`；不读取无限响应。
-- 取消：`AgentContext.cancel_check` 绑定本轮 `cancel_event.is_set`；请求发出前检查，流式读取每个数据块间检查，取消时抛出 `RAILWAY_CANCELLED` 并由上下文管理器关闭连接；工具层返回 `FAILED`/`RAILWAY_CANCELLED` 安全结果，不落为成功；调度器取消后仍走既有 `task.cancelled`/`run.cancelled` 唯一终态，不提交来源状态。
+- 取消：`AgentContext.cancel_check` 绑定本轮 `cancel_event.is_set`；请求发出前检查，流式读取每个数据块间检查，取消时抛出 `RAILWAY_CANCELLED` 并由上下文管理器关闭响应（不再读取剩余字节、不写候选缓存、不返回成功）；工具层返回 `FAILED`/`RAILWAY_CANCELLED` 安全结果，不落为成功；调度器取消后仍走既有 `task.cancelled`/`run.cancelled` 唯一终态，不提交来源状态。
 - 只读：仅调用 `GET /train/ticket` 与 `GET /train/line`，不调用任何写库存/订单接口，不消耗真实库存；本地模拟库存表仅被读取。
 - 密钥：仅从后端配置读取并作为请求查询参数发送；错误/日志只含固定中文消息、错误码/类别与异常类名（客户端内部捕获异常不拼接原始文本）；`httpx`/`httpcore` 日志级别设为 WARNING 防止 URL 中凭据进入日志；测试断言假凭据不出现在 SSE 事件、REST 响应、模型上下文、日志与状态 JSON 中。
 
@@ -64,9 +64,10 @@
 - 工具上下文中的 `railway_source` 引导模型说明在线失败、保留旧结果并询问用户是否重试或切换本地模拟；不会自动切换。成功后持久化 `conversation_states.focus["railway_source"]`：
   `{"mode":"ONLINE","pending_switch":true,"last_error_code":...,"last_error_category":...,"failed_query":{"tool":"search_trains",...有界脱敏只读参数},"updated_at":iso}`；`plan_trip` 失败无单一查询参数时不含 `failed_query`。
 - 下一轮仅在存在 `pending_switch` 时由后端按用户原话确定性识别（否定优先）：
-  - **同意**（“同意/切换/用模拟数据/改用本地模拟”等）：切换 `LOCAL_SIMULATED`，持久 `mode=SIMULATED,pending_switch=false`；若保存了 `search_trains` 的 `failed_query` 且本轮 planner 未产生 `search_trains` 任务，自动注入只读 `search_trains` 任务以本地模拟重跑并标明 `LOCAL_SIMULATED`。
-  - **拒绝**（“不同意/拒绝/不用/不切换/继续在线/重试”等）：清除 `pending_switch`、保持 `ONLINE_JISU`，不运行模拟查询，保留旧结果，提示可重试在线。
-  - 未表态或非明确同意/拒绝：保持原状态与 `pending_switch`，不自动切换。
+  - **同意**（必须明确“本地模拟/模拟/同意切换”，如“同意，切换到本地模拟数据”“用模拟数据”；“切换到在线/改用在线/继续在线”与仅“同意”不算同意）：切换 `LOCAL_SIMULATED`，持久 `mode=SIMULATED,pending_switch=false`；若保存了 `failed_query`（`search_trains`/`get_train_details`/`check_availability`）且本轮 planner 未产生同工具任务，自动注入只读任务以本地模拟重跑并标明 `LOCAL_SIMULATED`。
+  - **拒绝**（“不同意/拒绝/不用模拟/不要模拟/不用/不切换/继续在线/保留在线”等）：清除 `pending_switch`、保持 `ONLINE_JISU`，不运行模拟查询，保留旧结果，提示可重试在线。
+  - **重试**（“重试/再试一次/重新查询”等，单独出现不按拒绝处理）：保持/恢复 `ONLINE_JISU`，不切换模拟；若保存了 `failed_query` 则自动注入同工具任务按在线来源只读重跑（成功清除 `pending_switch`/`failed_query`；失败保持在线并重新写入 `pending_switch`，绝不自动切模拟）。
+  - 未表态或非明确同意/拒绝/重试：保持原状态与 `pending_switch`，不自动切换。
 - 旧结果/旧计划保留（不覆盖既有 `session_memory`/`result_refs`/`last_semantic_parse`）；模型/文档/工具参数不能授权切换；新会话不继承切换；取消/失败不持久化该状态。
 
 ## 2. 逐条验收证据
@@ -96,17 +97,18 @@
 | 命令 | 真实结果 |
 | --- | --- |
 | `python -m ruff check app tests` | `All checks passed!` |
-| `python -m mypy app` | `Success: no issues found in 180 source files` |
+| `python -m mypy app` | `Success: no issues found in 190 source files`（合并 #24 与审查修复复验；原 #14 分支记录为 180） |
 | `python -m pytest -q tests/test_online_railway_mapping.py tests/test_online_railway_client.py tests/test_online_railway_service.py tests/test_online_railway_source_switch.py tests/test_online_railway_source_tools.py tests/test_config.py tests/test_health.py tests/test_capabilities.py tests/test_lockfile.py` | `59 passed`（其中新增在线测试 40 项：mapping 6、client 19、service 7、source_switch 6、source_tools 2） |
 | 既有回归定向：`pytest -q tests/test_config.py tests/test_health.py tests/test_capabilities.py tests/test_railway_resolve.py tests/test_railway_search.py tests/test_railway_details.py tests/test_railway_availability.py tests/test_railway_logging.py tests/test_planning_service.py tests/test_planning_recommendation.py tests/test_planning_recommendation_edges.py tests/test_tool_registry_graph.py tests/test_tool_planner.py tests/test_tool_bindings.py` | `96 passed` |
 | `python -m pytest -q`（全量） | 见下方最终全量结果 |
 | `ruff check --config backend/pyproject.toml experiments/railway` | `All checks passed!` |
 | `pytest -q experiments/railway/tests` | `31 passed in 0.53s` |
-| 行数检查（`backend/app`、`backend/tests` 全部 `.py`） | 无超过 500 行的源文件/测试文件（实验目录未改动） |
+| 真实物理行数检查（`(Get-Content $file).Count`，W08 范围 `backend/app`、`backend/tests`、`frontend/src`、`frontend/tests` 排除 `node_modules`/`dist`/`migrations`） | 全部 ≤500 行（最大 `frontend/src/main.tsx` 500；新增/拆分文件 `trip_plan_fields.py`、`modification_plan.py`、`canvas_protocol.py`、`manager_runtime.py`、`canvasProtocol.ts`、`canvasSnapshotView.ts`、`canvasTestFixtures.ts` 均 ≤500；仓库根扫描仅 `experiments/railway/tests` 两个 #12 既有测试文件为 597/560，未改动） |
 
 ### 全量结果
 
-- `python -m pytest -q`：`561 passed in 384.57s (0:06:24)`（在 `backend` 目录、当前代码与测试拆分后的最终工作树实际执行；默认不触网、不调用真实 DeepSeek/在线铁路 API）。
+- 原先 #14 分支合并前记录：`python -m pytest -q`：`561 passed in 384.57s (0:06:24)`。
+- 合并 #24 并完成 W08 审查修复后复验（详见 `docs/w08-review-fixes.md`）：`python -m ruff check app tests` → `All checks passed!`；`python -m mypy app` → `Success: no issues found in 190 source files`；W08 定向用例 `66 passed in 39.90s`；`python -m pytest -q` 最终 `587 passed in 392.02s (0:06:32)`（默认不触网、不调用真实 DeepSeek/在线铁路 API）。
 
 ## 5. 未测项
 
@@ -115,9 +117,9 @@
 - **跨日 `day` 字段真实语义**：W01 5 条路线样本未遇跨日车次；本次按契约实现“优先 `costtime`，回退到发时间跨日”并用回放/合成跨日记录验证，未用真实跨日车次验证上游 `day` 语义。
 - **阿里云市场候选**：未接入（W01 未认证验证；本票按要求只接入 W01 已认证的极速数据官方 `ONLINE_JISU`）；其他候选无映射实现。
 - **进程重启/多进程缓存**：候选缓存仅单进程内存，未测试重启持久化（本来不持久化）或多进程共享（单 Worker 本地应用）；重启/过期后按设计需重新查询。
-- **前端来源标识与界面**：本票按要求未修改前端源码、未重跑前端 ESLint/TypeScript/Vitest/Vite 构建/Playwright 视觉回归；REST/工具/规划输出中已带 `ONLINE_JISU`/`LOCAL_SIMULATED` 与查询时间，前端画布/票面来源标签展示由 #24 及应用层接入时消费。
-- **`modify_trip`/#24 功能**：未实现，未修改 `modify_trip` 可用性断言；规划在线来源已支持 `source` 参数供后续 #24 修改用例复用。
-- **真实进程取消中断在途 HTTP**：客户端与服务层取消关闭由单元测试（请求前/流式分块中关闭）与工具层 AgentContext 取消检查覆盖；未启动真实网络流复演进程级取消。
+- **前端来源标识与界面**：本票未修改前端源码；合并后的 `#24` 正式画布已由 `frontend/src/services/canvas.test.ts` 覆盖 `ONLINE_JISU` 解析与中文来源标签“在线查询”（`LOCAL_SIMULATED` 显示“本地模拟”），既有 `w08_plan_canvas.py` 仍使用本地模拟数据验证正式画布；未用真实在线凭据执行浏览器端到端。
+- **`modify_trip`/#24 功能**：合并在 #24 实现；本票新增在线经停与 REST 来源一致/失败 503 回归测试（`test_w08_review_fixes.py`）。
+- **真实进程取消中断在途 HTTP**：客户端与服务层取消关闭由单元测试（请求前/流式分块中关闭、取消后不写缓存）、整体时限慢流测试与工具层 AgentContext 取消检查覆盖；未启动真实网络流复演进程级取消。
 
 ## 6. 待用户确认项（新增契约/实现补充，待用户知悉）
 
@@ -125,8 +127,8 @@
 
 1. `DataSource.ONLINE_JISU` 与现有铁路/规划输出（`source`、`Train.seat/leg`、`PlanningResult.source`、`SearchScope.source`、推荐免责声明）新增在线来源值；`resolve_station` 保持 `LOCAL_SIMULATED`。
 2. `Settings` 新增/兼容配置：`RAILWAY_JISU_APPKEY`/`JISU_API_KEY`/`JISU_APPKEY` 与 `RAILWAY_API_KEY` 同源（空占位不遮蔽），新增 `railway_timeout_seconds`（默认 8，>0 且 ≤60）、`railway_jisu_base_url`（默认官方）；health `railway_query` 能力键/reason 文案保持现状。
-3. 在线失败错误码集合（`RAILWAY_TIMEOUT`、`RAILWAY_NETWORK_ERROR`、`RAILWAY_AUTH_ERROR`、`RAILWAY_NOT_CONFIGURED`、`RAILWAY_QUOTA_EXHAUSTED`、`RAILWAY_RATE_LIMITED`、`RAILWAY_MAINTENANCE`、`RAILWAY_SERVICE_UNAVAILABLE`、`RAILWAY_INVALID_REQUEST`、`RAILWAY_MALFORMED_RESPONSE`、`RAILWAY_RESPONSE_TOO_LARGE`、`RAILWAY_CANCELLED`）及缓存未命中 `ONLINE_CACHE_MISS`（`NO_RESULT` + 提示重新查询）；`有/充足` 按契约保持 `UNKNOWN`/`remaining=null`（即使 1 人，与 W01 文档中 1 人 YES 的说明不同，按 #14 契约执行）；未知站使用确定性 UUID/`JSxxxx` 占位代码（城市 `未知`），非真实站码。
-4. `conversation_states.focus["railway_source"]` 状态结构与 `pending_switch`/`failed_query`（含 `tool` 字段的扁平只读参数）语义、同意后自动本地重跑 `search_trains`、拒绝保留在线与原结果、新会话隔离；仅成功完成轮次持久化。
+3. 在线失败错误码集合（`RAILWAY_TIMEOUT`、`RAILWAY_NETWORK_ERROR`、`RAILWAY_AUTH_ERROR`、`RAILWAY_NOT_CONFIGURED`、`RAILWAY_QUOTA_EXHAUSTED`、`RAILWAY_RATE_LIMITED`、`RAILWAY_MAINTENANCE`、`RAILWAY_SERVICE_UNAVAILABLE`、`RAILWAY_INVALID_REQUEST`、`RAILWAY_MALFORMED_RESPONSE`、`RAILWAY_RESPONSE_TOO_LARGE`、`RAILWAY_CANCELLED`）及缓存未命中 `ONLINE_CACHE_MISS`（`NO_RESULT` + 提示重新查询）；`有/充足` 按契约保持 `UNKNOWN`/`remaining=null`（即使 1 人，与 W01 文档中 1 人 YES 的说明不同，按 #14 契约执行）；未知站使用确定性 UUID/`JSxxxx` 占位代码（城市 `未知`），非真实站码；在线整体时限跨连接/读取/分块执行，超时/取消关闭响应且取消不写缓存。
+4. `conversation_states.focus["railway_source"]` 状态结构与 `pending_switch`/`failed_query`（含 `tool` 字段的扁平只读参数）语义、精确同意/拒绝/重试识别（裸“同意”/“切换到在线”不切换模拟，重试保持在线按 `failed_query` 只读在线重跑，失败不降级）、同意后自动本地重跑（`search_trains`/`get_train_details`/`check_availability`）、拒绝保留在线与原结果、新会话隔离；仅成功完成轮次持久化。REST `GET/PATCH /api/trips/{id}` 来源一致与在线经停/失败 503 语义见 `docs/api.md` 的 W08 补充（待用户知悉）。
 5. 在线规划查询窗口按上海业务日最多 3 天（超出返回 `RAILWAY_INVALID_REQUEST` 并由规划标记待核实）；在线失败在 `plan_trip` 中以 `DATA_UNAVAILABLE` 待核实缺口表达而非工具失败；候选缓存单进程内存 256/30 分钟。
 6. 未新增表/列/迁移；`focus["railway_source"]` 复用既有 JSON。
 

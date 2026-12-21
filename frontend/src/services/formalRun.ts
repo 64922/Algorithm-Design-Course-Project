@@ -77,7 +77,10 @@ export type FormalRunDeps = {
   ) => Promise<VersionSubmission>
   loadMessages: (entryKey: number) => Promise<ConversationMessage[]>
   refreshPlan?: (entryKey: number) => Promise<void>
-  applyCanvas?: (canvas: CanvasData) => void
+  applyCanvas?: (
+    canvas: CanvasData,
+    meta?: {runId?: string; entryKey?: number; allowNewPlan?: boolean},
+  ) => void
   notify: (message: string) => void
   activeKey: () => number
   fetchImpl?: FetchLike

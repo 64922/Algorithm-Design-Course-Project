@@ -3,8 +3,14 @@ import {
   CanvasRevisionGate,
   getConversationCanvas,
   getTrip,
+  type CanvasAcceptOptions,
   type CanvasData,
 } from './canvas'
+
+export type ApplyCanvasMeta = CanvasAcceptOptions & {
+  runId?: string
+  entryKey?: number
+}
 
 export function useServerCanvas(onApplied?: (canvas: CanvasData) => void) {
   const [canvas, setCanvas] = useState<CanvasData | null>(null)
@@ -20,8 +26,9 @@ export function useServerCanvas(onApplied?: (canvas: CanvasData) => void) {
   }, [])
 
   const applyCanvas = useCallback(
-    (next: CanvasData): boolean => {
-      if (!gateRef.current.accept(next)) return false
+    (next: CanvasData, options: ApplyCanvasMeta = {}): boolean => {
+      if (!gateRef.current.accept(next, options)) return false
+      syncToken.current += 1
       setView(next)
       onAppliedRef.current?.(next)
       return true
@@ -37,7 +44,7 @@ export function useServerCanvas(onApplied?: (canvas: CanvasData) => void) {
         setView(null)
         return
       }
-      gateRef.current.note(next)
+      gateRef.current.note(next, {makeCurrent: true})
       setView(next)
     },
     [setView],
@@ -50,22 +57,27 @@ export function useServerCanvas(onApplied?: (canvas: CanvasData) => void) {
   }, [setView])
 
   const resyncCanvas = useCallback(
-    async (conversationId: string) => {
+    async (conversationId: string, options: CanvasAcceptOptions = {}) => {
       const token = ++syncToken.current
+      const applyRestored = (next: CanvasData) => {
+        if (!gateRef.current.accept(next, options)) return
+        setView(next)
+        onAppliedRef.current?.(next)
+      }
       try {
         const state = await getConversationCanvas(conversationId)
         if (token !== syncToken.current) return
-        if (state.canvas) applyCanvas(state.canvas)
+        if (state.canvas) applyRestored(state.canvas)
         const planId = state.activePlan?.tripId ?? state.canvas?.planId
         if (!planId) return
         const detail = await getTrip(planId)
         if (token !== syncToken.current) return
-        if (detail.canvas) applyCanvas(detail.canvas)
+        if (detail.canvas) applyRestored(detail.canvas)
       } catch {
         // 恢复失败保留当前画布，下次刷新或重连再试。
       }
     },
-    [applyCanvas],
+    [setView],
   )
 
   const snapshot = useCallback(() => ({
@@ -78,6 +90,8 @@ export function useServerCanvas(onApplied?: (canvas: CanvasData) => void) {
     [],
   )
 
+  const currentPlan = useCallback(() => gateRef.current.currentPlan(), [])
+
   return {
     canvas,
     canvasRef,
@@ -87,5 +101,6 @@ export function useServerCanvas(onApplied?: (canvas: CanvasData) => void) {
     resyncCanvas,
     snapshot,
     maxRevision,
+    currentPlan,
   }
 }

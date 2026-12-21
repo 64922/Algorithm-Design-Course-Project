@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Callable
 
 import httpx
@@ -49,6 +50,7 @@ class JisuOnlineClient:
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
         transport: httpx.BaseTransport | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         if timeout_seconds <= 0:
             raise ValueError("在线铁路查询超时必须大于 0")
@@ -59,6 +61,7 @@ class JisuOnlineClient:
         self._timeout_seconds = timeout_seconds
         self._max_response_bytes = max_response_bytes
         self._transport = transport
+        self._monotonic = monotonic
         # 避免 HTTP 客户端库在 INFO/DEBUG 日志中打印带凭据查询参数的完整 URL。
         logging.getLogger("httpx").setLevel(logging.WARNING)
         logging.getLogger("httpcore").setLevel(logging.WARNING)
@@ -103,8 +106,16 @@ class JisuOnlineClient:
         *,
         cancel_check: CancelCheck | None,
     ) -> dict[str, object]:
-        if cancel_check is not None and cancel_check():
-            raise cancelled_error()
+        started = self._monotonic()
+        deadline = started + self._timeout_seconds
+
+        def check_abort() -> None:
+            if cancel_check is not None and cancel_check():
+                raise cancelled_error()
+            if self._monotonic() >= deadline:
+                raise timeout_error()
+
+        check_abort()
         if not self._appkey:
             raise not_configured_error()
         query = {"appkey": self._appkey, **params}
@@ -117,19 +128,24 @@ class JisuOnlineClient:
                 trust_env=False,
             ) as client:
                 with client.stream("GET", url, params=query) as response:
+                    check_abort()
                     if response.status_code != 200:
                         raise error_from_http_status(response.status_code)
                     chunks: list[bytes] = []
                     total = 0
-                    for chunk in response.iter_bytes():
-                        if cancel_check is not None and cancel_check():
-                            raise cancelled_error()
+                    iterator = response.iter_bytes()
+                    while True:
+                        check_abort()
+                        try:
+                            chunk = next(iterator)
+                        except StopIteration:
+                            break
+                        check_abort()
                         if total + len(chunk) > self._max_response_bytes:
                             raise response_too_large_error()
                         chunks.append(chunk)
                         total += len(chunk)
-                    if cancel_check is not None and cancel_check():
-                        raise cancelled_error()
+                    check_abort()
         except OnlineRailwayError:
             raise
         except httpx.TimeoutException:

@@ -11,16 +11,19 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
 from sqlalchemy import select
 
+from app.agent.railway_source_stage import resolve_effective_source
 from app.api.errors import error_body, request_id_for
 from app.conversation.models import ConversationState
 from app.conversation.state import update_conversation_state
+from app.core.config import Settings
 from app.database.session import Database
 from app.planning.canvas import CanvasData, StopsLookup, build_canvas
 from app.planning.modification import PlanConflictError, modify_trip
 from app.planning.modification_schemas import KNOWN_CHANGE_FIELDS, PlanChanges
 from app.planning.schemas import PlanningResult
 from app.planning.service import PlanningService
-from app.railway.enums import SeatType
+from app.railway.enums import SOURCE_LOCAL_SIMULATED, DataSource, SeatType
+from app.railway.online_errors import OnlineRailwayError
 from app.railway.schemas import TrainStop
 from app.railway.service import RailwayQueryService
 from app.trips import service as trips_service
@@ -61,6 +64,7 @@ class TripPatchRequest(BaseModel):
     segments: list[dict[str, Any]] | None = None
     stay_extension: dict[str, Any] | None = None
     stay_extensions: list[dict[str, Any]] | None = None
+    conversation_id: uuid.UUID | None = None
 
     @field_validator("expected_revision", "revision", mode="before")
     @classmethod
@@ -73,6 +77,8 @@ class TripPatchRequest(BaseModel):
 
     @model_validator(mode="after")
     def _validate_request(self) -> TripPatchRequest:
+        if self.expected_revision is None and self.revision is None:
+            raise ValueError("expected_revision 必填")
         if (
             self.expected_revision is not None
             and self.revision is not None
@@ -91,12 +97,14 @@ class TripPatchRequest(BaseModel):
             raise ValueError("至少需要提供 changes 或一项修改字段")
         return self
 
-    def expected(self) -> int | None:
-        return (
+    def expected(self) -> int:
+        revision = (
             self.expected_revision
             if self.expected_revision is not None
             else self.revision
         )
+        assert revision is not None
+        return revision
 
     def plan_changes(self) -> PlanChanges:
         if "changes" in self.model_fields_set:
@@ -115,6 +123,18 @@ def _database(request: Request) -> Database:
     return cast(Database, request.app.state.database)
 
 
+def _railway(request: Request) -> RailwayQueryService:
+    """复用应用装配的工具注册表在线客户端/设置，保证 REST 与对话来源一致。"""
+
+    database = _database(request)
+    registry = getattr(request.app.state, "tool_registry", None)
+    railway = getattr(registry, "railway", None)
+    if isinstance(railway, RailwayQueryService):
+        return railway
+    settings = cast(Settings, request.app.state.settings)
+    return RailwayQueryService(database, settings=settings)
+
+
 def _json_error(
     request: Request,
     status_code: int,
@@ -131,11 +151,26 @@ def _json_error(
     return JSONResponse(status_code=status_code, content=body)
 
 
-def _stops_lookup(railway: RailwayQueryService) -> StopsLookup:
+def _stops_lookup(
+    railway: RailwayQueryService, source: DataSource
+) -> StopsLookup:
     def lookup(candidate_id: uuid.UUID) -> list[TrainStop] | None:
-        return railway.stops_for([candidate_id]).get(candidate_id)
+        return railway.stops_for([candidate_id], source=source).get(candidate_id)
 
     return lookup
+
+
+def _plan_source(plan: TripPlan) -> DataSource:
+    sources = {
+        leg.source
+        for segment in plan.segments
+        for leg in segment.legs
+    }
+    if DataSource.ONLINE_JISU in sources:
+        return DataSource.ONLINE_JISU
+    if sources:
+        return next(iter(sources))
+    return SOURCE_LOCAL_SIMULATED
 
 
 def _bound_to_trip(
@@ -151,21 +186,48 @@ def _bound_to_trip(
     return False
 
 
-def _sync_conversation_binding(
-    session: Any, trip_id: uuid.UUID, canvas: CanvasData
-) -> None:
-    """PATCH 画布编辑后同步匹配会话的当前计划绑定，不改历史消息与分支树。"""
+def _conversation_refs(row: ConversationState) -> list[dict[str, Any]]:
+    return [
+        dict(item)
+        for item in (row.result_refs or [])
+        if isinstance(item, dict)
+    ]
+
+
+def _matching_states(
+    session: Any, trip_id: uuid.UUID, conversation_id: uuid.UUID | None
+) -> list[ConversationState]:
+    """仅返回确实引用该 trip 的会话；显式 conversation_id 时只检查该会话。"""
+
     trip_text = str(trip_id)
-    rows = list(session.scalars(select(ConversationState)))
+    if conversation_id is not None:
+        rows = list(
+            session.scalars(
+                select(ConversationState).where(
+                    ConversationState.conversation_id == conversation_id
+                )
+            )
+        )
+    else:
+        rows = list(session.scalars(select(ConversationState)))
+    return [
+        row
+        for row in rows
+        if _bound_to_trip(
+            dict(row.focus or {}), _conversation_refs(row), trip_text
+        )
+    ]
+
+
+def _sync_conversation_binding(
+    session: Any, rows: list[ConversationState], trip_id: uuid.UUID, canvas: CanvasData
+) -> None:
+    """PATCH 画布编辑后只同步已匹配的会话，不改历史消息与分支树。"""
+
+    trip_text = str(trip_id)
     for row in rows:
         focus = dict(row.focus or {})
-        refs = [
-            dict(item)
-            for item in (row.result_refs or [])
-            if isinstance(item, dict)
-        ]
-        if not _bound_to_trip(focus, refs, trip_text):
-            continue
+        refs = _conversation_refs(row)
         focus["last_canvas"] = canvas.model_dump(mode="json")
         focus["active_plan"] = {"trip_id": trip_text, "revision": canvas.revision}
         refs.append(
@@ -187,7 +249,7 @@ def _sync_conversation_binding(
 )
 def get_trip(request: Request, trip_id: uuid.UUID) -> TripGetResponse:
     database = _database(request)
-    railway = RailwayQueryService(database)
+    railway = _railway(request)
     try:
         with database.session() as session:
             plan = trips_service.get_trip(session, trip_id)
@@ -195,11 +257,12 @@ def get_trip(request: Request, trip_id: uuid.UUID) -> TripGetResponse:
         raise HTTPException(status_code=404, detail="行程计划不存在或已被删除") from error
     except TripValidationError as error:
         raise HTTPException(status_code=422, detail="行程计划数据无效") from error
+    source = _plan_source(plan)
     canvas = build_canvas(
         plan,
         planning=None,
         result_set_id=None,
-        stops_lookup=_stops_lookup(railway),
+        stops_lookup=_stops_lookup(railway, source),
     )
     return TripGetResponse(plan=plan, revision=plan.revision, canvas=canvas)
 
@@ -221,22 +284,42 @@ def patch_trip(request: Request, trip_id: uuid.UUID, payload: TripPatchRequest) 
             retryable=False,
         )
     expected_revision = payload.expected()
-    planning = PlanningService(database)
-    railway = RailwayQueryService(database)
+    railway = _railway(request)
+    planning = PlanningService(database, railway=railway)
+    online_errors: list[OnlineRailwayError] = []
     try:
         with database.session() as session:
-            if expected_revision is None:
-                expected_revision = trips_service.get_trip(session, trip_id).revision
+            matched_rows = _matching_states(
+                session, trip_id, payload.conversation_id
+            )
+            focus_context: dict[str, Any] = {}
+            if payload.conversation_id is not None:
+                explicit = session.scalar(
+                    select(ConversationState).where(
+                        ConversationState.conversation_id == payload.conversation_id
+                    )
+                )
+                if explicit is not None:
+                    focus_context = dict(explicit.focus or {})
+            elif matched_rows:
+                focus_context = dict(matched_rows[0].focus or {})
+            source = resolve_effective_source(
+                focus_context, online_configured=railway.online_configured
+            )
             result = modify_trip(
                 session,
                 trip_id=trip_id,
                 expected_revision=expected_revision,
                 changes=changes,
                 planning_service=planning,
-                stops_lookup=_stops_lookup(railway),
+                stops_lookup=_stops_lookup(railway, source),
+                source=source,
+                on_online_error=online_errors.append,
             )
             if result.canvas is not None:
-                _sync_conversation_binding(session, trip_id, result.canvas)
+                _sync_conversation_binding(
+                    session, matched_rows, trip_id, result.canvas
+                )
     except TripNotFound as error:
         raise HTTPException(status_code=404, detail="行程计划不存在或已被删除") from error
     except TripRevisionConflict as error:
@@ -250,6 +333,15 @@ def patch_trip(request: Request, trip_id: uuid.UUID, payload: TripPatchRequest) 
             extra={"latest_trip_id": str(trip_id), "latest_revision": latest},
         )
     except PlanConflictError as error:
+        if online_errors:
+            online_error = online_errors[0]
+            return _json_error(
+                request,
+                503,
+                online_error.code,
+                online_error.message,
+                retryable=online_error.retryable,
+            )
         return _json_error(
             request,
             409,

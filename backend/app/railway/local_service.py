@@ -49,6 +49,7 @@ from app.railway.schemas import (
     Train,
     TrainDetailsData,
 )
+from app.tool_contract import error_result_from
 
 logger = logging.getLogger("railmind.railway")
 
@@ -74,20 +75,6 @@ def _failed_error() -> ToolError:
         code="QUERY_FAILED",
         message="铁路查询处理失败，请稍后重试",
         retryable=False,
-    )
-
-
-def _error_output(
-    output_type: type[OutputT], status: ToolStatus, error: ToolError
-) -> OutputT:
-    return output_type.model_validate(
-        {
-            "status": status,
-            "data": None,
-            "error": error,
-            "missing_fields": [],
-            "degraded": False,
-        }
     )
 
 
@@ -124,10 +111,10 @@ class LocalRailwayQueryService:
             logger.warning(
                 "railway tool %s unavailable: %s", operation, type(error).__name__
             )
-            return _error_output(output_type, ToolStatus.UNAVAILABLE, _unavailable_error())
+            return error_result_from(output_type, ToolStatus.UNAVAILABLE, _unavailable_error())
         except Exception as error:
             logger.error("railway tool %s failed: %s", operation, type(error).__name__)
-            return _error_output(output_type, ToolStatus.FAILED, _failed_error())
+            return error_result_from(output_type, ToolStatus.FAILED, _failed_error())
 
     def resolve_station(self, payload: ResolveStationInput) -> ResolveStationOutput:
         return self._execute(

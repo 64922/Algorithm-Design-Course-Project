@@ -30,6 +30,7 @@ class ToolError(BaseModel):
 
 
 DataT = TypeVar("DataT")
+ModelT = TypeVar("ModelT", bound=BaseModel)
 
 
 class ToolResult(BaseModel, Generic[DataT]):
@@ -44,4 +45,44 @@ class ToolResult(BaseModel, Generic[DataT]):
     degraded: bool = False
 
 
-__all__ = ["DataT", "ToolError", "ToolResult", "ToolStatus"]
+def error_result(
+    output_model: type[ModelT],
+    status: ToolStatus,
+    code: str,
+    message: str,
+    retryable: bool,
+) -> ModelT:
+    """构造统一失败信封，避免各服务重复拼装字段。"""
+
+    return error_result_from(
+        output_model,
+        status,
+        ToolError(code=code, message=message, retryable=retryable),
+    )
+
+
+def error_result_from(
+    output_model: type[ModelT],
+    status: ToolStatus,
+    error: ToolError,
+) -> ModelT:
+    return output_model.model_validate(
+        {
+            "status": status,
+            "data": None,
+            "error": error,
+            "missing_fields": [],
+            "degraded": False,
+        }
+    )
+
+
+__all__ = [
+    "DataT",
+    "ModelT",
+    "ToolError",
+    "ToolResult",
+    "ToolStatus",
+    "error_result",
+    "error_result_from",
+]

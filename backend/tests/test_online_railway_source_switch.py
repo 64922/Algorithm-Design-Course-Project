@@ -128,8 +128,20 @@ def test_health_reports_online_railway_from_jisu_appkey_without_leaking_key(
 
 
 def test_detect_source_decision_respects_negation_and_explicit_consent() -> None:
-    for text in ("同意", "同意，切换到本地模拟数据", "可以，用模拟数据", "改用本地模拟吧"):
+    for text in (
+        "同意切换",
+        "同意，切换到本地模拟数据",
+        "可以，用模拟数据",
+        "改用本地模拟吧",
+        "用模拟数据",
+    ):
         assert detect_source_decision(text) == "AGREE", text
+    for text in (
+        "切换到在线",
+        "改用在线",
+        "换成在线查询",
+    ):
+        assert detect_source_decision(text) != "AGREE", text
     for text in (
         "不同意",
         "拒绝切换",
@@ -137,10 +149,16 @@ def test_detect_source_decision_respects_negation_and_explicit_consent() -> None
         "不切换",
         "不要模拟数据",
         "继续在线",
-        "重试一次",
+        "保留在线",
+        "不用模拟",
+        "不要模拟",
         "暂时不切换",
     ):
         assert detect_source_decision(text) == "REFUSE", text
+    for text in ("重试", "重试一次", "再试一次", "重新查询"):
+        assert detect_source_decision(text) == "RETRY", text
+    # 仅说“同意”未明确切换本地模拟，不能误判为同意模拟。
+    assert detect_source_decision("同意") is None
     assert detect_source_decision("武汉到上海") is None
 
 
@@ -283,8 +301,11 @@ def test_failure_sets_pending_switch_keeps_old_results_and_refusal_stays_online(
             assert FAKE_APPKEY not in caplog.text
 
 
+@pytest.mark.parametrize(
+    "consent", ["同意，切换到本地模拟数据", "用模拟数据"]
+)
 def test_agreement_switches_reruns_failed_query_locally_and_new_conversation_isolated(
-    settings, monkeypatch
+    settings, monkeypatch, consent
 ) -> None:
     monkeypatch.setattr(conversation_service, "utc_now", lambda: FIXED_NOW)
     online_settings = make_online_settings(
@@ -309,7 +330,7 @@ def test_agreement_switches_reruns_failed_query_locally_and_new_conversation_iso
         assert len(transport.requests) == 1
 
         second = post_message(
-            api, conversation_id, "同意，切换到本地模拟数据", client_message_id="m2"
+            api, conversation_id, consent, client_message_id="m2"
         )
         run2 = wait_for_run(api, second["run_id"])
         assert run2["status"] == "COMPLETED"
@@ -355,3 +376,115 @@ def test_agreement_switches_reruns_failed_query_locally_and_new_conversation_iso
 
 
 
+
+
+def test_retry_reruns_failed_query_online_and_failure_does_not_switch_simulated(
+    settings, monkeypatch
+) -> None:
+    monkeypatch.setattr(conversation_service, "utc_now", lambda: FIXED_NOW)
+    online_settings = make_online_settings(
+        settings.sqlite_path.parent, settings.database_url
+    )
+    transport = RecordingTransport(
+        lambda request: (_ for _ in ()).throw(httpx.ReadTimeout("timeout"))
+    )
+    client = make_client(transport)
+    model = ControlledModel(answers=[["在线失败"], ["重试在线仍失败"]])
+    with app_with_tools(
+        online_settings,
+        model,
+        registry_factory=_registry_factory(online_settings, client),
+    ) as (_database, _registry, app, api):
+        conversation_id = create_conversation(api)
+        first = post_message(
+            api, conversation_id, "查询武汉到上海车次", client_message_id="m1"
+        )
+        assert wait_for_run(api, first["run_id"])["status"] == "COMPLETED"
+        assert _state(api, conversation_id)["focus"]["railway_source"]["pending_switch"] is True
+        assert len(transport.requests) == 1
+
+        second = post_message(api, conversation_id, "重试一次", client_message_id="m2")
+        assert wait_for_run(api, second["run_id"])["status"] == "COMPLETED"
+        state = _state(api, conversation_id)
+        record = state["focus"]["railway_source"]
+        assert record["mode"] == "ONLINE"
+        assert record["pending_switch"] is True
+        assert record["last_error_code"] == "RAILWAY_TIMEOUT"
+        assert record["failed_query"]["tool"] == "search_trains"
+        assert len(transport.requests) == 2
+        traces = app.state.run_manager.tool_executions(uuid.UUID(second["run_id"]))
+        assert [item.tool_name for item in traces] == ["search_trains"]
+        system = model.calls[1][0].content
+        assert '"source":"LOCAL_SIMULATED"' not in system
+        assert "在线铁路查询失败" in system
+
+
+def test_retry_online_success_clears_pending_without_switching_simulated(
+    settings, monkeypatch
+) -> None:
+    monkeypatch.setattr(conversation_service, "utc_now", lambda: FIXED_NOW)
+    online_settings = make_online_settings(
+        settings.sqlite_path.parent, settings.database_url
+    )
+    state = {"fail": True}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if state["fail"]:
+            raise httpx.ReadTimeout("timeout")
+        return httpx.Response(200, json=ticket_live_payload())
+
+    transport = RecordingTransport(handler)
+    client = make_client(transport)
+    model = ControlledModel(answers=[["在线失败"], ["重试成功"]])
+    with app_with_tools(
+        online_settings,
+        model,
+        registry_factory=_registry_factory(online_settings, client),
+    ) as (_database, _registry, _app, api):
+        conversation_id = create_conversation(api)
+        first = post_message(
+            api, conversation_id, "查询武汉到上海车次", client_message_id="m1"
+        )
+        assert wait_for_run(api, first["run_id"])["status"] == "COMPLETED"
+        state["fail"] = False
+        second = post_message(api, conversation_id, "重试", client_message_id="m2")
+        assert wait_for_run(api, second["run_id"])["status"] == "COMPLETED"
+        record = _state(api, conversation_id)["focus"]["railway_source"]
+        assert record["mode"] == "ONLINE"
+        assert record["pending_switch"] is False
+        assert "failed_query" not in record
+        assert len(transport.requests) == 2
+        payload = tool_context_payload(model.calls[1][0].content)
+        data = payload["tasks"][0]["data"]["data"]
+        assert data["source"] == "ONLINE_JISU"
+        assert data["items"][0]["train_number"] == "G2368"
+
+
+def test_switch_to_online_phrase_is_not_consent_and_keeps_online(
+    settings, monkeypatch
+) -> None:
+    monkeypatch.setattr(conversation_service, "utc_now", lambda: FIXED_NOW)
+    online_settings = make_online_settings(
+        settings.sqlite_path.parent, settings.database_url
+    )
+    transport = RecordingTransport(
+        lambda request: (_ for _ in ()).throw(httpx.ReadTimeout("timeout"))
+    )
+    model = ControlledModel(answers=[["在线失败"], ["继续在线"]])
+    with app_with_tools(
+        online_settings,
+        model,
+        registry_factory=_registry_factory(online_settings, make_client(transport)),
+    ) as (_database, _registry, app, api):
+        conversation_id = create_conversation(api)
+        first = post_message(
+            api, conversation_id, "查询武汉到上海车次", client_message_id="m1"
+        )
+        assert wait_for_run(api, first["run_id"])["status"] == "COMPLETED"
+        second = post_message(api, conversation_id, "切换到在线", client_message_id="m2")
+        assert wait_for_run(api, second["run_id"])["status"] == "COMPLETED"
+        record = _state(api, conversation_id)["focus"]["railway_source"]
+        assert record["mode"] == "ONLINE"
+        assert record["pending_switch"] is False
+        assert len(transport.requests) == 1
+        assert len(app.state.run_manager.tool_executions(uuid.UUID(second["run_id"]))) == 0

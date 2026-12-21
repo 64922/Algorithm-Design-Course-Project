@@ -5,6 +5,7 @@ import {
   getTrip,
   modifyTrip,
   parseCanvasData,
+  sourceLabel,
   tryParseCanvasUpdatedPayload,
 } from './canvas'
 import {
@@ -15,82 +16,11 @@ import {
 } from './canvasDraft'
 import {ApiError, type FetchLike} from './conversations'
 import {parseCanvasSnapshot} from './canvasSnapshot'
+import {sampleCanvasRaw} from './canvasTestFixtures'
+import {applyCanvasSnapshotView} from './canvasSnapshotView'
 import {createActiveRun, handleRunEvent, type FormalRunDeps} from './formalRun'
 import type {Turn} from './demo'
 import type {RunEvent} from './runs'
-
-export function sampleCanvasRaw(overrides: Record<string, unknown> = {}) {
-  return {
-    plan_id: '11111111-1111-1111-1111-111111111111',
-    revision: 1,
-    title: '武汉往返上海',
-    trip_type: 'ROUND_TRIP',
-    status: 'DRAFT',
-    passengers: [
-      {id: 'p1', display_name: '本人', position: 1},
-      {id: 'p2', display_name: '小王', position: 2},
-    ],
-    hard_budget: {amount_fen: 200000, scope: 'TRIP_TOTAL', segment_position: null},
-    preferred_budget: null,
-    constraints: {direct_only: false},
-    segments: [
-      {
-        position: 1,
-        origin: {kind: 'CITY', city: '武汉', station_code: null, station_name: null},
-        destination: {kind: 'CITY', city: '上海', station_code: null, station_name: null},
-        departure_date: '2026-12-25',
-        constraints: {departure_date: '2026-12-25'},
-        legs: [
-          {
-            position: 1,
-            candidate_id: 'c1',
-            train_number: 'G100',
-            train_type: 'G',
-            origin_station: {station_code: 'WHN', name: '武汉', city: '武汉'},
-            destination_station: {station_code: 'AOH', name: '上海虹桥', city: '上海'},
-            departure_at: '2026-12-25T01:00:00Z',
-            arrival_at: '2026-12-25T05:00:00Z',
-            duration_minutes: 240,
-            seat_type: 'SECOND_CLASS',
-            seat_type_name: '二等座',
-            price_fen: 37100,
-            availability: 'AVAILABLE',
-            remaining: 20,
-            source: 'LOCAL_SIMULATED',
-            queried_at: '2026-12-20T02:00:00Z',
-            stops: null,
-          },
-        ],
-        options: [
-          {
-            option_id: 'o1',
-            total_price_fen: 148400,
-            total_travel_minutes: 480,
-            transfer_count: 0,
-            tags: ['COMPREHENSIVE'],
-          },
-        ],
-        cost_fen: 74200,
-      },
-    ],
-    total_price_fen: 148400,
-    per_passenger_fen: 74200,
-    total_travel_minutes: 480,
-    budget_difference_fen: 51600,
-    source: 'LOCAL_SIMULATED',
-    queried_at: '2026-12-20T02:00:00Z',
-    coverage_note: '已查范围：直达与本地中转站',
-    disclaimer: '仅基于已查范围',
-    conflicts: [],
-    pending: [],
-    coverage_gaps: [],
-    recommended_option_ids: ['o1'],
-    selected_option_id: 'o1',
-    result_set_id: 'r1',
-    search_scope: {coverage_mode: 'DIRECT_ONLY'},
-    ...overrides,
-  }
-}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -151,7 +81,7 @@ describe('正式画布严格解析与版本门控', () => {
     expect(tryParseCanvasUpdatedPayload({plan_id: 'p', revision: 2, canvas: sampleCanvasRaw({plan_id: 'p'})})).toBeNull()
   })
 
-  it('CanvasRevisionGate 按 plan_id/revision 单调拒绝旧版本并允许新计划', () => {
+  it('CanvasRevisionGate 按 plan_id/revision 单调拒绝旧版本并允许当前合法新计划', () => {
     const gate = new CanvasRevisionGate()
     const v1 = parseCanvasData(sampleCanvasRaw())
     const v2 = parseCanvasData(sampleCanvasRaw({revision: 2}))
@@ -161,10 +91,58 @@ describe('正式画布严格解析与版本门控', () => {
     expect(gate.accept(v1)).toBe(false)
     gate.note(v1)
     expect(gate.maxRevision(v1.planId)).toBe(2)
-    const other = parseCanvasData(sampleCanvasRaw({plan_id: '22222222-2222-2222-2222-222222222222'}))
-    expect(gate.accept(other)).toBe(true)
+    const other = parseCanvasData(
+      sampleCanvasRaw({plan_id: '22222222-2222-2222-2222-222222222222'}),
+    )
+    // 跨 plan 的迟到事件默认拒绝；当前活跃执行显式允许全新计划才接受。
+    expect(gate.accept(other)).toBe(false)
+    expect(gate.currentPlan()).toBe(v1.planId)
+    expect(gate.accept(other, {allowNewPlan: true})).toBe(true)
+    expect(gate.currentPlan()).toBe(other.planId)
+    const oldAgain = parseCanvasData(sampleCanvasRaw({revision: 3}))
+    expect(gate.accept(oldAgain, {allowNewPlan: true})).toBe(false)
+    gate.note(v1, {makeCurrent: true})
+    expect(gate.currentPlan()).toBe(v1.planId)
     gate.clear()
     expect(gate.accept(v1)).toBe(true)
+  })
+
+  it('在线来源画布解析与中文来源标签', () => {
+    const raw = sampleCanvasRaw({
+      source: 'ONLINE_JISU',
+      disclaimer: 'ONLINE_JISU 在线查询数据，存在时效性，缺失保持未知',
+      segments: [
+        {
+          ...(sampleCanvasRaw().segments as Record<string, unknown>[])[0],
+          legs: [
+            {
+              ...(
+                (sampleCanvasRaw().segments as Record<string, unknown>[])[0]
+                  .legs as Record<string, unknown>[]
+              )[0],
+              source: 'ONLINE_JISU',
+              stops: [
+                {
+                  sequence: 1,
+                  station_name: '汉口',
+                  station_code: 'HKN',
+                  day_offset: 0,
+                  arrival_at: null,
+                  departure_at: '2026-12-25T23:38:00Z',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    const online = parseCanvasData(raw)
+    expect(online.source).toBe('ONLINE_JISU')
+    expect(online.segments[0].legs[0].source).toBe('ONLINE_JISU')
+    expect(online.segments[0].legs[0].stops?.[0].stationName).toBe('汉口')
+    expect(sourceLabel(online.source)).toBe('在线查询')
+    expect(sourceLabel('LOCAL_SIMULATED')).toBe('本地模拟')
+    expect(sourceLabel('UNKNOWN_SOURCE')).toBe('UNKNOWN_SOURCE')
   })
 })
 
@@ -291,11 +269,32 @@ describe('正式画布 REST 与草稿映射', () => {
     expect(parseCanvasSnapshot({serverCanvas: null, serverRevision: 0})?.serverCanvas).toBeNull()
     expect(serverCanvas.planId).toBe('11111111-1111-1111-1111-111111111111')
   })
+
+  it('分支快照恢复只恢复对应版本画布且不降低版本门控', () => {
+    const gate = new CanvasRevisionGate()
+    const v1 = parseCanvasSnapshot({
+      serverCanvas: sampleCanvasRaw({revision: 1}),
+      serverRevision: 1,
+    })?.serverCanvas
+    const v2 = parseCanvasSnapshot({
+      serverCanvas: sampleCanvasRaw({revision: 2}),
+      serverRevision: 2,
+    })?.serverCanvas
+    expect(v1?.revision).toBe(1)
+    expect(v2?.revision).toBe(2)
+    expect(gate.accept(v2!)).toBe(true)
+    // 用户切回旧分支版本：只恢复该版本画布视图，不回退已接受最高版本。
+    gate.note(v1!, {makeCurrent: true})
+    expect(gate.currentPlan()).toBe(v1!.planId)
+    expect(gate.maxRevision(v1!.planId)).toBe(2)
+    expect(gate.accept(v1!)).toBe(false)
+    expect(gate.accept(parseCanvasData(sampleCanvasRaw({revision: 3})))).toBe(true)
+  })
 })
 
 describe('canvas.updated 事件处理', () => {
-  it('校验负载并应用；非法负载与停止中的执行不应用', () => {
-    const applied: number[] = []
+  it('校验负载并应用；非法负载、跨 plan 旧事件与停止中的执行不应用', () => {
+    const applied: string[] = []
     const notices: string[] = []
     const turn: Turn = {q: 'q', a: '', steps: []}
     const state = {
@@ -303,6 +302,7 @@ describe('canvas.updated 事件处理', () => {
       turns: [turn],
       step: 0,
     }
+    const gate = new CanvasRevisionGate()
     const deps: FormalRunDeps = {
       getCurrent: () => state.current,
       setCurrent: run => {state.current = run},
@@ -311,7 +311,11 @@ describe('canvas.updated 事件处理', () => {
       endRun: () => undefined,
       submitMessage: async () => ({messageId: 'm', runId: 'r', status: 'PENDING'}),
       loadMessages: async () => [],
-      applyCanvas: canvas => {applied.push(canvas.revision)},
+      applyCanvas: (canvas, meta) => {
+        if (gate.accept(canvas, {allowNewPlan: meta?.allowNewPlan === true})) {
+          applied.push(canvas.planId)
+        }
+      },
       notify: message => {notices.push(message)},
       activeKey: () => 1,
     }
@@ -338,17 +342,105 @@ describe('canvas.updated 事件处理', () => {
       }),
       deps,
     )
-    expect(applied).toEqual([1])
-    run.stopping = true
+    expect(applied).toEqual(['11111111-1111-1111-1111-111111111111'])
+    // 同一活跃执行产生全新 plan 时接受；之后旧 plan 的迟到高版本事件被拒绝。
+    const secondPlan = '22222222-2222-2222-2222-222222222222'
     handleRunEvent(
       run,
       event(3, {
-        plan_id: '11111111-1111-1111-1111-111111111111',
-        revision: 2,
-        canvas: sampleCanvasRaw({revision: 2}),
+        plan_id: secondPlan,
+        revision: 1,
+        canvas: sampleCanvasRaw({plan_id: secondPlan}),
       }),
       deps,
     )
-    expect(applied).toEqual([1])
+    expect(applied).toEqual([
+      '11111111-1111-1111-1111-111111111111',
+      secondPlan,
+    ])
+    handleRunEvent(
+      run,
+      event(4, {
+        plan_id: '11111111-1111-1111-1111-111111111111',
+        revision: 5,
+        canvas: sampleCanvasRaw({revision: 5}),
+      }),
+      deps,
+    )
+    expect(applied).toHaveLength(2)
+    // 旧执行（非当前 current）事件被拒绝。
+    const oldRun = createActiveRun(1, 0)
+    oldRun.runId = 'run-old'
+    handleRunEvent(
+      oldRun,
+      event(5, {
+        plan_id: '33333333-3333-3333-3333-333333333333',
+        revision: 1,
+        canvas: sampleCanvasRaw({plan_id: '33333333-3333-3333-3333-333333333333'}),
+      }),
+      deps,
+    )
+    expect(applied).toHaveLength(2)
+    // 停止后迟到事件被拒绝。
+    run.stopping = true
+    handleRunEvent(
+      run,
+      event(6, {
+        plan_id: secondPlan,
+        revision: 2,
+        canvas: sampleCanvasRaw({plan_id: secondPlan, revision: 2}),
+      }),
+      deps,
+    )
+    expect(applied).toHaveLength(2)
+    // 会话 key 变更后当前 run 的事件也不再应用。
+    run.stopping = false
+    deps.activeKey = () => 2
+    handleRunEvent(
+      run,
+      event(7, {
+        plan_id: secondPlan,
+        revision: 2,
+        canvas: sampleCanvasRaw({plan_id: secondPlan, revision: 2}),
+      }),
+      deps,
+    )
+    expect(applied).toHaveLength(2)
+  })
+})
+
+describe('??????????', () => {
+  it('??????????????????????????', () => {
+    const parsed = parseCanvasSnapshot({
+      trip: null,
+      serverCanvas: sampleCanvasRaw({revision: 4}),
+      serverRevision: 4,
+    })
+    expect(parsed).not.toBeNull()
+    const restored: Array<number | null | undefined> = []
+    let fetchCalls = 0
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async () => {
+      fetchCalls += 1
+      throw new Error('??????')
+    }) as typeof fetch
+    try {
+      applyCanvasSnapshotView(parsed!, {
+        formal: true,
+        onlyNewer: false,
+        setTrip: () => undefined,
+        setRoute: () => undefined,
+        setId: () => undefined,
+        setNum: () => undefined,
+        setMode: () => undefined,
+        notice: () => undefined,
+        maxRevision: () => 0,
+        restore: canvas => restored.push(canvas?.revision),
+      })
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+    expect(restored).toEqual([4])
+    expect(fetchCalls).toBe(0)
   })
 })

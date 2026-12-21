@@ -24,30 +24,41 @@ from app.railway.online_errors import (
     OnlineRailwayError,
     sanitize_failure_payload,
 )
-from app.railway.schemas import SearchTrainsInput
+from app.railway.schemas import (
+    CheckAvailabilityInput,
+    GetTrainDetailsInput,
+    SearchTrainsInput,
+)
 from app.railway.service import RailwayQueryService
 
 if TYPE_CHECKING:
     from app.agent.tool_registry import AgentContext, ToolHandler
 
-SourceDecision = Literal["AGREE", "REFUSE"]
+SourceDecision = Literal["AGREE", "REFUSE", "RETRY"]
 FOCUS_SOURCE_KEY = "railway_source"
 MODE_ONLINE = "ONLINE"
 MODE_SIMULATED = "SIMULATED"
 
+# 拒绝/否定与保留在线：命中后绝不切换模拟。注意不要匹配“不要在线/不要模拟”等同词。
 _REFUSE_PATTERNS = (
-    re.compile(r"不同意|拒绝|不要|不用|不要切换|不切换|别切换|别切|无需切换|不需要切换|不用切换|不用切"),
-    re.compile(r"不想切换|暂不切换|暂时不切换|先不切换|先不用|算了|不需要"),
-    re.compile(r"不用模拟|不要模拟|不使用模拟|不需要模拟|别用模拟|别用本地模拟"),
-    re.compile(r"继续在线|保持在线|仍然在线|还是在线|继续使用在线|保持使用在线"),
-    re.compile(r"重试|再试一次|再查一次|继续查在线|不用换|不要换|不换"),
+    re.compile(r"不同意|拒绝|暂不|暂时不|先不|不想|算了|无需切换|不需要切换|不切换|别切换|别切|不换"),
+    re.compile(r"不用切换|不用切|不用换|不要切换|不要换|不需要"),
+    re.compile(
+        r"不用模拟|不要模拟|不使用模拟|不需要模拟|不模拟|别用模拟|别用本地模拟|"
+        r"不要用模拟|不要本地模拟|不用本地模拟|不使用本地模拟"
+    ),
+    re.compile(
+        r"(?:继续|保持|保留|仍然|还是|继续使用|保持使用)\s*(?:使用)?在线|"
+        r"(?:切换|切回|改用|换成|使用|用)\s*(?:到|回)?\s*在线"
+    ),
 )
 _AGREE_PATTERNS = (
-    re.compile(r"同意|同意切换|同意改用|同意使用"),
-    re.compile(r"切换|切到|改用|换成|换成本地|换成模拟"),
-    re.compile(r"用模拟|使用模拟|用本地模拟|使用本地模拟|本地模拟数据|模拟数据|模拟查询"),
-    re.compile(r"^可以[，,。！!\s]*(用|使用|切换|改用|换成)"),
-    re.compile(r"^(好的|好吧|行)[，,。！!\s]*(用|使用|切换|改用|换成)"),
+    re.compile(r"模拟"),
+    re.compile(r"同意\s*(?:切换|改用|换成|换到|使用本地|用本地)"),
+    re.compile(r"^(?:可以|好的|好吧|行)[，,。！!\s]*(?:切换|改用|换成)"),
+)
+_RETRY_PATTERNS = (
+    re.compile(r"重试|再试一次|再查一次|重新查询|重新查|再查一下|重新试|再试|再次查询"),
 )
 
 _FAILED_QUERY_KEYS = {
@@ -64,7 +75,11 @@ _FAILED_QUERY_KEYS = {
     "get_train_details": ("candidate_id",),
     "check_availability": ("candidate_id", "seat_type", "passenger_count"),
 }
-_AUTO_RERUN_TOOL = "search_trains"
+_RECOVERY_MODELS: dict[str, type[BaseModel]] = {
+    "search_trains": SearchTrainsInput,
+    "get_train_details": GetTrainDetailsInput,
+    "check_availability": CheckAvailabilityInput,
+}
 
 
 @dataclass(frozen=True)
@@ -72,12 +87,13 @@ class TurnSourcePlan:
     effective_source: DataSource
     focus_record: dict[str, Any] | None = None
     recovery_params: dict[str, Any] | None = None
+    recovery_tool: str | None = None
     notice: dict[str, Any] | None = None
     decision: SourceDecision | None = None
 
 
 def detect_source_decision(text: str) -> SourceDecision | None:
-    """仅从用户原话识别切换数据源的明确同意或拒绝；否定优先，避免误同意。"""
+    """仅从用户原话识别切换数据源的明确同意、拒绝或在线阅读重试；否定优先。"""
 
     normalized = " ".join(text.split())
     if not normalized:
@@ -86,6 +102,8 @@ def detect_source_decision(text: str) -> SourceDecision | None:
         return "REFUSE"
     if any(pattern.search(normalized) for pattern in _AGREE_PATTERNS):
         return "AGREE"
+    if any(pattern.search(normalized) for pattern in _RETRY_PATTERNS):
+        return "RETRY"
     return None
 
 
@@ -145,17 +163,23 @@ def build_failed_query(
     return {"tool": tool, **clean}
 
 
-def _recovery_params(failed_query: object) -> dict[str, Any] | None:
+def _recovery_params(
+    failed_query: object,
+) -> tuple[str, dict[str, Any]] | None:
     if not isinstance(failed_query, dict):
         return None
-    if failed_query.get("tool") != _AUTO_RERUN_TOOL:
+    tool = failed_query.get("tool")
+    if not isinstance(tool, str):
+        return None
+    model = _RECOVERY_MODELS.get(tool)
+    if model is None:
         return None
     params = {key: value for key, value in failed_query.items() if key != "tool"}
     try:
-        validated = SearchTrainsInput.model_validate(params)
+        validated = model.model_validate(params)
     except ValidationError:
         return None
-    return validated.model_dump(mode="json")
+    return tool, validated.model_dump(mode="json")
 
 
 def _notice(
@@ -222,7 +246,8 @@ def prepare_turn_source(
         return TurnSourcePlan(
             effective_source=SOURCE_LOCAL_SIMULATED,
             focus_record=record,
-            recovery_params=recovery,
+            recovery_params=recovery[1] if recovery is not None else None,
+            recovery_tool=recovery[0] if recovery is not None else None,
             notice=notice,
             decision=decision,
         )
@@ -250,6 +275,58 @@ def prepare_turn_source(
         return TurnSourcePlan(
             effective_source=SOURCE_ONLINE_JISU,
             focus_record=record,
+            recovery_params=None,
+            notice=notice,
+            decision=decision,
+        )
+    if decision == "RETRY" and existing is not None:
+        recovery = _recovery_params(existing.get("failed_query"))
+        if recovery is not None:
+            tool, params = recovery
+            record = _build_record(
+                mode=MODE_ONLINE,
+                pending_switch=False,
+                last_error_code=None,
+                last_error_category=None,
+                failed_query=None,
+                now=now,
+            )
+            notice = _notice(
+                effective_source=SOURCE_ONLINE_JISU,
+                pending_switch=False,
+                action="ONLINE_RETRY",
+                error_code=str(existing.get("last_error_code") or "") or None,
+                error_category=str(existing.get("last_error_category") or "") or None,
+                message=None,
+                guidance=(
+                    "用户要求重试在线查询；保持 ONLINE_JISU，按已保存的只读查询重试在线"
+                    "（不切换本地模拟数据）。若在线仍失败，保持在线并重新记录待确认，"
+                    "不会自动切换模拟。"
+                ),
+            )
+            return TurnSourcePlan(
+                effective_source=SOURCE_ONLINE_JISU,
+                focus_record=record,
+                recovery_params=params,
+                recovery_tool=tool,
+                notice=notice,
+                decision=decision,
+            )
+        notice = _notice(
+            effective_source=SOURCE_ONLINE_JISU,
+            pending_switch=True,
+            action="ONLINE_RETRY",
+            error_code=str(existing.get("last_error_code") or "") or None,
+            error_category=str(existing.get("last_error_category") or "") or None,
+            message=None,
+            guidance=(
+                "用户要求重试在线查询；保持 ONLINE_JISU，不切换本地模拟数据。"
+                "该故障未保存可自动重跑的查询参数，请提示用户重新发送查询条件。"
+            ),
+        )
+        return TurnSourcePlan(
+            effective_source=SOURCE_ONLINE_JISU,
+            focus_record=None,
             recovery_params=None,
             notice=notice,
             decision=decision,
@@ -312,7 +389,9 @@ def merge_source_notices(
     return merged
 
 
-def _coerce_context_source(context: AgentContext) -> DataSource:
+def context_source(context: AgentContext) -> DataSource:
+    """解析服务端绑定的工具上下文来源；非法值按本地模拟处理。"""
+
     try:
         return DataSource(context.railway_source)
     except ValueError:
@@ -358,7 +437,7 @@ def bind_railway_handler(
             BaseModel,
             method(
                 payload,
-                source=_coerce_context_source(context),
+                source=context_source(context),
                 cancel_check=context.cancel_check,
                 on_online_error=_online_callback(context, method_name, failed_query),
             ),
@@ -375,6 +454,7 @@ __all__ = [
     "bind_railway_handler",
     "build_failed_query",
     "build_failure_source_update",
+    "context_source",
     "detect_source_decision",
     "merge_source_notices",
     "plan_online_error_callback",

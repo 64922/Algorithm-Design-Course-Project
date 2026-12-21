@@ -48,6 +48,7 @@ export function finalizeRunTurn(
 
 export function handleRunEvent(run: ActiveRun, event: RunEvent, deps: FormalRunDeps): void {
   if (deps.getCurrent() !== run || run.terminal) return
+  if (deps.activeKey() !== run.entryKey) return
   const payload = event.payload
   const messageId = typeof payload.message_id === 'string' ? payload.message_id : ''
   const assistantId =
@@ -98,13 +99,18 @@ export function handleRunEvent(run: ActiveRun, event: RunEvent, deps: FormalRunD
     return
   }
   if (event.type === 'canvas.updated') {
-    if (run.stopping) return
+    if (run.stopping || deps.getCurrent() !== run) return
+    if (deps.activeKey() !== run.entryKey) return
     const canvas = tryParseCanvasUpdatedPayload(payload)
     if (!canvas) {
       deps.notify('画布更新格式不正确，已忽略')
       return
     }
-    deps.applyCanvas?.(canvas)
+    deps.applyCanvas?.(canvas, {
+      runId: run.runId,
+      entryKey: run.entryKey,
+      allowNewPlan: true,
+    })
     return
   }
   if (event.type === 'message.completed') {

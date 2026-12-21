@@ -1,18 +1,29 @@
-"""画布权威视图（CanvasData）构建：统一来自计划、规划结果与车次查询快照。
+"""???????CanvasData???????????????????????
 
-只负责协议视图转换，不发起新的规划算法；所有字段严格校验，缺失信息保持 null
-并在 pending 中明示，不编造经停、余票或价格。
+??????????????????????????????????? null
+?? pending ????????????????
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-
 from app.planning.budgeting import budget_actual_fen
+from app.planning.canvas_protocol import (
+    CANVAS_DISCLAIMER,
+    CANVAS_ONLINE_DISCLAIMER,
+    CanvasBudget,
+    CanvasData,
+    CanvasLeg,
+    CanvasLocation,
+    CanvasOption,
+    CanvasSegment,
+    CanvasStation,
+    StopsLookup,
+    result_set_id_for,
+)
 from app.planning.constraints import evaluate_option
 from app.planning.enums import IssueCode, OptionVerdict
 from app.planning.schemas import (
@@ -20,160 +31,15 @@ from app.planning.schemas import (
     OptionEvaluation,
     OptionSegment,
     PlanningResult,
-    SearchGap,
-    SearchScope,
 )
-from app.railway.enums import (
-    SEAT_TYPE_NAMES,
-    DataSource,
-    LocationKind,
-    SeatType,
-    TrainType,
-)
+from app.railway.enums import SEAT_TYPE_NAMES, DataSource
 from app.railway.schemas import TrainStop
-from app.trips.enums import BudgetScope, TripStatus, TripType
 from app.trips.schemas import (
     BudgetSpec,
-    PassengerRecord,
-    PlanConstraints,
     PlanLeg,
-    SegmentConstraints,
     SegmentLocation,
     TripPlan,
 )
-
-StopsLookup = Callable[[uuid.UUID], list[TrainStop] | None]
-CANVAS_DISCLAIMER = (
-    "结果仅基于已查范围与 LOCAL_SIMULATED 本地模拟数据，不代表实时余票或开行承诺；"
-    "未覆盖路线不做不可行断言，不宣称全网最优。"
-)
-
-
-class CanvasBudget(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    amount_fen: int = Field(ge=0)
-    scope: BudgetScope
-    segment_position: int | None = None
-
-    @field_validator("segment_position")
-    @classmethod
-    def _validate_segment_position(cls, value: int | None) -> int | None:
-        if value is not None and not 1 <= value <= 4:
-            raise ValueError("segment_position 必须在 1～4 之间")
-        return value
-
-
-class CanvasLocation(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    kind: LocationKind
-    city: str
-    station_code: str | None = None
-    station_name: str | None = None
-
-
-class CanvasStation(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    station_code: str
-    name: str
-    city: str
-
-
-class CanvasLeg(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    position: int = Field(ge=1, le=2)
-    candidate_id: uuid.UUID
-    train_number: str
-    train_type: TrainType
-    origin_station: CanvasStation
-    destination_station: CanvasStation
-    departure_at: datetime
-    arrival_at: datetime
-    duration_minutes: int = Field(ge=0)
-    seat_type: SeatType
-    seat_type_name: str
-    price_fen: int | None = None
-    availability: str
-    remaining: int | None = None
-    source: DataSource
-    queried_at: datetime
-    stops: list[TrainStop] | None = None
-
-    @field_validator("departure_at", "arrival_at", "queried_at", mode="after")
-    @classmethod
-    def _to_utc(cls, value: datetime) -> datetime:
-        if value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("时间必须包含时区信息")
-        return value.astimezone(UTC)
-
-
-class CanvasOption(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    option_id: uuid.UUID
-    total_price_fen: int | None = None
-    total_travel_minutes: int | None = None
-    transfer_count: int = Field(default=0, ge=0)
-    tags: list[str] = Field(default_factory=list)
-
-
-class CanvasSegment(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    position: int = Field(ge=1, le=4)
-    origin: CanvasLocation
-    destination: CanvasLocation
-    departure_date: str
-    constraints: SegmentConstraints
-    legs: list[CanvasLeg] = Field(default_factory=list)
-    options: list[CanvasOption] = Field(default_factory=list)
-    cost_fen: int | None = None
-
-
-class CanvasData(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    plan_id: uuid.UUID
-    revision: int = Field(ge=1)
-    title: str
-    trip_type: TripType
-    status: TripStatus
-    passengers: list[PassengerRecord]
-    hard_budget: CanvasBudget | None = None
-    preferred_budget: CanvasBudget | None = None
-    constraints: PlanConstraints = Field(default_factory=PlanConstraints)
-    segments: list[CanvasSegment]
-    total_price_fen: int | None = None
-    per_passenger_fen: int | None = None
-    total_travel_minutes: int | None = None
-    budget_difference_fen: int | None = None
-    source: DataSource
-    queried_at: datetime
-    coverage_note: str
-    disclaimer: str
-    conflicts: list[ConstraintIssue] = Field(default_factory=list)
-    pending: list[ConstraintIssue] = Field(default_factory=list)
-    coverage_gaps: list[SearchGap] = Field(default_factory=list)
-    recommended_option_ids: list[uuid.UUID] = Field(default_factory=list)
-    selected_option_id: uuid.UUID | None = None
-    result_set_id: uuid.UUID | None = None
-    search_scope: SearchScope | None = None
-
-    @field_validator("queried_at", mode="after")
-    @classmethod
-    def _to_utc(cls, value: datetime) -> datetime:
-        if value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("queried_at 必须包含时区信息")
-        return value.astimezone(UTC)
-
-
-def result_set_id_for(plan_id: uuid.UUID, revision: int) -> uuid.UUID:
-    return uuid.uuid5(
-        uuid.NAMESPACE_URL, f"railmind:planning:{plan_id}:{revision}"
-    )
 
 
 def _location(location: SegmentLocation) -> CanvasLocation:
@@ -352,19 +218,44 @@ def _latest_queried_at(plan: TripPlan, planning: PlanningResult | None) -> datet
 def _source(plan: TripPlan, planning: PlanningResult | None) -> DataSource:
     if planning is not None:
         return planning.source
-    for segment in sorted(plan.segments, key=lambda item: item.position):
-        for leg in sorted(segment.legs, key=lambda item: item.position):
-            return leg.source
+    legs = [
+        leg
+        for segment in sorted(plan.segments, key=lambda item: item.position)
+        for leg in sorted(segment.legs, key=lambda item: item.position)
+    ]
+    if any(leg.source is DataSource.ONLINE_JISU for leg in legs):
+        return DataSource.ONLINE_JISU
+    if legs:
+        return legs[0].source
     return DataSource.LOCAL_SIMULATED
 
 
-def _coverage_note(planning: PlanningResult | None) -> str:
+def _coverage_note(
+    planning: PlanningResult | None,
+    source: DataSource,
+    queried_at: datetime,
+) -> str:
     if planning is not None:
         return planning.search_scope.coverage_note
+    if source is DataSource.ONLINE_JISU:
+        return (
+            f"已保存计划画布：未重新查询车次；数据来源 {source.value} 在线查询；"
+            f"查询时间 {queried_at.astimezone(UTC).isoformat()}；"
+            "在线数据存在时效性，缺失或未返回的站码、经停、价格与余票保持未知"
+            "（null），不编造；有限覆盖不宣称全网最优，未覆盖路线不做不可行断言。"
+        )
     return (
-        "已保存计划画布：未重新查询车次；数据来源 LOCAL_SIMULATED；"
+        f"已保存计划画布：未重新查询车次；数据来源 {source.value}；"
         "有限覆盖不宣称全网最优，未覆盖路线不做不可行断言。"
     )
+
+
+def _disclaimer(planning: PlanningResult | None, source: DataSource) -> str:
+    if planning is not None:
+        return planning.disclaimer
+    if source is DataSource.ONLINE_JISU:
+        return CANVAS_ONLINE_DISCLAIMER
+    return CANVAS_DISCLAIMER
 
 
 def build_canvas(
@@ -410,6 +301,8 @@ def build_canvas(
         recommended_ids = [
             row.option_id for row in planning.recommendation.recommended
         ]
+    source = _source(plan, planning)
+    queried_at = _latest_queried_at(plan, planning)
     return CanvasData(
         plan_id=plan.id,
         revision=plan.revision,
@@ -425,10 +318,10 @@ def build_canvas(
         per_passenger_fen=selected.per_passenger_total_fen if selected else None,
         total_travel_minutes=selected.total_travel_minutes if selected else None,
         budget_difference_fen=difference,
-        source=_source(plan, planning),
-        queried_at=_latest_queried_at(plan, planning),
-        coverage_note=_coverage_note(planning),
-        disclaimer=planning.disclaimer if planning is not None else CANVAS_DISCLAIMER,
+        source=source,
+        queried_at=queried_at,
+        coverage_note=_coverage_note(planning, source, queried_at),
+        disclaimer=_disclaimer(planning, source),
         conflicts=conflicts,
         pending=pending,
         coverage_gaps=list(planning.coverage_gaps) if planning is not None else [],
@@ -472,6 +365,7 @@ def collect_stops(
 
 __all__ = [
     "CANVAS_DISCLAIMER",
+    "CANVAS_ONLINE_DISCLAIMER",
     "CanvasBudget",
     "CanvasData",
     "CanvasLeg",
@@ -479,6 +373,7 @@ __all__ = [
     "CanvasOption",
     "CanvasSegment",
     "CanvasStation",
+    "StopsLookup",
     "build_canvas",
     "canvas_from_plan_data",
     "canvas_payload",

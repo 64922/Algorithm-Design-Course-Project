@@ -3,7 +3,6 @@ from __future__ import annotations
 import uuid
 from datetime import date
 
-from planning_support import make_plan as _unused  # noqa: F401
 from sqlalchemy import func, select
 from w08_plan_canvas_support import FIXED_NOW, prepare_database, seeded_passengers
 
@@ -193,6 +192,9 @@ def test_trip_get_and_patch_rest_contract_conflict_and_validation(
         {"expected_revision": 3},
         {"expected_revision": 3, "changes": {"budget": None}, "title": "重叠"},
         {"expected_revision": 3, "revision": 4, "title": "不一致"},
+        {"changes": {"title": "缺少版本"}},
+        {"title": "缺少版本"},
+        {"expected_revision": None, "title": "空版本"},
     ):
         response = client.patch(f"/api/trips/{created.id}", json=bad)
         assert response.status_code == 422, (bad, response.text)
@@ -211,7 +213,13 @@ def test_trip_get_and_patch_rest_contract_conflict_and_validation(
         assert saved.revision == 3
         assert saved.title == "两人一等座"
         assert all(segment.legs for segment in saved.segments)
-    assert client.patch(f"/api/trips/{uuid.uuid4()}", json={"title": "x"}).status_code == 404
+    assert (
+        client.patch(
+            f"/api/trips/{uuid.uuid4()}",
+            json={"expected_revision": 1, "title": "x"},
+        ).status_code
+        == 404
+    )
     assert str(settings.database_url).startswith("sqlite:///")
 
 

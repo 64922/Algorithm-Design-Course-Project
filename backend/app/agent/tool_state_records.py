@@ -405,27 +405,10 @@ def apply_tool_records_to_state(
     return updated, refs
 
 
-
-def apply_tool_records_to_focus(
-    focus: dict[str, Any],
-    records: ToolStateRecords,
-) -> dict[str, Any]:
-    if (
-        not records.display_collections
-        and not records.pending_operations
-        and not records.focus_updates
-        and records.canvas is None
-    ):
-        return focus
-    updated, _refs = apply_tool_records_to_state(focus, [], records)
-    return updated
-
-
 __all__ = [
     "DEFAULT_DISPLAY_TTL",
     "ToolStateRecords",
     "apply_tool_records",
-    "apply_tool_records_to_focus",
     "apply_tool_records_to_state",
     "build_tool_state_records",
 ]

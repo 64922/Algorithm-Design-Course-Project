@@ -35,6 +35,7 @@ import {appendTranscript, degradedNotice, sourceAfterEdit, sourceAfterSend, sour
 import {createActiveRun,requestCancel,startFormalRun,type ActiveRun,type FormalRunDeps} from './services/formalRun'
 import {canvasFromTurns,canvasFromView,restoreTurnsFromBranchView} from './services/branches'
 import {parseCanvasSnapshot} from './services/canvasSnapshot'
+import {applyCanvasSnapshotView,buildBranchCanvasSnapshot} from './services/canvasSnapshotView'
 import {branchVersionTurn,clearedRetryTurn,inPlaceRetryTurn} from './services/formalSubmission'
 import {useServerCanvas} from './services/useServerCanvas'
 
@@ -104,15 +105,10 @@ function App(){
  const [slowTasks,slow]=useState(false)
  const start=useRef(0)
  const snapshot=():Branch=>({turns,context:{trip,route:current,id,num,mode}})
- function canvasSnapshot():Record<string,unknown>{
-   return {trip:trip??null,route:current??null,id,num,mode,...serverCanvas.snapshot()}
- }
+ function canvasSnapshot():Record<string,unknown>{return buildBranchCanvasSnapshot(trip,current,id,num,mode,serverCanvas.snapshot())}
  function applyCanvasSnapshot(raw:unknown,onlyNewer=false){
-   const v=parseCanvasSnapshot(raw)
-   if(!v){F('画布快照格式不正确，已忽略');return}
-   if('trip' in v)setTrip(v.trip??undefined)
-   if('route' in v)setCurrent(v.route??undefined)
-   if(v.id!==undefined)S(v.id);if(v.num!==undefined)N(v.num);if(v.mode!==undefined)H(v.mode);if(formal&&'serverCanvas' in v&&(!onlyNewer||(v.serverCanvas&&v.serverCanvas.revision>serverCanvas.maxRevision(v.serverCanvas.planId))))serverCanvas.restoreCanvasView(v.serverCanvas)
+   const v=parseCanvasSnapshot(raw);if(!v){F('画布快照格式不正确，已忽略');return}
+   applyCanvasSnapshotView(v,{formal,onlyNewer,setTrip,setRoute:setCurrent,setId:S,setNum:N,setMode:H,notice:F,maxRevision:serverCanvas.maxRevision,restore:serverCanvas.restoreCanvasView})
  }
  function begin(long=false){
    start.current=performance.now();slow(long);setStep(0);C(0)
@@ -198,7 +194,7 @@ function App(){
      submitVersion,
      loadMessages,
      refreshPlan:async key=>{const canvas=canvasFromView(await loadBranchView(key));if(canvas)applyCanvasSnapshot(canvas,true);const sid=hist.find(e=>e.key===key)?.serverId;if(sid)await serverCanvas.resyncCanvas(sid)},
-     applyCanvas:next=>{if(serverCanvas.applyCanvas(next))H(prev=>prev||1)},
+     applyCanvas:(next,meta)=>{if(meta?.entryKey!==undefined&&meta.entryKey!==activeKeyRef.current)return;if(meta?.runId&&activeRunRef.current?.runId&&activeRunRef.current.runId!==meta.runId)return;if(serverCanvas.applyCanvas(next,{allowNewPlan:meta?.allowNewPlan===true}))H(prev=>prev||1)},
      notify:F,
      activeKey:()=>activeKeyRef.current,
    }
@@ -277,7 +273,7 @@ function App(){
      show({turns:restored,context:empty})
      const canvas=canvasFromTurns(restored)
      if(canvas)applyCanvasSnapshot(canvas)
-     if(entry.serverId)void serverCanvas.resyncCanvas(entry.serverId)
+     if(entry.serverId)void serverCanvas.resyncCanvas(entry.serverId,{allowNewPlan:true})
      P(0);D('');Q('');I('');C(-1)
    },
  })

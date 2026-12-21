@@ -178,6 +178,30 @@ class OnlineRailwayGateway:
         )
         return train, stops
 
+    def stops(
+        self,
+        candidate_id: uuid.UUID,
+        *,
+        cancel_check: CancelCheck | None = None,
+    ) -> list[TrainStop] | None:
+        """在线候选经停：调用只读 /train/line；缓存未命中或无数据保持 None。"""
+
+        cached = self._cache.get(str(candidate_id))
+        if cached is None:
+            return None
+        try:
+            payload = self._client.fetch_line(
+                cached.train.train_number,
+                cached.query_date,
+                cancel_check=cancel_check,
+            )
+        except OnlineRailwayError as error:
+            if not is_no_data(error):
+                raise
+            return None
+        business_date = cached.train.departure_at.astimezone(SHANGHAI_TZ).date()
+        return map_line_stops(payload, business_date=business_date)
+
     def check_availability(
         self,
         candidate_id: uuid.UUID,
