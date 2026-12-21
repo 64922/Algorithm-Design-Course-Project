@@ -3,35 +3,27 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
-from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from datetime import datetime
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from app.core.time import to_utc
 from app.planning.canvas import StopsLookup, build_canvas, result_set_id_for
 from app.planning.comparison_canvas import budget_conflict_message
 from app.planning.constraints import evaluate_option
-from app.planning.enums import RecommendationStatus
+from app.planning.enums import IssueCode, OptionVerdict, RecommendationStatus
 from app.planning.modification_schemas import SelectionChange
-from app.planning.result_sets import find_result_set
+from app.planning.result_sets import ResultSetCollection, find_result_set
 from app.planning.schemas import OptionSegment, PlanningResult, RecommendedOption
-from app.railway.enums import DataSource
+from app.railway.enums import AvailabilityStatus
 from app.trips import service as trips_service
 from app.trips.errors import TripRevisionConflict
 from app.trips.schemas import PlanLeg, TripDraft, TripPlan
 
 if TYPE_CHECKING:
     from app.planning.modification import ModificationResult
-
-
-def _utc(value: datetime | None) -> datetime:
-    if value is None:
-        return datetime.now(UTC)
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 def _segment_legs(legs: list[PlanLeg]) -> list[PlanLeg]:
@@ -60,9 +52,8 @@ def adopt_selection(
     trip_id: uuid.UUID,
     expected_revision: int,
     selection: SelectionChange,
-    planning_sets: Mapping[str, Any] | None,
+    planning_sets: ResultSetCollection,
     now: datetime | None,
-    source: DataSource,
     stops_lookup: StopsLookup | None,
 ) -> ModificationResult:
     """校验结果集与当前计划，重新评估后原子保存新 revision；失败保留原计划。"""
@@ -71,7 +62,7 @@ def adopt_selection(
     plan = trips_service.get_trip(session, trip_id)
     if plan.revision != expected_revision:
         raise TripRevisionConflict(expected_revision, plan.revision)
-    snapshot = find_result_set(planning_sets or {}, selection.result_set_id)
+    snapshot = find_result_set(planning_sets, selection.result_set_id)
     if snapshot is None:
         raise PlanConflictError(
             "结果集不存在或不属于当前会话，请重新查询或对比方案；原计划已保留。"
@@ -80,13 +71,17 @@ def adopt_selection(
         raise PlanConflictError(
             "结果集已过期或与当前计划版本不一致，请重新查询或对比方案；原计划已保留。"
         )
-    current_time = _utc(now)
-    if current_time > snapshot.expires_at:
+    # 未注入时钟时使用快照查询时间，避免读取真实墙钟导致确定性调用误判过期。
+    effective_now = to_utc(now) if now is not None else to_utc(snapshot.queried_at)
+    if effective_now > snapshot.expires_at:
         raise PlanConflictError(
             "方案结果已过期，请重新查询或对比方案后再采用；原计划已保留。"
         )
     planning_result = snapshot.planning_result
-    if any(gap.code.value == "DATA_UNAVAILABLE" for gap in planning_result.coverage_gaps):
+    if any(
+        gap.code is IssueCode.DATA_UNAVAILABLE
+        for gap in planning_result.coverage_gaps
+    ):
         raise PlanConflictError(
             "查询失败或数据不可用，禁止采用旧数据，请重试成功后采用；原计划已保留。"
         )
@@ -153,7 +148,7 @@ def adopt_selection(
         raise PlanConflictError(
             f"所选方案无法通过当前计划校验：{error}；原计划已保留。"
         ) from error
-    if evaluation.verdict.value == "CONFLICT":
+    if evaluation.verdict is OptionVerdict.CONFLICT:
         message = budget_conflict_message(evaluation)
         if message is None:
             message = (
@@ -164,12 +159,12 @@ def adopt_selection(
         raise PlanConflictError(
             f"所选方案不满足当前条件：{message}；原计划已保留。"
         )
-    if evaluation.verdict.value == "UNVERIFIED":
+    if evaluation.verdict is OptionVerdict.UNVERIFIED:
         pending = evaluation.pending[0].message if evaluation.pending else "价格或余票待核实"
         raise PlanConflictError(
             f"存在待核实项：{pending}，暂不可采用；原计划已保留。"
         )
-    if evaluation.verdict.value != "FEASIBLE" or evaluation.total_price_fen is None:
+    if evaluation.verdict is not OptionVerdict.FEASIBLE or evaluation.total_price_fen is None:
         raise PlanConflictError("所选方案当前不可采用；原计划已保留。")
     passenger_count = len(plan.passengers)
     for option_segment in option_segments:
@@ -177,7 +172,7 @@ def adopt_selection(
             snapshot_offer = leg.service_snapshot
             if (
                 leg.price_fen is None
-                or snapshot_offer.availability.value != "AVAILABLE"
+                or snapshot_offer.availability is not AvailabilityStatus.AVAILABLE
                 or snapshot_offer.remaining is None
                 or snapshot_offer.remaining < passenger_count
             ):
@@ -213,7 +208,7 @@ def adopt_selection(
         trip_id,
         draft,
         expected_revision=expected_revision,
-        now=now,
+        now=effective_now,
     )
     next_revision = expected_revision + 1
     if saved.revision != next_revision:
@@ -233,7 +228,7 @@ def adopt_selection(
         planning=updated_planning,
         result_set_id=new_result_set_id,
         stops_lookup=stops_lookup,
-        now=now,
+        now=effective_now,
     )
     return ModificationResult(
         plan=saved,

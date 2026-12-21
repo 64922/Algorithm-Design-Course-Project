@@ -1,8 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {ArrowUp,ArrowUpRight,ArrowLeftRight,PanelLeft,SquarePen,Search,MapPinned,Tickets,BookOpen,FlaskConical,MessagesSquare,Mic,Square,Check,Bookmark,X,Minus,Plus,TrainFront,Info,CalendarDays,RotateCcw,ChevronRight,PanelRight,ChevronLeft} from 'lucide-react'
-import {Chat,Reader} from './Chat'
-import {CitationReader} from './CitationReader'
+import {Chat} from './Chat'
 import {AppDialogs} from './AppDialogs'
 import {branch,empty,failures,initialScene,respond,review,scenario,scenes,type Branch} from './services/dialogue'
 import {Orders,useTickets} from './studio/Orders'
@@ -11,13 +10,11 @@ import {Lab} from './studio/Lab'
 import './studio/studio.css'
 import {Trips,TripReview,LibraryDialog} from './trips/Trips'
 import {entry,useLibrary,type RecordTrip} from './trips/library'
-import {Compare,Review} from './compare/Compare'
+import {Review} from './compare/Compare'
 import {useCompare} from './compare/useCompare'
 import {layout,explain} from './compare/rank'
-import {Planner} from './planner/Planner'
-import {ServerPlanner} from './planner/ServerPlanner'
-import {ServerCompare} from './compare/ServerCompare'
 import {useServerCompareView} from './compare/serverCompareState'
+import {WorkspacePanel} from './WorkspacePanel'
 import {names,sample,type Trip} from './planner/model'
 import {confirmation,openPlan,planScene} from './planner/conversation'
 import {Mark} from './Art'
@@ -41,8 +38,11 @@ import {applyCanvasSnapshotView,buildBranchCanvasSnapshot} from './services/canv
 import {branchVersionTurn,clearedRetryTurn,inPlaceRetryTurn} from './services/formalSubmission'
 import {useServerCanvas} from './services/useServerCanvas'
 
-const formal=isFormalRuntime(),studio=Number(location.pathname.match(/Studio-([234])[.]html$/)?.[1]??0),FORMAL_COUNT=1_000_000_000
-const nav=['智能出行','我的行程','订单中心','铁路知识','算法实验室'],icons=[MessagesSquare,MapPinned,Tickets,BookOpen,FlaskConical]
+const formal=isFormalRuntime()
+const studio=Number(location.pathname.match(/Studio-([234])[.]html$/)?.[1]??0)
+const nav=['智能出行','我的行程','订单中心','铁路知识','算法实验室']
+const icons=[MessagesSquare,MapPinned,Tickets,BookOpen,FlaskConical]
+const FORMAL_COUNT=1_000_000_000
 
 function App(){
  const [mini,M]=useState(false), [page,P]=useState(0)
@@ -51,10 +51,11 @@ function App(){
  const [dialog,D]=useState(''),[search,Q]=useState(''),[count,C]=useState(-1)
  const [trip,setTrip]=useState<Trip>()
  const serverCanvas=useServerCanvas(()=>H(prev=>prev||1))
- const serverCompare=useServerCompareView()
- const tickets=useTickets(),[orders,addOrders]=useState<Trip[]>([])
+ const tickets=useTickets()
+ const [orders,addOrders]=useState<Trip[]>([])
  const pendingOrder=useRef<Trip|undefined>(undefined)
- const compare=useCompare(),library=useLibrary()
+ const compare=useCompare()
+ const library=useLibrary()
  function resume(p:RecordTrip){
    library.bind({session:sequence.current+1,id:p.id})
    library.list();launchPlan(p.t,true)
@@ -87,19 +88,21 @@ function App(){
  function adopt(t:Trip){
    updateTrip(t);H(1);compare.expand(false);F('已采用方案，行程已更新')
  }
- function adoptServer(){H(1);serverCompare.setWide(false);F('已采用方案，行程已更新')}
  function updateTrip(t:Trip){
    compare.clearSelection()
    pendingOrder.current=undefined;setTrip(t);N(t.riders.length)
    Y(old=>old.map(e=>e.key===active?{...e,title:t.name}:e))
  }
- const [width,W]=useState(review?51:54),[toast,F]=useState(''),field=useRef<HTMLTextAreaElement>(null)
+ const [width,W]=useState(review?51:54),[toast,F]=useState('')
+ const field=useRef<HTMLTextAreaElement>(null)
  const [scene,setScene]=useState(initialScene)
  const [failure,setFailure]=useState(0)
  const [reading,readSource]=useState(0)
  const [citationReader,setCitationReader]=useState<{index:number;citations:KnowledgeCitation[]}|null>(null)
  const openSource=(n:number,citations?:KnowledgeCitation[])=>{if(citations?.length){setCitationReader({index:n,citations});readSource(0)}else{setCitationReader(null);readSource(n)}}
- const [step,setStep]=useState(0),[slowTasks,slow]=useState(false),start=useRef(0)
+ const [step,setStep]=useState(0)
+ const [slowTasks,slow]=useState(false)
+ const start=useRef(0)
  const snapshot=():Branch=>({turns,context:{trip,route:current,id,num,mode}})
  function canvasSnapshot():Record<string,unknown>{return buildBranchCanvasSnapshot(trip,current,id,num,mode,serverCanvas.snapshot())}
  function applyCanvasSnapshot(raw:unknown,onlyNewer=false){
@@ -217,7 +220,7 @@ function App(){
  }
  function sendFormal(raw:string,reset=false,writeGuard=false,retryIndex?:number){
    if(running)return
-   if(formal&&mode===2&&compareRef.current?.(raw)){I('');return}
+   if(formal&&mode===2&&serverCompare.interpreterRef.current?.(raw)){I('');return}
    const inPlace=retryIndex!==undefined
    const messageSource=reset?'text':sourceRef.current
    updateSource(sourceAfterSend());setVoiceNotice('')
@@ -245,18 +248,21 @@ function App(){
  const running=count>=0,compact=mini||!!mode||!!reading||!!citationReader, home=!page&&!turns.length
  type Plan={route:Route,id:number,num:number}
  const [saved,B]=useState<Plan[]>([{route:routes[0],id:0,num:2}])
- const [current,setCurrent]=useState<Route>(),[voice,setVoice]=useState(false),[voiceNotice,setVoiceNotice]=useState('')
+ const [current,setCurrent]=useState<Route>()
+ const [voice,setVoice]=useState(false)
+ const [voiceNotice,setVoiceNotice]=useState('')
  const pendingFocus=useRef(false)
  const sourceRef=useRef<MessageSource>('text')
  function updateSource(next:MessageSource){sourceRef.current=next}
  const [active,setActive]=useState(0)
+ const serverCompare=useServerCompareView(active)
  useEffect(()=>{if(!voice&&pendingFocus.current){pendingFocus.current=false;field.current?.focus()}},[voice])
  useEffect(()=>{
-   serverCompare.reset()
    if(!layout){compare.clearSelection();compare.expand(false);compare.scores(false);compare.details(true)}
  },[active])
- const [editing,setEditing]=useState<Entry>(),sequence=useRef(0)
- const activeRunRef=useRef<ActiveRun|null>(null),compareRef=useRef<((text:string)=>boolean)|null>(null)
+ const [editing,setEditing]=useState<Entry>()
+ const sequence=useRef(0)
+ const activeRunRef=useRef<ActiveRun|null>(null)
  const activeKeyRef=useRef(active)
  useEffect(()=>{activeKeyRef.current=active},[active])
  useEffect(()=>()=>{activeRunRef.current?.controller.abort()},[])
@@ -480,11 +486,7 @@ function App(){
     }
     T(old=>old.map((t,j)=>j===i?{...t,vote:nextVote}:t));F(nextVote?'反馈已记录在本次会话':'已撤销反馈')
   }}/>
- {citationReader?<CitationReader citations={citationReader.citations} selectedIndex={citationReader.index} select={index=>setCitationReader({...citationReader,index})} close={()=>setCitationReader(null)}/> : reading?<Reader selected={reading} select={readSource} close={()=>readSource(0)}/> :!!mode&&(formal&&serverCanvas.canvas?(mode===2?<ServerCompare canvas={serverCanvas.canvas} view={serverCompare} interpreterRef={compareRef} adopt={adoptServer} notice={F}
-   back={()=>{serverCompare.setWide(false);H(1)}} commitCanvas={next=>{if(serverCanvas.applyCanvas(next))H(prev=>prev||1)}} onRetry={()=>{const sid=hist.find(e=>e.key===active)?.serverId;if(sid)void serverCanvas.resyncCanvas(sid,{allowNewPlan:true})}}/>:<ServerPlanner canvas={serverCanvas.canvas} tab={H} width={width}
-   resize={n=>W(Math.max(42,Math.min(61,n)))} commitCanvas={next=>{if(serverCanvas.applyCanvas(next))H(prev=>prev||1)}} notice={F}/>):trip&&!querying?mode===2?<Compare key={'compare-'+active} c={compare} t={trip} id={active} back={()=>{compare.expand(false);H(1)}} adopt={adopt}/>:<Planner key={'planner-'+active} trip={trip} tab={H} width={width}
-   resize={n=>W(Math.max(42,Math.min(61,n)))} commit={updateTrip} notice={F}
-   saved={library.items.some(x=>x.t===trip)} save={()=>storeTrip(trip)}/>:panel)}
+ <WorkspacePanel citationReader={citationReader} setCitationReader={setCitationReader} reading={reading} readSource={readSource} mode={mode} setMode={H} formal={formal} serverCanvas={serverCanvas} serverCompare={serverCompare} notice={F} retryServerCompare={()=>{const sid=hist.find(e=>e.key===active)?.serverId;if(sid)void serverCanvas.resyncCanvas(sid,{allowNewPlan:true})}} width={width} setWidth={W} trip={trip} querying={querying} compare={compare} active={active} adopt={adopt} updateTrip={updateTrip} library={library} storeTrip={storeTrip} panel={panel}/>
  </div>}
  {!page&&<footer>{home?'RailMind · 智能铁路出行助手　 /　 仅供原型体验，不产生真实订单':trip?'仅供交互体验 · 车次、时刻、价格与余票均为模拟数据':scene?scenes[scene-1][1]+'　·　模拟数据':'RailMind 可能出错，车次和政策请以铁路官方信息为准。'}</footer>}
  </main>

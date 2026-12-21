@@ -107,8 +107,6 @@ def test_relative_time_shift_parsing_variants_and_policy_not_misclassified() -> 
         ("晚半个小时回来", "LATER", 30, "RETURN"),
         ("晚30分钟回来", "LATER", 30, "RETURN"),
         ("晚一刻钟", "LATER", 15, "SEGMENTS"),
-        ("晚一点回来", "LATER", 30, "RETURN"),
-        ("早一点回来", "EARLIER", 30, "RETURN"),
         ("早半小时", "EARLIER", 30, "SEGMENTS"),
         ("提前1小时", "EARLIER", 60, "SEGMENTS"),
         ("去程提前半小时", "EARLIER", 30, "OUTBOUND"),
@@ -129,6 +127,22 @@ def test_relative_time_shift_parsing_variants_and_policy_not_misclassified() -> 
         assert "departure_time_window" not in fields, phrase
         assert "arrival_time_window" not in fields, phrase
     assert _field_map(_parse("晚一小时回来"))["target_segment"] == "RETURN"
+
+    # 模糊相对时间不产生相对时间字段，也不伪造成 01:00 时间窗或自动修改意图。
+    for phrase in (
+        "晚一点回来",
+        "早一点回来",
+        "晚点",
+        "不要太晚",
+        "推荐晚一点的方案",
+    ):
+        parsed = _parse(phrase)
+        fields = _field_map(parsed)
+        assert "relative_time_shift" not in fields, phrase
+        assert "departure_time_window" not in fields, phrase
+        assert "arrival_time_window" not in fields, phrase
+        assert BusinessIntent.MODIFY_TRIP not in parsed.business_intents, phrase
+        assert BusinessIntent.QUERY_POLICY not in parsed.business_intents, phrase
 
     delayed = _parse("列车晚点半小时还能退票吗")
     assert "relative_time_shift" not in _field_map(delayed)
@@ -196,6 +210,18 @@ def test_build_modify_trip_task_relative_shift_from_canvas_and_fallbacks(
             AgentContext(run_id=uuid.uuid4(), conversation_id=uuid.uuid4()),
         )
         assert not any(task.tool == "modify_trip" for task in ambiguous.graph.tasks)
+
+        # 模糊时间短语不派发自动修改，交由回答/对比路径澄清。
+        for phrase in ("晚一点回来", "早一点回来", "不要太晚"):
+            fuzzy_plan = DeterministicToolPlanner().plan(
+                _parse(phrase),
+                _binding(_canvases()),
+                registry,
+                AgentContext(run_id=uuid.uuid4(), conversation_id=uuid.uuid4()),
+            )
+            assert not any(
+                task.tool == "modify_trip" for task in fuzzy_plan.graph.tasks
+            ), phrase
 
         # 无 legs 时沿用已有约束平移；单段计划可定位到该段。
         canvas = _canvases()

@@ -221,7 +221,7 @@ _RELATIVE_SHIFT_RE = re.compile(
     r"(?P<direction>推迟|延后|顺延|后移|提前|提早|早|晚)\s*"
     r"(?P<amount>"
     r"(?:\d{1,3}|[零一二两三四五六七八九十]{1,3})\s*(?:个)?\s*(?:半)?\s*(?:小时|分钟|分)"
-    r"|半个?小时|一刻钟|一点)"
+    r"|半个?小时|一刻钟)"
 )
 _LATER_WORDS = {"推迟", "延后", "顺延", "后移", "晚"}
 
@@ -230,8 +230,6 @@ def _relative_shift_minutes(amount: str) -> int | None:
     cleaned = re.sub(r"\s+", "", amount)
     if cleaned == "一刻钟":
         return 15
-    if cleaned == "一点":
-        return 30
     if cleaned in {"半小时", "半个小时"}:
         return 30
     match = re.fullmatch(r"(.+?)(?:个)?(半)?(小时|分钟|分)", cleaned)
@@ -309,6 +307,7 @@ def extract_times(text: str) -> list[TimeMatch]:
                 and match.start() > 0
                 and text[match.start() - 1] in "早晚推迟延后顺移前"
             ):
+                # “晚一点/早一点”等模糊表达不解析成 01:00 时间窗。
                 continue
             if any(
                 match.start() < used_end and match.end() > used_start

@@ -1,7 +1,17 @@
 // 画布内嵌对比数据（CanvasData.comparison）严格解析：拒绝未知字段、非法枚举与损坏数字。
-import {ApiError} from './conversations'
-
-type JsonObject = Record<string, unknown>
+import {
+  arr,
+  bool,
+  int,
+  invalid,
+  keys,
+  nint,
+  nstr,
+  num,
+  obj,
+  oneOf,
+  str,
+} from './canvasJson'
 
 export type ComparisonProfile = 'COMPREHENSIVE' | 'ECONOMY' | 'TIME' | 'COMFORT'
 export type ComparisonStatus = 'RECOMMENDED' | 'NO_SOLUTION' | 'INSUFFICIENT_INFORMATION'
@@ -118,57 +128,6 @@ const TAGS = [
 const DIMENSIONS = [
   'PRICE', 'DURATION', 'TIME_MATCH', 'TRANSFER_CONVENIENCE', 'TRAIN_SEAT_MATCH',
 ] as const
-
-function invalid(message: string): ApiError {
-  return new ApiError(message, 0, 'INVALID_RESPONSE', true)
-}
-function obj(value: unknown, label: string): JsonObject {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw invalid(`服务返回${label}格式不正确，请稍后重试`)
-  }
-  return value as JsonObject
-}
-function keys(value: JsonObject, allowed: readonly string[], label: string): void {
-  for (const key of Object.keys(value)) {
-    if (!allowed.includes(key)) throw invalid(`服务返回${label}包含未知字段 ${key}`)
-  }
-}
-function str(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw invalid(`服务返回字段 ${label} 格式不正确`)
-  return value
-}
-function nstr(value: unknown, label: string): string | null {
-  if (value === null || value === undefined) return null
-  return str(value, label)
-}
-function bool(value: unknown, label: string): boolean {
-  if (typeof value !== 'boolean') throw invalid(`服务返回字段 ${label} 格式不正确`)
-  return value
-}
-function arr(value: unknown, label: string): unknown[] {
-  if (!Array.isArray(value)) throw invalid(`服务返回字段 ${label} 格式不正确`)
-  return value
-}
-function num(value: unknown, label: string, min = -Infinity, max = Infinity): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-    throw invalid(`服务返回字段 ${label} 格式不正确`)
-  }
-  return value
-}
-function int(value: unknown, label: string, min = -Infinity): number {
-  const parsed = num(value, label, min)
-  if (!Number.isInteger(parsed)) throw invalid(`服务返回字段 ${label} 格式不正确`)
-  return parsed
-}
-function nint(value: unknown, label: string, min = -Infinity): number | null {
-  if (value === null || value === undefined) return null
-  return int(value, label, min)
-}
-function oneOf<T extends string>(value: unknown, values: readonly T[], label: string): T {
-  const text = str(value, label)
-  if (!values.includes(text as T)) throw invalid(`服务返回字段 ${label} 枚举不合法`)
-  return text as T
-}
 
 function parseStation(value: unknown, label: string): ComparisonStation {
   const raw = obj(value, label)

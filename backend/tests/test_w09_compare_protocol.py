@@ -37,8 +37,10 @@ from app.planning.recommendation import recommend_trip_plan
 from app.planning.result_sets import (
     PlanningResultSet,
     build_result_set,
+    combine_result_sets,
     find_result_set,
     merge_result_sets,
+    result_set_collection,
 )
 from app.planning.schemas import OptionSegment
 from app.trips.enums import BudgetScope
@@ -63,9 +65,7 @@ def _context(
             for row in snapshot.planning_result.recommendation.recommended
         ),
         trip_revisions={snapshot.plan_id: trip_revision or snapshot.revision},
-        planning_sets={
-            str(snapshot.result_set_id): snapshot.model_dump(mode="json")
-        },
+        planning_sets=(snapshot,),
     )
 
 
@@ -164,6 +164,25 @@ def test_canvas_comparison_builds_three_two_one_zero_and_merged_tags() -> None:
     assert canvas.comparison is not None and len(canvas.comparison.options) == 1
     legacy_dump = build_canvas(one_plan, result_set_id=None).model_dump(mode="json")
     assert legacy_dump["comparison"] is None
+
+
+def test_missing_clock_falls_back_to_queried_at_not_wall_clock() -> None:
+    plan, planning, _ = three_option_plan()
+    # 固定查询时间为 2026-12-20；真实墙钟晚于 30 分钟 TTL，不能因此误判过期。
+    comparison = build_canvas_comparison(plan, planning, uuid.uuid4())
+    assert comparison is not None
+    assert comparison.adoptable is True
+    assert comparison.unavailable_reason is None
+    canvas = build_canvas(plan, planning=planning, result_set_id=uuid.uuid4())
+    assert canvas.comparison is not None
+    assert canvas.comparison.adoptable is True
+    snapshot = snapshot_from_planning(plan, planning)
+    raw = {str(snapshot.result_set_id): snapshot.model_dump(mode="json")}
+    assert result_set_collection((snapshot,)) == (snapshot,)
+    assert result_set_collection(raw) == (snapshot,)
+    combined = combine_result_sets(raw, (snapshot,))
+    assert combined == (snapshot,)
+    assert find_result_set(combined, snapshot.result_set_id) == snapshot
 
 
 def test_comparison_budget_224_expired_data_unavailable_and_unknown_stock() -> None:
@@ -335,6 +354,15 @@ def test_compare_and_recommend_handlers_real_results_and_strict_rejections(
         )
         assert unauthorized.status.value == "CONFLICT"
         assert unauthorized.error.code == "UNAUTHORIZED_OBJECT"
+
+        default_denied = compare_spec.handler(
+            CompareTripsInput(
+                result_set_id=snapshot.result_set_id, option_ids=requested
+            ),
+            _context(snapshot, allowed_sets=frozenset()),
+        )
+        assert default_denied.status.value == "CONFLICT"
+        assert default_denied.error.code == "UNAUTHORIZED_OBJECT"
 
         stale_revision = compare_spec.handler(
             CompareTripsInput(

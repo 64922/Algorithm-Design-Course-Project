@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
+from app.core.time import to_utc
 from app.planning.comparison_protocol import (
     CanvasComparison,
     ComparisonLeg,
@@ -13,18 +14,12 @@ from app.planning.comparison_protocol import (
     ComparisonStation,
 )
 from app.planning.constraints import evaluate_option
-from app.planning.enums import PreferenceProfile, RecommendationStatus
+from app.planning.enums import IssueCode, OptionVerdict, PreferenceProfile, RecommendationStatus
 from app.planning.schemas import OptionEvaluation, OptionSegment, PlanningResult, RecommendedOption
 from app.railway.enums import SEAT_TYPE_NAMES
 from app.trips.schemas import PlanLeg, TripPlan
 
 COMPARISON_TTL = timedelta(minutes=30)
-
-
-def _utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 def _comparison_leg(leg: PlanLeg) -> ComparisonLeg:
@@ -44,8 +39,8 @@ def _comparison_leg(leg: PlanLeg) -> ComparisonLeg:
             name=snapshot.destination_station.name,
             city=snapshot.destination_station.city,
         ),
-        departure_at=_utc(snapshot.departure_at),
-        arrival_at=_utc(snapshot.arrival_at),
+        departure_at=to_utc(snapshot.departure_at),
+        arrival_at=to_utc(snapshot.arrival_at),
         duration_minutes=snapshot.duration_minutes,
         seat_type=leg.seat_type,
         seat_type_name=SEAT_TYPE_NAMES[leg.seat_type],
@@ -53,7 +48,7 @@ def _comparison_leg(leg: PlanLeg) -> ComparisonLeg:
         availability=snapshot.availability.value,
         remaining=snapshot.remaining,
         source=leg.source,
-        queried_at=_utc(snapshot.queried_at),
+        queried_at=to_utc(snapshot.queried_at),
     )
 
 
@@ -94,7 +89,7 @@ def _reason_from_evaluation(evaluation: OptionEvaluation) -> str | None:
         return f"暂不可采用：{issue.message}"
     if evaluation.pending:
         return f"存在待核实项：{evaluation.pending[0].message}，暂不可采用。"
-    if evaluation.verdict.value != "FEASIBLE":
+    if evaluation.verdict is not OptionVerdict.FEASIBLE:
         return "当前候选不满足日期、换乘、预算或余票条件，暂不可采用。"
     if evaluation.total_price_fen is None or evaluation.per_passenger_total_fen is None:
         return "票价待核实，暂不可采用。"
@@ -193,9 +188,10 @@ def build_canvas_comparison(
     if planning is None or result_set_id is None:
         return None
     recommendation = planning.recommendation
-    queried_at = _utc(planning.queried_at)
+    queried_at = to_utc(planning.queried_at)
     expires_at = queried_at + COMPARISON_TTL
-    current_time = _utc(now) if now is not None else datetime.now(UTC)
+    # 未注入时钟时按查询时间确定性判断，不读取真实墙钟以免误判固定时钟快照过期。
+    current_time = to_utc(now) if now is not None else queried_at
     options = [
         _comparison_option(plan, row)
         for row in (recommendation.recommended if recommendation is not None else [])[:3]
@@ -206,7 +202,7 @@ def build_canvas_comparison(
         else RecommendationStatus.INSUFFICIENT_INFORMATION
     )
     data_unavailable = any(
-        gap.code.value == "DATA_UNAVAILABLE" for gap in planning.coverage_gaps
+        gap.code is IssueCode.DATA_UNAVAILABLE for gap in planning.coverage_gaps
     )
     expired = current_time > expires_at
     unavailable_reason: str | None = None

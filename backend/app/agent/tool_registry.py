@@ -33,6 +33,7 @@ from app.agent.tool_schemas import (
 from app.agent.trip_tool_handlers import build_trip_handlers
 from app.core.config import Settings
 from app.core.time import utc_now
+from app.planning.result_sets import PlanningResultSet
 from app.rag.qa_contracts import KnowledgeQueryResolution
 from app.rag.tool_schemas import (  # noqa: F401  # 复用 #19 知识工具契约
     GetKnowledgeSourceInput,
@@ -76,7 +77,7 @@ class AgentContext:
     allowed_option_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
     allowed_result_set_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
     allowed_passenger_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
-    planning_sets: dict[str, dict[str, Any]] = field(default_factory=dict)
+    planning_sets: tuple[PlanningResultSet, ...] = ()
     trip_revisions: dict[uuid.UUID, int] = field(default_factory=dict)
     allow_write_tools: bool = True
     knowledge_resolution: KnowledgeQueryResolution | None = None

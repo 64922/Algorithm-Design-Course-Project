@@ -3,24 +3,27 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
 
 from app.agent.primitives import parse_uuid
 from app.agent.state_stage import ConversationBinding
 from app.conversation.state_models import parse_session_memory
-from app.planning.result_sets import parse_result_sets
+from app.planning.result_sets import (
+    PlanningResultSet,
+    ResultSetCollection,
+    parse_result_sets,
+)
 
 
 def canvas_scopes(
     binding: ConversationBinding,
-) -> tuple[frozenset[uuid.UUID], frozenset[uuid.UUID], dict[str, dict[str, Any]]]:
+) -> tuple[frozenset[uuid.UUID], frozenset[uuid.UUID], ResultSetCollection]:
     allowed_options: set[uuid.UUID] = set()
     allowed_result_sets: set[uuid.UUID] = set()
-    planning_sets: dict[str, dict[str, Any]] = {}
-    for key, result_set in parse_result_sets(
+    planning_sets: list[PlanningResultSet] = []
+    for result_set in parse_result_sets(
         binding.focus.get("planning_result_sets")
-    ).items():
-        planning_sets[key] = result_set.model_dump(mode="json")
+    ).values():
+        planning_sets.append(result_set)
         allowed_result_sets.add(result_set.result_set_id)
         recommendation = result_set.planning_result.recommendation
         if recommendation is not None:
@@ -62,7 +65,7 @@ def canvas_scopes(
     return (
         frozenset(allowed_options),
         frozenset(allowed_result_sets),
-        planning_sets,
+        tuple(planning_sets),
     )
 
 
