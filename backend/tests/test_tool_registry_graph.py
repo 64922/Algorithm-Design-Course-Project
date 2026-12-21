@@ -123,7 +123,9 @@ def test_registry_marks_only_delivered_capabilities_available_and_never_fakes_su
             "delete_trip",
             "list_orders",
             "get_order_details",
+            "estimate_fee",
             "prepare_booking",
+            "prepare_refund",
         ):
             spec = registry.spec(name)
             assert spec is not None
@@ -132,10 +134,10 @@ def test_registry_marks_only_delivered_capabilities_available_and_never_fakes_su
             assert spec.unavailable_reason is None
 
         assert registry.spec("prepare_booking").mode is ToolMode.WRITE
+        assert registry.spec("prepare_refund").mode is ToolMode.WRITE
+        assert registry.spec("estimate_fee").mode is ToolMode.READ
 
         for name in (
-            "estimate_fee",
-            "prepare_refund",
             "prepare_change",
         ):
             spec = registry.spec(name)
@@ -243,7 +245,7 @@ def test_graph_validation_rejects_unknown_fields_tools_unavailable_duplicates_de
                 _graph(
                     TaskDefinition(
                         task_id="t1",
-                        tool="prepare_refund",
+                        tool="prepare_change",
                         params={},
                     )
                 ),

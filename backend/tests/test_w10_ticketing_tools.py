@@ -55,11 +55,14 @@ def test_ticketing_tool_handlers_prepare_authorization_validation_and_cancel(
         prepare_spec = registry.spec("prepare_booking")
         assert prepare_spec is not None and prepare_spec.available
         assert prepare_spec.handler is not None and prepare_spec.mode is ToolMode.WRITE
-        for name in ("list_orders", "get_order_details"):
+        for name in ("list_orders", "get_order_details", "estimate_fee"):
             spec = registry.spec(name)
             assert spec is not None and spec.available and spec.handler is not None
             assert spec.mode is ToolMode.READ
-        for name in ("estimate_fee", "prepare_refund", "prepare_change"):
+        refund_spec = registry.spec("prepare_refund")
+        assert refund_spec is not None and refund_spec.available
+        assert refund_spec.handler is not None and refund_spec.mode is ToolMode.WRITE
+        for name in ("prepare_change",):
             spec = registry.spec(name)
             assert spec is not None and not spec.available and spec.handler is None
         assert not {

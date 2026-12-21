@@ -35,7 +35,7 @@ from app.agent.repository import RunContext
 from app.agent.state import RunGone
 from app.agent.state_stage import load_conversation_binding
 from app.agent.task_graph import TaskDefinition, TaskGraph, TaskGraphError
-from app.agent.ticketing_context import load_order_scope
+from app.agent.ticketing_context import load_order_scope, load_ticket_scope
 from app.agent.tool_context import build_rejected_plan_context, build_tool_context_text
 from app.agent.tool_outcome import TaskExecutionOutcome
 from app.agent.tool_planner import DeterministicToolPlanner, TaskPlanner
@@ -224,6 +224,7 @@ async def execute_tool_stage(
         if confirmation.blocked:
             return ToolStageOutcome(context_text=confirmation.blocked_plan_context)
         order_ids, order_references = load_order_scope(database)
+        ticket_ids, ticket_scope = load_ticket_scope(database)
         agent_context = build_agent_context(
             run_id,
             context.conversation_id,
@@ -235,6 +236,8 @@ async def execute_tool_stage(
             cancel_check=lambda: cancel_event.is_set(),
             order_ids=order_ids,
             order_references=order_references,
+            ticket_ids=ticket_ids,
+            ticket_scope=ticket_scope,
         )
         planned = None
         if parse_result is not None:

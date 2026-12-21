@@ -1,4 +1,4 @@
-"""订单只读 REST：列表、详情与操作历史；不提供绕过对话的写接口。"""
+"""订单只读 REST：列表、详情、操作历史与只读退票试算；不提供写交易接口。"""
 
 from __future__ import annotations
 
@@ -7,12 +7,18 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.api.trip_support import database_of, json_error
+from app.api.trip_support import clock_of, database_of, json_error
 from app.ticketing import service as ticketing_service
-from app.ticketing.errors import OrderDataError, TicketValidationError
+from app.ticketing.errors import (
+    OrderDataError,
+    OrderNotFoundError,
+    QuoteConditionError,
+    TicketValidationError,
+)
+from app.ticketing.refund_schemas import EstimateFeeData, EstimateFeeInput
 from app.ticketing.schemas import (
     GetOrderDetailsData,
     OrderEventRecord,
@@ -29,6 +35,19 @@ class OrderListResponse(BaseModel):
 
 class OrderEventsResponse(BaseModel):
     items: list[OrderEventRecord]
+
+
+class RefundEstimateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ticket_ids: list[uuid.UUID] = Field(min_length=1, max_length=50)
+
+    @field_validator("ticket_ids")
+    @classmethod
+    def _unique_ticket_ids(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
+        if len(set(value)) != len(value):
+            raise ValueError("目标票不能重复")
+        return value
 
 
 @router.get("/orders", response_model=OrderListResponse, summary="查询订单列表（只读）")
@@ -64,6 +83,51 @@ def list_orders(
             retryable=True,
         )
     return OrderListResponse(items=items)
+
+
+@router.post(
+    "/orders/{order_id}/refund-estimate",
+    response_model=EstimateFeeData,
+    summary="退票费用只读试算（不写待办、票据或库存）",
+)
+def estimate_refund(
+    request: Request, order_id: uuid.UUID, payload: RefundEstimateRequest
+) -> object:
+    database = database_of(request)
+    try:
+        with database.session() as session:
+            data = ticketing_service.estimate_fee(
+                session,
+                EstimateFeeInput(
+                    order_id=order_id,
+                    ticket_ids=payload.ticket_ids,
+                    action="REFUND",
+                ),
+                now=clock_of(request)(),
+            )
+    except OrderNotFoundError as error:
+        return json_error(
+            request, 404, "ORDER_NOT_FOUND", error.message, retryable=False
+        )
+    except TicketValidationError as error:
+        return json_error(
+            request, 422, error.code, error.message, retryable=False
+        )
+    except OrderDataError as error:
+        return json_error(request, 422, "ORDER_INVALID", error.message, retryable=False)
+    except QuoteConditionError as error:
+        return json_error(
+            request, 409, error.code, error.message, retryable=error.retryable
+        )
+    except SQLAlchemyError:
+        return json_error(
+            request,
+            503,
+            "DATA_SOURCE_UNAVAILABLE",
+            "本地订单数据暂不可用，请稍后重试",
+            retryable=True,
+        )
+    return data
 
 
 @router.get(

@@ -63,16 +63,17 @@ def test_readonly_knowledge_tools_registered_and_no_write_or_ticket_tools(
             assert spec.unavailable_reason is None
             assert spec.input_model.model_config.get("extra") == "forbid"
             assert spec.output_model.model_config.get("extra") == "forbid"
-        for name in (
-            "prepare_refund",
-            "prepare_change",
-            "estimate_fee",
-        ):
-            spec = registry.spec(name)
-            assert spec is not None
-            assert spec.available is False
-            assert spec.handler is None
-            assert spec.unavailable_reason
+        change = registry.spec("prepare_change")
+        assert change is not None
+        assert change.available is False
+        assert change.handler is None
+        assert change.unavailable_reason
+        refund = registry.spec("prepare_refund")
+        assert refund is not None and refund.available is True
+        assert refund.handler is not None and refund.mode is ToolMode.WRITE
+        estimate = registry.spec("estimate_fee")
+        assert estimate is not None and estimate.available is True
+        assert estimate.handler is not None and estimate.mode is ToolMode.READ
         for name in ("prepare_booking", "list_orders", "get_order_details"):
             spec = registry.spec(name)
             assert spec is not None
