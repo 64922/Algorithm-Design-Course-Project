@@ -9,6 +9,7 @@ from app.api.health import router as health_router
 from app.api.knowledge import router as knowledge_router
 from app.api.passengers import router as passengers_router
 from app.api.runs import router as runs_router
+from app.api.trips import router as trips_router
 
 api_router = APIRouter(prefix="/api")
 api_router.include_router(health_router)
@@ -18,6 +19,7 @@ api_router.include_router(conversations_router)
 api_router.include_router(knowledge_router)
 api_router.include_router(passengers_router)
 api_router.include_router(runs_router)
+api_router.include_router(trips_router)
 
 
 @api_router.api_route(

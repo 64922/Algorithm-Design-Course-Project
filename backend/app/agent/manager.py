@@ -278,10 +278,23 @@ class RunManager:
                         if (
                             tool_stage.display_collections
                             or tool_stage.pending_operations
+                            or tool_stage.canvas is not None
                         ):
                             tool_records = ToolStateRecords(
                                 display_collections=tool_stage.display_collections,
                                 pending_operations=tool_stage.pending_operations,
+                                canvas=tool_stage.canvas,
+                            )
+                        if tool_stage.canvas is not None:
+                            canvas = tool_stage.canvas
+                            self._emit(
+                                run_id,
+                                "canvas.updated",
+                                {
+                                    "plan_id": str(canvas.plan_id),
+                                    "revision": canvas.revision,
+                                    "canvas": canvas.model_dump(mode="json"),
+                                },
                             )
                         qa_context = tool_stage.knowledge_qa
                         bundle = build_context_bundle(

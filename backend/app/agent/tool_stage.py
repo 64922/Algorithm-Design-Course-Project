@@ -35,8 +35,10 @@ from app.conversation.display_refs import DisplayCollection
 from app.conversation.state_models import PendingOperation
 from app.database.session import Database
 from app.nlp.schemas import ParseResult
+from app.planning.canvas import CanvasData
 from app.rag.qa_contracts import KnowledgeQaContext, KnowledgeQueryResolution
 from app.rag.tool_schemas import SearchRailwayKnowledgeOutput
+from app.trips.seed import passenger_id_for
 
 logger = logging.getLogger("railmind")
 _TOPIC_TOKEN_RE = re.compile(r"[\u4e00-\u9fff]{2,}|[A-Za-z0-9]{2,}")
@@ -51,6 +53,7 @@ class ToolStageOutcome:
     knowledge_only: bool = False
     display_collections: tuple[DisplayCollection, ...] = ()
     pending_operations: tuple[PendingOperation, ...] = ()
+    canvas: CanvasData | None = None
 
 
 def evidence_relevance(rerank_score: float | None) -> float:
@@ -136,6 +139,7 @@ def build_agent_context(
     *,
     allow_write_tools: bool = True,
     knowledge_resolution: KnowledgeQueryResolution | None = None,
+    cancel_event: object | None = None,
 ) -> AgentContext:
     allowed: dict[str, set[uuid.UUID]] = {
         "trip": set(),
@@ -155,7 +159,6 @@ def build_agent_context(
         "passenger": "passenger",
     }
     trip_revisions: dict[uuid.UUID, int] = {}
-    conflicting_revisions: set[uuid.UUID] = set()
     for ref in binding.result_refs:
         kind = kind_map.get(ref.kind.strip().lower())
         if kind is None:
@@ -165,14 +168,12 @@ def build_agent_context(
             continue
         allowed[kind].add(parsed)
         if kind == "trip" and ref.revision is not None:
-            existing = trip_revisions.get(parsed)
-            if parsed in conflicting_revisions or (
-                existing is not None and existing != ref.revision
-            ):
-                conflicting_revisions.add(parsed)
-                trip_revisions.pop(parsed, None)
-            else:
-                trip_revisions[parsed] = ref.revision
+            trip_revisions[parsed] = ref.revision
+    for position in range(1, 6):
+        allowed["passenger"].add(passenger_id_for(position))
+    draft_trip_id = uuid.uuid4()
+    allowed["trip"].add(draft_trip_id)
+    trip_revisions[draft_trip_id] = 1
     return AgentContext(
         run_id=run_id,
         conversation_id=conversation_id,
@@ -188,6 +189,8 @@ def build_agent_context(
         trip_revisions=trip_revisions,
         allow_write_tools=allow_write_tools,
         knowledge_resolution=knowledge_resolution,
+        draft_trip_id=draft_trip_id,
+        cancel_event=cancel_event,
     )
 
 
@@ -222,6 +225,7 @@ async def execute_tool_stage(
             binding,
             allow_write_tools=context.allow_write_tools,
             knowledge_resolution=knowledge_resolution,
+            cancel_event=cancel_event,
         )
         resolved_planner: TaskPlanner = planner or DeterministicToolPlanner()
         planned = resolved_planner.plan(parse_result, binding, registry, agent_context)
@@ -296,6 +300,7 @@ async def execute_tool_stage(
         knowledge_only=qa_context is not None and tools == {"search_railway_knowledge"},
         display_collections=records.display_collections,
         pending_operations=records.pending_operations,
+        canvas=records.canvas,
     )
 
 

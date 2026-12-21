@@ -13,7 +13,6 @@ from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent import tool_schemas
 from app.agent.errors import ErrorInfo, error_for
@@ -22,7 +21,6 @@ from app.agent.tool_schemas import (
     CheckAvailabilityOutput,
     GetTrainDetailsInput,
     GetTrainDetailsOutput,
-    PlanTripData,
     PlanTripInput,
     PlanTripOutput,
     ResolveStationInput,
@@ -30,6 +28,7 @@ from app.agent.tool_schemas import (
     SearchTrainsInput,
     SearchTrainsOutput,
 )
+from app.agent.trip_tool_handlers import build_trip_handlers
 from app.core.config import Settings
 from app.core.time import utc_now
 from app.rag.qa_contracts import KnowledgeQueryResolution
@@ -42,9 +41,6 @@ from app.rag.tool_schemas import (  # noqa: F401  # 复用 #19 知识工具契�
 from app.rag.tools import KnowledgeToolService
 from app.railway.service import RailwayQueryService
 from app.tool_contract import ToolError, ToolStatus
-from app.trips import service as trips_service
-from app.trips.errors import TripNotFound, TripValidationError
-from app.trips.schemas import TripPlan
 
 
 class ToolMode(StrEnum):
@@ -80,6 +76,8 @@ class AgentContext:
     trip_revisions: dict[uuid.UUID, int] = field(default_factory=dict)
     allow_write_tools: bool = True
     knowledge_resolution: KnowledgeQueryResolution | None = None
+    draft_trip_id: uuid.UUID | None = None
+    cancel_event: Any = None
 
 
 ToolHandler = Callable[[Any, AgentContext], BaseModel]
@@ -281,68 +279,15 @@ class ToolRegistry:
             database, resolved_settings, clock=clock
         )
 
-        def plan_trip_handler(payload: Any, _context: AgentContext) -> BaseModel:
-            request = PlanTripInput.model_validate(payload)
-            result = planning.plan_trip(request.plan)
-            result_set_id = uuid.uuid5(
-                uuid.NAMESPACE_URL,
-                f"railmind:planning:{request.plan.id}:{request.plan.revision}",
-            )
-            return PlanTripOutput(
-                status=ToolStatus.SUCCESS,
-                data=PlanTripData(result_set_id=result_set_id, planning_result=result),
-                error=None,
-                missing_fields=[],
-                degraded=False,
-            )
-
-        def get_trip_handler(payload: Any, _context: AgentContext) -> BaseModel:
-            request = tool_schemas.GetTripInput.model_validate(payload)
-            try:
-                with database.session() as session:
-                    plan: TripPlan = trips_service.get_trip(session, request.trip_id)
-            except TripNotFound:
-                return tool_schemas.GetTripOutput(
-                    status=ToolStatus.NO_RESULT,
-                    data=None,
-                    error=None,
-                    missing_fields=[],
-                    degraded=False,
-                )
-            except TripValidationError:
-                return _error_output(
-                    tool_schemas.GetTripOutput,
-                    ToolStatus.FAILED,
-                    "TRIP_INVALID",
-                    "行程计划数据无效，无法读取",
-                    False,
-                )
-            except SQLAlchemyError:
-                return _error_output(
-                    tool_schemas.GetTripOutput,
-                    ToolStatus.UNAVAILABLE,
-                    "DATA_SOURCE_UNAVAILABLE",
-                    "本地行程数据暂不可用，请稍后重试",
-                    True,
-                )
-            return tool_schemas.GetTripOutput(
-                status=ToolStatus.SUCCESS,
-                data=plan,
-                error=None,
-                missing_fields=[],
-                degraded=False,
-            )
-
         handlers: dict[str, ToolHandler] = {
             "resolve_station": _railway_handler(railway.resolve_station),
             "search_trains": _railway_handler(railway.search_trains),
             "get_train_details": _railway_handler(railway.get_train_details),
             "check_availability": _railway_handler(railway.check_availability),
-            "plan_trip": plan_trip_handler,
-            "get_trip": get_trip_handler,
             "search_railway_knowledge": _railway_handler(knowledge.search_railway_knowledge),
             "get_knowledge_source": _railway_handler(knowledge.get_knowledge_source),
         }
+        handlers.update(build_trip_handlers(database, railway, planning, clock))
         for item in _TOOL_CATALOG:
             handler = handlers.get(item.name)
             registry.register(

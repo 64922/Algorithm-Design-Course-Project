@@ -62,6 +62,12 @@ Q80～Q83、Q86 已确认。下表是领域表基线，列出必要字段和约�
 - 未新增表、列或迁移。知识问答消息的经后端校验引用对象保存在既有 `messages.citations`（JSON，`list[object]`，字段见 `docs/api.md` 的 W07 #20 实现补充）；无引用轮次保持 `[]`。
 - 最近一次知识问答的补全与校验快照保存在既有 `conversation_states.focus["last_knowledge_qa"]`（含 `status`、`resolution`、`validation`、`missing_fields`、`sufficiency_level`、`conflicts`、引用数量等受校验 JSON），仅用于可解释性与测试观察，不携带原文全量。该保留键为对既有 `focus` JSON 的最小实现扩展，不需数据库迁移，**待用户知悉**；如用户不同意，可仅移除该观察快照而不影响引用与安全校验。
 
+### 行程画布联动实现补充（W08 #24，无迁移，待用户知悉）
+
+- **无新增表/列/迁移**：迁移 head 继续为 `0006_tool_executions`。画布权威数据不另建表，计划/段/区间/乘车人仍复用既有 `trips`/`trip_segments`/`trip_legs`/`trip_passengers`/`passengers`；`modify_trip` 与 `PATCH /api/trips/{id}` 共用修改用例并通过既有 `trips_service.save_trip` 条件更新 `revision = revision + 1` 原子写回（失败/冲突/取消不部分写入，原计划保持）。
+- **会话状态保留键（复用 `conversation_states.focus` JSON）**：成功完成包含画布更新的轮次后写入 `focus["last_canvas"]`（严格 `CanvasData` JSON）、`focus["active_plan"]={"trip_id","revision"}`，并在既有 `result_refs` 中追加 `{"kind":"trip","id","revision"}` 最新引用；旧引用保留作历史追踪，读取时同一 trip 以最后一条 revision 为当前绑定（`build_agent_context` 使用最新版本）。不覆盖 `focus` 中 `last_knowledge_qa`、`conversation_branches` 等无关键；失败/取消不提交这些状态。
+- **PATCH 绑定同步**：直接画布提交 `PATCH /api/trips/{id}` 成功后，仅在匹配会话（`focus.active_plan.trip_id` 或最新 `result_refs` 指向该计划）内同步 `focus["last_canvas"]`、`focus["active_plan"]` 并追加最新 `result_refs`，以 `bump_revision=False` 更新状态视图（与原 `conversation_branches`、消息、分支版本快照、订单/票据无关，不修改历史消息或分支树）。这是对既有 `focus/result_refs` 契约的最小实现扩展，**待用户知悉**；如用户不同意，可改用显式会话参数同步绑定，不影响计划表与画布数据本身。
+
 删除会话只清理其消息、状态、执行轨迹及未提交待办。已办理记录保留，解除失效会话关联；不能级联删除订单、车票及独立保存的计划。删除计划可级联删除段、区间和乘车人关联，不删除乘车人或历史订单。revision 只用于并发校验。
 
 ## 票据与事务
