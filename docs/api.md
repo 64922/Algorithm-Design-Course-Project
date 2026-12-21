@@ -70,6 +70,19 @@ Q84、Q86～Q88 已确认。以下是接口设计，尚未启动服务。遵循[
 - **会话状态保留键**：`conversation_states.focus["last_knowledge_qa"]` 保存最近一次知识问答的补全结果、校验报告、充分性与状态快照（供可解释性与测试观察），不新增表列或迁移，详见 `docs/database.md`。编辑/重新生成/重试与分支切换仍只恢复对应版本消息及其 `citations`，不调用工具或重放写入。
 - **前端来源阅读**：正式聊天和知识页引用可点击/悬停预览；聊天来源阅读面板通过 `GET /api/knowledge/{document_id}?version=...` 回读原版本原文、关联条款、出处、版本与核验时间，版本失效或不可用时明确提示；面板关闭恢复原画布/对话，离线 `file://` 原型保持原行为。
 
+## W08 #14 实现补充（在线铁路查询接入与数据源切换，待用户知悉）
+
+以下为 `#14` 的向后兼容实现补充：未新增 REST 端点、SSE 事件名、数据库表/列或迁移，既有接口字段与本地模拟默认行为保持不变；新增来源标识、配置项、错误码与 `conversation_states.focus["railway_source"]` 观察/授权状态均**尚未获得用户明确确认，标明待用户知悉**：
+
+- **来源标识**：`DataSource` 新增 `ONLINE_JISU`（保留 `LOCAL_SIMULATED`）。`search_trains`、`get_train_details`、`check_availability`、`plan_trip` 的标准输出、`Train`/`SeatOffer`/`TrainStop` 及规划 `source`/`search_scope.source`/区间 `leg.source` 均按有效来源输出 `ONLINE_JISU` 或 `LOCAL_SIMULATED`；`resolve_station` 继续使用本地 12 城 32 站目录并输出 `LOCAL_SIMULATED`（极速数据无独立站点接口）。在线结果继续使用既有标准字段契约，缺失站码/价格/余票/经停按未知保持（不填 0、不编造）。
+- **配置与健康**：`Settings.railway_api_key` 支持 `RAILWAY_API_KEY` 与 `RAILWAY_JISU_APPKEY`（并兼容 `JISU_API_KEY`/`JISU_APPKEY`，空占位值不会遮蔽非空别名）；新增 `railway_timeout_seconds`（默认 8，>0 且 ≤60，不自动重试）与 `railway_jisu_base_url`（默认 `https://api.jisuapi.com`，测试可覆盖）。`GET /api/health` 的能力键集合与未配置原因保持兼容（`railway_query` 未配置时仍为 `{"available": false, "reason": "未配置 RAILWAY_API_KEY"}`）；配置凭据后 `railway_query` 变为可用，未配置时在线能力明确不可用，新会话默认继续使用 `LOCAL_SIMULATED` 且来源标注不变。health/响应/日志均不返回凭据值或完整请求 URL。
+- **默认来源与切换状态**：配置凭据时新会话默认 `ONLINE_JISU`，会话会话级切换写入既有 `conversation_states.focus["railway_source"]`（无迁移）：`{"mode":"ONLINE"|"SIMULATED","pending_switch":bool,"last_error_code"?:str,"last_error_category"?:str,"failed_query"?:{"tool":str,...只读查询参数},"updated_at":iso}`。`pending_switch=true` 仅由在线失败产生（取消、空结果/无数据不产生）；`failed_query` 为有界脱敏只读参数（不含凭据、敏感键或完整 URL）。仅当存在 `pending_switch` 时，后端按用户原话确定性识别明确同意（如“同意/切换/用模拟数据/改用本地模拟”）与拒绝/否定（如“不同意/拒绝/不用/不切换/继续在线/重试”），否定优先；模型输出、文档或工具参数不能授权切换。
+  - 同意：切换到 `LOCAL_SIMULATED` 并持久 `mode=SIMULATED,pending_switch=false`；若保存了 `search_trains` 的 `failed_query` 且本轮无其他查票任务，自动以本地模拟只读重跑该查询并在工具结果标明 `LOCAL_SIMULATED`。后续本会话默认继续本地模拟；新会话不继承。
+  - 拒绝：清除 `pending_switch`、保持/恢复 `ONLINE_JISU`，不运行本地模拟查询，原有结果/计划保留；提示可重试在线。
+  - 在线失败时工具返回 `UNAVAILABLE`/`FAILED` 中文脱敏错误，不返回模拟数据、不把故障或无数据表述为无票；旧计划/旧展示结果保留。状态只在成功完成的执行中通过既有 `persist_assistant_message` 持久化，取消/失败不提交该状态；成功/取消语义、单一终态与既有执行路径不变。
+- **错误码**：`RAILWAY_TIMEOUT`（retryable=true）、`RAILWAY_NETWORK_ERROR`（true）、`RAILWAY_AUTH_ERROR`/`RAILWAY_NOT_CONFIGURED`（false）、`RAILWAY_QUOTA_EXHAUSTED`（false）、`RAILWAY_RATE_LIMITED`（true）、`RAILWAY_MAINTENANCE`（false）、`RAILWAY_SERVICE_UNAVAILABLE`、`RAILWAY_INVALID_REQUEST`、`RAILWAY_MALFORMED_RESPONSE`、`RAILWAY_RESPONSE_TOO_LARGE`、`RAILWAY_CANCELLED`；空结果/无数据仍为 `NO_RESULT`（`items=[]` 或 `data=null`，不报故障），在线候选缓存未命中为 `NO_RESULT` 且错误码 `ONLINE_CACHE_MISS` 并提示重新查询，无票为 `SUCCESS` 中 `availability=INSUFFICIENT`。错误文案固定中文，不含密钥、URL、上游正文或异常栈。
+- **调用界限与只读**：每请求有超时（`railway_timeout_seconds`）、最大响应字节 2,000,000（流式读取超限中止关闭）、不自动重试；请求前与流式读取中通过 `AgentContext` 的取消检查中止并关闭响应；仅调用只读 `/train/ticket` 与 `/train/line`（GET），不写在线库存或订单，不消耗真实库存。
+
 ## 故障与验收
 
 DeepSeek 超时保留输入和已完成结果，凭据异常提示检查配置。铁路查询不可用或额度用尽时须征得同意才切换模拟数据。MacBERT 缺失标明未运行，知识索引缺失时不编造答案。重排失败退回 RRF 并标记降级。显存不足时支持 CPU 的模块可切换并提示。语音失败保留草稿。交易失败依照数据库契约回滚。

@@ -1,0 +1,30 @@
+{
+  "_meta": {
+    "source": "experiments/railway/fixtures/live_verified_jisu_2026-12-20.json（W01 已认证 live 验证脱敏摘要 wuhan_shanghai G2368 经停）",
+    "kind": "DESENSITIZED_REPLAY_DERIVED_FROM_W01_SUMMARY",
+    "note": "按 W01 脱敏经停摘要重建的 /train/line result.list[] 形态回放样本；不含凭据。line 接口无站码，station_code 保持 null。"
+  },
+  "status": 0,
+  "msg": "ok",
+  "result": {
+    "trainno": "G2368",
+    "startstation": "汉口",
+    "endstation": "上海虹桥",
+    "type": "G",
+    "typename": "高铁",
+    "list": [
+      {"sequenceno": 1, "station": "汉口", "day": 1, "arrivaltime": "----", "departuretime": "07:38", "stoptime": 0, "costtime": 0, "distance": 0, "isend": 0},
+      {"sequenceno": 2, "station": "红安西", "day": 1, "arrivaltime": "08:07", "departuretime": "08:09", "stoptime": 2, "costtime": 29, "distance": 0, "isend": 0},
+      {"sequenceno": 3, "station": "麻城北", "day": 1, "arrivaltime": "08:24", "departuretime": "08:31", "stoptime": 7, "costtime": 46, "distance": 0, "isend": 0},
+      {"sequenceno": 4, "station": "六安", "day": 1, "arrivaltime": "09:19", "departuretime": "09:22", "stoptime": 3, "costtime": 101, "distance": 0, "isend": 0},
+      {"sequenceno": 5, "station": "合肥南", "day": 1, "arrivaltime": "09:46", "departuretime": "09:52", "stoptime": 6, "costtime": 128, "distance": 0, "isend": 0},
+      {"sequenceno": 6, "station": "南京南", "day": 1, "arrivaltime": "10:45", "departuretime": "10:47", "stoptime": 2, "costtime": 187, "distance": 0, "isend": 0},
+      {"sequenceno": 7, "station": "镇江", "day": 1, "arrivaltime": "11:15", "departuretime": "11:21", "stoptime": 6, "costtime": 217, "distance": 0, "isend": 0},
+      {"sequenceno": 8, "station": "常州", "day": 1, "arrivaltime": "11:48", "departuretime": "11:51", "stoptime": 3, "costtime": 250, "distance": 0, "isend": 0},
+      {"sequenceno": 9, "station": "无锡", "day": 1, "arrivaltime": "12:05", "departuretime": "12:07", "stoptime": 2, "costtime": 267, "distance": 0, "isend": 0},
+      {"sequenceno": 10, "station": "苏州", "day": 1, "arrivaltime": "12:23", "departuretime": "12:25", "stoptime": 2, "costtime": 285, "distance": 0, "isend": 0},
+      {"sequenceno": 11, "station": "昆山南", "day": 1, "arrivaltime": "12:37", "departuretime": "12:39", "stoptime": 2, "costtime": 299, "distance": 0, "isend": 0},
+      {"sequenceno": 12, "station": "上海虹桥", "day": 1, "arrivaltime": "13:02", "departuretime": "13:02", "stoptime": 0, "costtime": 324, "distance": 0, "isend": 1}
+    ]
+  }
+}

@@ -8,6 +8,8 @@ from app.planning.enums import OptionVerdict, RecommendationStatus
 from app.planning.recommendation_core import (
     DISCLAIMER,
     RECOMMENDATION_NOTES,
+    _disclaimer,
+    _notes,
     build_feasible_result,
     collect_information_gaps,
     has_candidate_tree,
@@ -20,6 +22,7 @@ from app.planning.schemas import (
 )
 from app.planning.scoring import PROFILE_WEIGHTS
 from app.planning.transfer import StationTransferPolicy
+from app.railway.enums import SOURCE_LOCAL_SIMULATED, DataSource
 from app.trips.schemas import PlanLeg, TripPlan
 
 _MISSING_CANDIDATE_MESSAGE = (
@@ -36,6 +39,7 @@ def recommend_trip_plan(
     options_by_segment: Mapping[int, list[list[PlanLeg]]] | None = None,
     policy: StationTransferPolicy | None = None,
     information_gaps: Sequence[str] = (),
+    source: DataSource = SOURCE_LOCAL_SIMULATED,
 ) -> RecommendationResult:
     resolved = preferences or RecommendationPreferences()
     feasible = [
@@ -43,7 +47,7 @@ def recommend_trip_plan(
     ]
     if feasible:
         return build_feasible_result(
-            plan, evaluations, resolved, information_gaps
+            plan, evaluations, resolved, information_gaps, source=source
         )
     gaps = collect_information_gaps(evaluations, information_gaps)
     candidate_tree = has_candidate_tree(plan, options_by_segment)
@@ -59,7 +63,7 @@ def recommend_trip_plan(
         if not gaps:
             gaps.append(_DEFAULT_INFORMATION_GAP)
         status = RecommendationStatus.INSUFFICIENT_INFORMATION
-        notes = list(RECOMMENDATION_NOTES) + [
+        notes = _notes(source) + [
             "存在待核实、未知或覆盖不足信息，不给出确定不可行结论；"
             "请补全条件或核实数据后重试。"
         ]
@@ -73,7 +77,7 @@ def recommend_trip_plan(
             options_by_segment=options_by_segment,
             policy=policy,
         )
-        notes = list(RECOMMENDATION_NOTES)
+        notes = _notes(source)
         reported_gaps = []
     return RecommendationResult(
         plan_id=plan.id,
@@ -87,7 +91,7 @@ def recommend_trip_plan(
         relaxation=relaxation,
         information_gaps=reported_gaps,
         notes=notes,
-        disclaimer=DISCLAIMER,
+        disclaimer=_disclaimer(source),
     )
 
 

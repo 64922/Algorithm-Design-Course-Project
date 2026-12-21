@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -45,6 +45,7 @@ _PREPARE_OUTPUTS = {
 class ToolStateRecords:
     display_collections: tuple[DisplayCollection, ...] = ()
     pending_operations: tuple[PendingOperation, ...] = ()
+    focus_updates: dict[str, Any] = field(default_factory=dict)
 
 
 def _aware_utc(value: datetime) -> datetime:
@@ -320,12 +321,20 @@ def apply_tool_records_to_focus(
     focus: dict[str, Any],
     records: ToolStateRecords,
 ) -> dict[str, Any]:
-    if not records.display_collections and not records.pending_operations:
+    if (
+        not records.display_collections
+        and not records.pending_operations
+        and not records.focus_updates
+    ):
         return focus
+    updated: dict[str, Any] = dict(focus)
+    if records.focus_updates:
+        updated.update(records.focus_updates)
+    if not records.display_collections and not records.pending_operations:
+        return updated
     working = parse_working_memory(focus)
     session = parse_session_memory(focus)
     working, session = apply_tool_records(working, session, records)
-    updated: dict[str, Any] = dict(focus)
     if records.pending_operations:
         updated["working_memory"] = working.model_dump(mode="json")
     if records.display_collections or "session_memory" in focus:

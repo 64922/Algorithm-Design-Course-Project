@@ -72,6 +72,7 @@ def build_tool_context_text(
     registry: ToolRegistry,
     *,
     max_chars: int = MAX_TOOL_CONTEXT_CHARS,
+    source_notice: dict[str, Any] | None = None,
 ) -> str:
     for max_items in (8, 4, 2, 1):
         payload: dict[str, Any] = {
@@ -83,6 +84,8 @@ def build_tool_context_text(
                 for outcome in outcomes
             ],
         }
+        if source_notice is not None:
+            payload["railway_source"] = _bound(source_notice, max_items=8)
         text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         if len(text) <= max_chars:
             return TOOL_CONTEXT_HEADER + text
@@ -96,6 +99,8 @@ def build_tool_context_text(
             for outcome in outcomes
         ],
     }
+    if source_notice is not None:
+        minimal["railway_source"] = _bound(source_notice, max_items=8)
     return TOOL_CONTEXT_HEADER + json.dumps(
         minimal, ensure_ascii=False, separators=(",", ":")
     )

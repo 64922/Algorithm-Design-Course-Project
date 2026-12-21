@@ -57,6 +57,11 @@ Q80～Q83、Q86 已确认。下表是领域表基线，列出必要字段和约�
 - 未新增表、列或迁移。回答版本树作为受 Pydantic `BranchLayout` 严格校验的 JSON 保存在既有 `conversation_states.focus["conversation_branches"]`（含 schema 版本、版本组活动位置、版本节点、来源动作、画布快照与后续追问引用）；消息正文/状态与反馈仍保存在既有 `messages` 表（反馈复用 `messages.feedback`），执行仍保存在 `agent_runs`。
 - 单条失败消息传统重试的写保护执行 ID 保存在 `conversation_states.focus["write_guarded_run_ids"]`（有界最近 128 项）；`load_context` 结合分支版本来源动作与写保护集合决定是否允许派发写工具。分支状态更新只扩展既有 `conversation_states.focus` 结构化 JSON，不改动七域二十张表基线；这是对既有契约的最小实现补充，待用户知悉。
 
+### 在线铁路来源状态（W08 #14，无迁移，待用户知悉）
+
+- 未新增表、列或迁移（head 继续 `0006_tool_executions`）。在线/本地来源切换与故障待确认状态只复用既有 `conversation_states.focus["railway_source"]` JSON：`{"mode":"ONLINE"|"SIMULATED","pending_switch":bool,"last_error_code"?:str,"last_error_category"?:str,"failed_query"?:{"tool":str,...有界脱敏只读查询参数},"updated_at":iso}`。该键仅由后端在成功完成的轮次经既有 `persist_assistant_message` 更新，不覆盖无关 focus 键、结果引用、历史展示集合或业务表；失败/取消不提交该状态。新会话状态独立，不继承旧会话切换。
+- 在线候选查询上下文仅保存在单进程内存的线程安全有界 LRU+TTL 缓存（默认 256 项/30 分钟），不落库、不跨进程持久化；进程重启或过期后 `get_train_details`/`check_availability` 返回 `NO_RESULT` 提示重新查询，不伪造缓存结果。在线凭据仅从后端配置/本地 `.env` 读取，不写入数据库、日志、响应或缓存。该 `focus` 保留键为对既有契约的最小实现补充，**待用户知悉**；如用户不同意，可仅移除该观察/授权状态，不影响既有表结构与本地模拟数据。
+
 ### 知识问答校验快照与引用（W07 #20，无迁移，待用户知悉）
 
 - 未新增表、列或迁移。知识问答消息的经后端校验引用对象保存在既有 `messages.citations`（JSON，`list[object]`，字段见 `docs/api.md` 的 W07 #20 实现补充）；无引用轮次保持 `[]`。

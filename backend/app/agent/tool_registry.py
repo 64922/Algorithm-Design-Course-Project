@@ -17,6 +17,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent import tool_schemas
 from app.agent.errors import ErrorInfo, error_for
+from app.agent.railway_source_stage import (
+    bind_railway_handler,
+    plan_online_error_callback,
+)
 from app.agent.tool_schemas import (
     CheckAvailabilityInput,
     CheckAvailabilityOutput,
@@ -40,6 +44,8 @@ from app.rag.tool_schemas import (  # noqa: F401  # 复用 #19 知识工具契�
     SearchRailwayKnowledgeOutput,
 )
 from app.rag.tools import KnowledgeToolService
+from app.railway.enums import DataSource
+from app.railway.online_client import JisuOnlineClient
 from app.railway.service import RailwayQueryService
 from app.tool_contract import ToolError, ToolStatus
 from app.trips import service as trips_service
@@ -80,6 +86,9 @@ class AgentContext:
     trip_revisions: dict[uuid.UUID, int] = field(default_factory=dict)
     allow_write_tools: bool = True
     knowledge_resolution: KnowledgeQueryResolution | None = None
+    railway_source: str = "LOCAL_SIMULATED"
+    cancel_check: Callable[[], bool] | None = None
+    railway_failures: list[dict[str, Any]] = field(default_factory=list)
 
 
 ToolHandler = Callable[[Any, AgentContext], BaseModel]
@@ -261,8 +270,9 @@ def _railway_handler(method: Callable[[Any], BaseModel]) -> ToolHandler:
 
 
 class ToolRegistry:
-    def __init__(self) -> None:
+    def __init__(self, *, online_railway_configured: bool = False) -> None:
         self._specs: dict[str, ToolSpec] = {}
+        self.online_railway_configured = online_railway_configured
 
     @classmethod
     def create_default(
@@ -272,18 +282,29 @@ class ToolRegistry:
         clock: Callable[[], Any] = utc_now,
         settings: Settings | None = None,
         knowledge_service: KnowledgeToolService | None = None,
+        online_client: JisuOnlineClient | None = None,
     ) -> ToolRegistry:
-        registry = cls()
-        railway = RailwayQueryService(database, clock=clock)
-        planning = _build_planning_service(database, clock=clock)
         resolved_settings = settings or Settings()
+        railway = RailwayQueryService(
+            database,
+            clock=clock,
+            online_client=online_client,
+            settings=resolved_settings,
+        )
+        registry = cls(online_railway_configured=railway.online_configured)
+        planning = _build_planning_service(database, clock=clock, railway=railway)
         knowledge = knowledge_service or KnowledgeToolService.from_settings(
             database, resolved_settings, clock=clock
         )
 
-        def plan_trip_handler(payload: Any, _context: AgentContext) -> BaseModel:
+        def plan_trip_handler(payload: Any, context: AgentContext) -> BaseModel:
             request = PlanTripInput.model_validate(payload)
-            result = planning.plan_trip(request.plan)
+            result = planning.plan_trip(
+                request.plan,
+                source=DataSource(context.railway_source),
+                cancel_check=context.cancel_check,
+                on_online_error=plan_online_error_callback(context),
+            )
             result_set_id = uuid.uuid5(
                 uuid.NAMESPACE_URL,
                 f"railmind:planning:{request.plan.id}:{request.plan.revision}",
@@ -335,9 +356,9 @@ class ToolRegistry:
 
         handlers: dict[str, ToolHandler] = {
             "resolve_station": _railway_handler(railway.resolve_station),
-            "search_trains": _railway_handler(railway.search_trains),
-            "get_train_details": _railway_handler(railway.get_train_details),
-            "check_availability": _railway_handler(railway.check_availability),
+            "search_trains": bind_railway_handler(railway, "search_trains"),
+            "get_train_details": bind_railway_handler(railway, "get_train_details"),
+            "check_availability": bind_railway_handler(railway, "check_availability"),
             "plan_trip": plan_trip_handler,
             "get_trip": get_trip_handler,
             "search_railway_knowledge": _railway_handler(knowledge.search_railway_knowledge),
@@ -422,19 +443,26 @@ def create_tool_registry(
     clock: Callable[[], Any] = utc_now,
     settings: Settings | None = None,
     knowledge_service: KnowledgeToolService | None = None,
+    online_client: JisuOnlineClient | None = None,
 ) -> ToolRegistry:
     return ToolRegistry.create_default(
         database,
         clock=clock,
         settings=settings,
         knowledge_service=knowledge_service,
+        online_client=online_client,
     )
 
 
-def _build_planning_service(database: Any, *, clock: Callable[[], Any]) -> Any:
+def _build_planning_service(
+    database: Any,
+    *,
+    clock: Callable[[], Any],
+    railway: RailwayQueryService | None = None,
+) -> Any:
     from app.planning.service import PlanningService
 
-    return PlanningService(database, clock=clock)
+    return PlanningService(database, clock=clock, railway=railway)
 
 
 def error_for_graph(code: str) -> ErrorInfo:

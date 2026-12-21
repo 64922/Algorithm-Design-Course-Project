@@ -1,0 +1,41 @@
+{
+  "_meta": {
+    "source": "experiments/railway/fixtures/samples/jisu_line_documented_sample.json（极速数据官方文档 /train/line 示例节选）",
+    "kind": "DOCUMENTED_OFFICIAL_SAMPLE",
+    "note": "文档示例节选，非实时经停数据；不含凭据。"
+  },
+  "status": 0,
+  "msg": "ok",
+  "result": {
+    "trainno": "G34",
+    "type": "高铁",
+    "list": [
+      {
+        "sequenceno": "1",
+        "station": "杭州东",
+        "day": "1",
+        "arrivaltime": "-",
+        "departuretime": "07:18",
+        "stoptime": "0",
+        "costtime": "0",
+        "distance": "0",
+        "isend": "0",
+        "pricesw": "",
+        "priceed": ""
+      },
+      {
+        "sequenceno": "2",
+        "station": "湖州",
+        "day": "1",
+        "arrivaltime": "07:39",
+        "departuretime": "07:41",
+        "stoptime": "2",
+        "costtime": "21",
+        "distance": "71",
+        "isend": "0",
+        "priceyd": "55.0",
+        "priceed": "32.5"
+      }
+    ]
+  }
+}

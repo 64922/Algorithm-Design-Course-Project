@@ -73,6 +73,8 @@ class AvailabilityStatus(StrEnum):
 
 class DataSource(StrEnum):
     LOCAL_SIMULATED = "LOCAL_SIMULATED"
+    ONLINE_JISU = "ONLINE_JISU"
 
 
 SOURCE_LOCAL_SIMULATED = DataSource.LOCAL_SIMULATED
+SOURCE_ONLINE_JISU = DataSource.ONLINE_JISU

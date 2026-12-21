@@ -3,7 +3,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field, SecretStr, ValidationError, field_validator
+from pydantic import (
+    AliasChoices,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -68,6 +75,30 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("RAILWAY_API_KEY"),
     )
+    # 兼容极速数据官方/历史别名；各字段分别读取，避免 .env 中空占位值遮蔽非空别名。
+    railway_jisu_appkey: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("RAILWAY_JISU_APPKEY"),
+    )
+    jisu_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("JISU_API_KEY"),
+    )
+    jisu_appkey: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("JISU_APPKEY"),
+    )
+    railway_timeout_seconds: float = Field(
+        default=8.0,
+        gt=0,
+        le=60,
+        allow_inf_nan=False,
+        validation_alias=AliasChoices("RAILWAY_TIMEOUT_SECONDS"),
+    )
+    railway_jisu_base_url: str = Field(
+        default="https://api.jisuapi.com",
+        validation_alias=AliasChoices("RAILWAY_JISU_BASE_URL"),
+    )
 
     @field_validator("host")
     @classmethod
@@ -105,13 +136,43 @@ class Settings(BaseSettings):
             raise ValueError("DEEPSEEK_BASE_URL 必须以 http:// 或 https:// 开头")
         return normalized
 
-    @field_validator("deepseek_api_key", "railway_api_key", mode="before")
+    @field_validator("railway_jisu_base_url")
+    @classmethod
+    def _validate_railway_jisu_base_url(cls, value: str) -> str:
+        normalized = value.strip().rstrip("/")
+        if not (
+            normalized.startswith("https://") or normalized.startswith("http://")
+        ):
+            raise ValueError("RAILWAY_JISU_BASE_URL 必须以 http:// 或 https:// 开头")
+        return normalized
+
+    @field_validator(
+        "deepseek_api_key",
+        "railway_api_key",
+        "railway_jisu_appkey",
+        "jisu_api_key",
+        "jisu_appkey",
+        mode="before",
+    )
     @classmethod
     def _normalize_secret(cls, value: object) -> object:
         if isinstance(value, str):
             normalized = value.strip()
             return normalized or None
         return value
+
+    @model_validator(mode="after")
+    def _resolve_railway_credential(self) -> Settings:
+        candidates = (
+            self.railway_jisu_appkey,
+            self.jisu_api_key,
+            self.jisu_appkey,
+            self.railway_api_key,
+        )
+        resolved = next((item for item in candidates if item is not None), None)
+        if resolved is not None:
+            self.railway_api_key = resolved
+        return self
 
     @property
     def sqlite_path(self) -> Path:
