@@ -6,16 +6,15 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Any, Literal, cast
 
-from sqlalchemy import select
+from sqlalchemy import CursorResult, select, update
 from sqlalchemy.orm import Session
 
 from app.core.time import to_utc
 from app.database.session import Database
 from app.railway.models import SimulatedInventory, SimulatedService
-from app.ticketing.errors import TicketValidationError
-from app.ticketing.models import PendingOperationRecord, Ticket
+from app.ticketing.models import PendingOperationRecord
 from app.ticketing.schemas import PendingResult, TicketDraft
 
 QUOTE_TTL = timedelta(minutes=10)
@@ -108,22 +107,6 @@ def load_pending_snapshot(
         return pending_snapshot(row) if row is not None else None
 
 
-def validate_replacement_ticket(
-    session: Session,
-    *,
-    order_id: uuid.UUID,
-    passenger_id: uuid.UUID,
-    replaces_ticket_id: uuid.UUID,
-) -> None:
-    """替换关系必须指向同订单中同一乘车人的旧票（供后续退改复用）。"""
-
-    old = session.get(Ticket, replaces_ticket_id)
-    if old is None:
-        raise TicketValidationError("替换票必须指向已存在的旧票")
-    if old.order_id != order_id or old.passenger_id != passenger_id:
-        raise TicketValidationError("替换关系必须指向同订单同一乘车人的旧票")
-
-
 def mark_pending_terminal(
     database: Database,
     conversation_id: uuid.UUID,
@@ -134,21 +117,32 @@ def mark_pending_terminal(
     message: str,
     now: datetime,
 ) -> PendingSnapshot | None:
+    """仅对仍为 PENDING 的目标会话待办做一次条件终态写入，重复/并发调用不覆盖终态。"""
+
     now_utc = to_utc(now)
+    result_payload = PendingResult(
+        operation_id=operation_id,
+        status=status,
+        reason_code=reason_code,
+        message=message,
+        recorded_at=now_utc,
+    ).model_dump(mode="json")
     with database.session() as session:
-        row = session.get(PendingOperationRecord, operation_id)
+        result = session.execute(
+            update(PendingOperationRecord)
+            .where(
+                PendingOperationRecord.id == operation_id,
+                PendingOperationRecord.conversation_id == conversation_id,
+                PendingOperationRecord.status == "PENDING",
+            )
+            .values(status=status, result=result_payload)
+            .execution_options(synchronize_session=False)
+        )
+        row = session.get(PendingOperationRecord, operation_id, populate_existing=True)
         if row is None or row.conversation_id != conversation_id:
             return None
-        if row.status == "PENDING":
-            row.status = status
-            row.result = PendingResult(
-                operation_id=operation_id,
-                status=status,
-                reason_code=reason_code,
-                message=message,
-                recorded_at=now_utc,
-            ).model_dump(mode="json")
-            session.flush()
+        if cast(CursorResult[Any], result).rowcount not in (0, 1):
+            raise RuntimeError("待办终态条件更新受影响行数异常")
         return pending_snapshot(row)
 
 
@@ -163,5 +157,4 @@ __all__ = [
     "load_pending_snapshot",
     "mark_pending_terminal",
     "pending_snapshot",
-    "validate_replacement_ticket",
 ]

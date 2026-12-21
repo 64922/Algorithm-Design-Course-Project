@@ -120,6 +120,7 @@ export function ServerPlanner({
       const result = await copyTrip(canvas.planId, {
         expectedRevision: canvas.revision,
         conversationId: conversationId ?? undefined,
+        restoreOriginal: true,
       })
       commitCanvas(result.canvas, {allowNewPlan: true})
       setSaveDialog(false)

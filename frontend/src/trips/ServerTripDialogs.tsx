@@ -58,7 +58,7 @@ export function ManageTripDialog({
           event.preventDefault()
           if (name.trim() && !pending) onRename(name.trim())
         }}>
-          <input aria-label="行程名称" maxLength={30} value={name} onChange={event => rename(event.target.value)}/>
+          <input aria-label="行程名称" maxLength={200} value={name} onChange={event => rename(event.target.value)}/>
           <button className="primary" disabled={!name.trim() || pending}>保存名称</button>
         </form> : kind === '删除行程' ? <>
           <p>删除后无法恢复此计划。已办理的订单和乘车记录将保留。</p>

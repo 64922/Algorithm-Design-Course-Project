@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from datetime import date, datetime
+from datetime import date
 
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -281,14 +281,9 @@ def list_order_events(
     return events_map.get(order_id, [])
 
 
-def local_order_date(value: datetime) -> date:
-    return to_utc(value).astimezone(SHANGHAI_TZ).date()
-
-
 __all__ = [
     "compute_order_status",
     "get_order_details",
     "list_order_events",
     "list_orders",
-    "local_order_date",
 ]

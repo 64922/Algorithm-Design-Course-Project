@@ -338,7 +338,13 @@ async def execute_tool_stage(
         )
         return _rejected("TOOL_EXECUTION_FAILED")
     if outcome.cancelled or cancel_event.is_set():
-        return ToolStageOutcome(cancelled=True)
+        return ToolStageOutcome(
+            cancelled=True,
+            context_text=confirmation.context_text,
+            pending_operation_update=confirmation.pending_operation_update,
+            order_refs=confirmation.order_refs,
+            focus_updates=confirmation.focus_updates,
+        )
     if not outcome.outcomes:
         return ToolStageOutcome(
             context_text=confirmation.context_text,

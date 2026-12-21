@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -47,20 +48,26 @@ def _row_segment(
     return _segment_legs(segment.legs)
 
 
-def adopt_selection(
-    session: Session,
+@dataclass(frozen=True)
+class AdoptionPreparation:
+    candidate: TripPlan
+    planning_result: PlanningResult
+    changes: dict[str, object]
+    affected_segments: list[int]
+    effective_now: datetime
+
+
+def prepare_selection(
+    plan: TripPlan,
     *,
-    trip_id: uuid.UUID,
     expected_revision: int,
     selection: SelectionChange,
     planning_sets: ResultSetCollection,
     now: datetime | None,
-    stops_lookup: StopsLookup | None,
-) -> ModificationResult:
-    """校验结果集与当前计划，重新评估后原子保存新 revision；失败保留原计划。"""
-    from app.planning.modification import ModificationResult, PlanConflictError
+) -> AdoptionPreparation:
+    """只读校验结果集并计算采用后的计划副本，不写库、不发网络请求。"""
+    from app.planning.modification import PlanConflictError
 
-    plan = trips_service.get_trip(session, trip_id)
     if plan.revision != expected_revision:
         raise TripRevisionConflict(expected_revision, plan.revision)
     snapshot = find_result_set(planning_sets, selection.result_set_id)
@@ -68,7 +75,7 @@ def adopt_selection(
         raise PlanConflictError(
             "结果集不存在或不属于当前会话，请重新查询或对比方案；原计划已保留。"
         )
-    if snapshot.plan_id != trip_id or snapshot.revision != expected_revision:
+    if snapshot.plan_id != plan.id or snapshot.revision != expected_revision:
         raise PlanConflictError(
             "结果集已过期或与当前计划版本不一致，请重新查询或对比方案；原计划已保留。"
         )
@@ -196,7 +203,17 @@ def adopt_selection(
         candidate = TripPlan.model_validate(candidate.model_dump(mode="python"))
     except (ValidationError, ValueError) as error:
         raise PlanConflictError("所选方案行程区间校验失败；原计划已保留。") from error
-    draft = TripDraft(
+    return AdoptionPreparation(
+        candidate=candidate,
+        planning_result=planning_result,
+        changes={"selection": selection.model_dump(mode="json", exclude_none=True)},
+        affected_segments=[segment.position for segment in plan_segments],
+        effective_now=effective_now,
+    )
+
+
+def draft_for_plan(candidate: TripPlan) -> TripDraft:
+    return TripDraft(
         title=candidate.title,
         trip_type=candidate.trip_type,
         status=candidate.status,
@@ -206,41 +223,91 @@ def adopt_selection(
         preferred_budget=candidate.preferred_budget,
         constraints=candidate.constraints,
     )
-    saved = trips_service.save_trip(
-        session,
-        trip_id,
-        draft,
-        expected_revision=expected_revision,
-        now=effective_now,
+
+
+def selection_planning_for_revision(
+    planning_result: PlanningResult, revision: int
+) -> PlanningResult:
+    if planning_result.recommendation is None:
+        return planning_result
+    return planning_result.model_copy(
+        update={
+            "recommendation": planning_result.recommendation.model_copy(
+                update={"plan_revision": revision}
+            )
+        }
     )
-    next_revision = expected_revision + 1
-    if saved.revision != next_revision:
-        raise TripRevisionConflict(next_revision, saved.revision)
+
+
+def adoption_result(
+    *,
+    saved: TripPlan,
+    preparation: AdoptionPreparation,
+    stops_lookup: StopsLookup | None,
+) -> ModificationResult:
+    from app.planning.modification import ModificationResult
+
+    next_revision = saved.revision
+    updated_planning = selection_planning_for_revision(
+        preparation.planning_result, next_revision
+    )
     new_result_set_id = result_set_id_for(saved.id, saved.revision)
-    updated_planning: PlanningResult = planning_result
-    if updated_planning.recommendation is not None:
-        updated_planning = updated_planning.model_copy(
-            update={
-                "recommendation": updated_planning.recommendation.model_copy(
-                    update={"plan_revision": saved.revision}
-                )
-            }
-        )
     canvas = build_canvas(
         saved,
         planning=updated_planning,
         result_set_id=new_result_set_id,
         stops_lookup=stops_lookup,
-        now=effective_now,
+        now=preparation.effective_now,
     )
     return ModificationResult(
         plan=saved,
-        changes={"selection": selection.model_dump(mode="json", exclude_none=True)},
-        affected_segments=[segment.position for segment in plan_segments],
+        changes=preparation.changes,
+        affected_segments=preparation.affected_segments,
         planning_result=updated_planning,
         result_set_id=new_result_set_id,
         canvas=canvas,
     )
 
 
-__all__ = ["adopt_selection"]
+def adopt_selection(
+    session: Session,
+    *,
+    trip_id: uuid.UUID,
+    expected_revision: int,
+    selection: SelectionChange,
+    planning_sets: ResultSetCollection,
+    now: datetime | None,
+    stops_lookup: StopsLookup | None,
+) -> ModificationResult:
+    """校验结果集与当前计划，重新评估后原子保存新 revision；失败保留原计划。"""
+    plan = trips_service.get_trip(session, trip_id)
+    preparation = prepare_selection(
+        plan,
+        expected_revision=expected_revision,
+        selection=selection,
+        planning_sets=planning_sets,
+        now=now,
+    )
+    saved = trips_service.save_trip(
+        session,
+        trip_id,
+        draft_for_plan(preparation.candidate),
+        expected_revision=expected_revision,
+        now=preparation.effective_now,
+    )
+    next_revision = expected_revision + 1
+    if saved.revision != next_revision:
+        raise TripRevisionConflict(next_revision, saved.revision)
+    return adoption_result(
+        saved=saved, preparation=preparation, stops_lookup=stops_lookup
+    )
+
+
+__all__ = [
+    "AdoptionPreparation",
+    "adopt_selection",
+    "adoption_result",
+    "draft_for_plan",
+    "prepare_selection",
+    "selection_planning_for_revision",
+]

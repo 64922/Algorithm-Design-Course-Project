@@ -1,22 +1,22 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {ArrowUp,ArrowUpRight,ArrowLeftRight,PanelLeft,SquarePen,Search,MapPinned,Tickets,BookOpen,FlaskConical,MessagesSquare,Mic,Square,Check,Bookmark,X,Minus,Plus,TrainFront,Info,CalendarDays,RotateCcw,ChevronRight,PanelRight,ChevronLeft} from 'lucide-react'
+import {ArrowUp,ArrowUpRight,ArrowLeftRight,PanelLeft,SquarePen,Search,MapPinned,Tickets,BookOpen,FlaskConical,MessagesSquare,Mic,Square,Check,Bookmark,X,Minus,Plus,TrainFront,Info,CalendarDays,ChevronRight,ChevronLeft} from 'lucide-react'
 import {Chat} from './Chat'
 import {AppDialogs} from './AppDialogs'
-import {branch,empty,failures,initialScene,respond,review,scenario,scenes,type Branch} from './services/dialogue'
+import {AppHeader} from './AppHeader'
+import {branch,empty,initialScene,respond,review,scenario,scenes,type Branch} from './services/dialogue'
 import {useTickets} from './studio/Orders';import {OrderCenter} from './studio/OrderCenter';import {useOrderFocus} from './studio/useOrderFocus'
 import {Knowledge} from './studio/Knowledge'
 import {Lab} from './studio/Lab'
 import './studio/studio.css'
-import {Trips,TripReview,LibraryDialog} from './trips/Trips'
+import {Trips,LibraryDialog} from './trips/Trips'
 import {entry,useLibrary,type RecordTrip} from './trips/library'
 import {ServerTrips} from './trips/ServerTrips';import {useResumedTrip} from './trips/useResumedTrip'
-import {Review} from './compare/Compare'
 import {useCompare} from './compare/useCompare'
 import {layout,explain} from './compare/rank'
 import {useServerCompareView} from './compare/serverCompareState'
 import {WorkspacePanel} from './WorkspacePanel'
-import {names,sample,type Trip} from './planner/model'
+import {sample,type Trip} from './planner/model'
 import {confirmation,openPlan,planScene} from './planner/conversation'
 import {Mark} from './Art'
 import type {Turn} from './services/demo'
@@ -448,27 +448,12 @@ function App(){
  <button className="info" title="关于 RailMind" onClick={()=>D('关于 RailMind')}><Info/><span>关于 RailMind</span></button>
  </nav>
  <main>
- <header className={home?'landing':''}><b>{!page&&title?title:nav[page]}</b><div className="grow"/>
- {!!studio&&<div className="planTools trTools">{[2,3,4].map(i=><button key={i} aria-pressed={page===i} onClick={()=>{P(i);H(0)}}>{nav[i]}</button>)}</div>}
- {!!entry&&<TripReview l={library} launch={launchLibrary}/>}
- {!!layout&&<Review c={compare} launch={launchCompare}/>}
- {!!planScene&&<div className="planTools">
-    <select value={trip?.scene??-1} aria-label="规划场景" onChange={e=>launchPlan(sample(+e.target.value))}>
-      <option value={-1} disabled>规划场景</option>{names.map((v,i)=><option value={i} key={i}>0{i+1}　{v}</option>)}
-    </select>
-    <button title="重置规划场景" onClick={()=>launchPlan(sample(trip?.scene??1))}><RotateCcw/></button>
- </div>}
- {review&&<div className="scenarioBar">
-   <select aria-label="体验场景" value={scene} onChange={e=>launch(Number(e.target.value))}>
-    <option value={0} disabled>体验场景</option>
-    {scenes.map(([name],i)=><option key={name} value={i+1}>0{i+1}　{name}</option>)}
-   </select>
-   {scene===6&&<select aria-label="异常类型" value={failure} onChange={e=>launch(6,Number(e.target.value))}>{failures.map(([name],i)=><option key={name} value={i}>{name}</option>)}</select>}
-   {!!scene&&<button title="重播场景" onClick={()=>launch(scene,failure)}><RotateCcw/>重播</button>}
- </div>}
- <span className="flag">模拟数据</span>
- {!page&&(current||trip||(formal&&serverCanvas.canvas))&&!reading&&!citationReader&&!mode&&<button aria-label="打开画布" onClick={()=>H(1)}><PanelRight/></button>}
- </header>
+ <AppHeader home={home} page={page} title={title} nav={nav} studio={studio} entry={entry}
+  library={library} launchLibrary={launchLibrary} layout={layout} compare={compare}
+  launchCompare={launchCompare} planScene={planScene} trip={trip} launchPlan={launchPlan}
+  review={review} scene={scene} failure={failure} launch={launch} formal={formal}
+  serverCanvas={serverCanvas} current={current} reading={reading}
+  citationReader={citationReader} mode={mode} setMode={H} setPage={P}/>
  {page===1&&!review?(formal?<ServerTrips onResume={id=>serverTripsHook.resume(id)} onStart={fresh} notice={F} onOpenOrder={id=>{openOrder(id);P(2);H(0)}}/>:<Trips l={library} resume={resume} start={fresh} orders={()=>{tickets.pick(library.items.find(p=>p.id===library.detail)?.order??'');P(2)}}/>):page===2?<OrderCenter formal={formal} tickets={tickets} added={orders} focusOrderId={focusOrderId} onFocusConsumed={consumeOrderFocus}/>:page===3?<Knowledge/>:page===4?<Lab last={last}/>:page?<div className="scroll"><div className="records"><button onClick={()=>P(0)}><ChevronLeft/> 返回对话</button><h2>{nav[page]}</h2>{records}</div></div>:home?<div className="home">{intro}</div>:
  <div className={(formal?serverCompare.wide:compare.wide)&&(formal?!!serverCanvas.canvas:!!trip)&&mode===2&&!reading&&!citationReader?"work cpFull":"work"}>
  <Chat key={active} turns={turns} count={count} step={step} composer={composer}

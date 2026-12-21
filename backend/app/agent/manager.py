@@ -180,27 +180,34 @@ class RunManager(ManagerRuntimeMixin):
                         ),
                         cancel_event=state.cancel_event,
                     )
-                    if tool_stage.cancelled or state.cancel_event.is_set():
+                    cancelled_now = (
+                        tool_stage.cancelled or state.cancel_event.is_set()
+                    )
+                    if (
+                        tool_stage.display_collections
+                        or tool_stage.pending_operations
+                        or tool_stage.canvas is not None
+                        or tool_stage.focus_updates
+                        or tool_stage.planning_sets
+                        or tool_stage.pending_operation_update is not None
+                        or tool_stage.order_refs
+                    ) and (
+                        not cancelled_now
+                        or tool_stage.pending_operation_update is not None
+                        or bool(tool_stage.order_refs)
+                    ):
+                        tool_records = ToolStateRecords(
+                            display_collections=tool_stage.display_collections,
+                            pending_operations=tool_stage.pending_operations,
+                            canvas=tool_stage.canvas,
+                            focus_updates=tool_stage.focus_updates,
+                            planning_sets=tool_stage.planning_sets,
+                            pending_operation_update=tool_stage.pending_operation_update,
+                            order_refs=tool_stage.order_refs,
+                        )
+                    if cancelled_now:
                         cancelled = True
                     else:
-                        if (
-                            tool_stage.display_collections
-                            or tool_stage.pending_operations
-                            or tool_stage.canvas is not None
-                            or tool_stage.focus_updates
-                            or tool_stage.planning_sets
-                            or tool_stage.pending_operation_update is not None
-                            or tool_stage.order_refs
-                        ):
-                            tool_records = ToolStateRecords(
-                                display_collections=tool_stage.display_collections,
-                                pending_operations=tool_stage.pending_operations,
-                                canvas=tool_stage.canvas,
-                                focus_updates=tool_stage.focus_updates,
-                                planning_sets=tool_stage.planning_sets,
-                                pending_operation_update=tool_stage.pending_operation_update,
-                                order_refs=tool_stage.order_refs,
-                            )
                         if tool_stage.canvas is not None:
                             canvas = tool_stage.canvas
                             self._emit(
@@ -303,6 +310,15 @@ class RunManager(ManagerRuntimeMixin):
             token_usage = token_usage_payload(usage, model_name)
 
             if cancelled:
+                cancel_records: ToolStateRecords | None = None
+                if tool_records is not None and (
+                    tool_records.pending_operation_update is not None
+                    or tool_records.order_refs
+                ):
+                    cancel_records = ToolStateRecords(
+                        pending_operation_update=tool_records.pending_operation_update,
+                        order_refs=tool_records.order_refs,
+                    )
                 await finish_cancelled(
                     self,
                     run_id,
@@ -310,6 +326,7 @@ class RunManager(ManagerRuntimeMixin):
                     token_usage,
                     semantic_result=semantic_result,
                     citations=citations if strict_content is not None else None,
+                    tool_records=cancel_records,
                 )
             elif failure is not None:
                 logger.warning(

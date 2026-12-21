@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import datetime
 from typing import Any, cast
@@ -37,6 +38,8 @@ from app.ticketing.schemas import (
 )
 from app.trips import service as trips_service
 from app.trips.errors import TripNotFound, TripValidationError
+
+logger = logging.getLogger("railmind")
 
 
 def _parse_result(row: PendingOperationRecord) -> PendingResult | None:
@@ -120,19 +123,26 @@ def _mark_terminal(
     now: datetime,
     allowed_from: tuple[str, ...] = ("PENDING",),
 ) -> PendingOperationRecord | None:
+    payload = PendingResult(
+        operation_id=operation_id,
+        status=target,
+        reason_code=reason_code,
+        message=message,
+        recorded_at=to_utc(now),
+    ).model_dump(mode="json")
     with database.session() as session:
-        row = session.get(PendingOperationRecord, operation_id)
-        if row is None or row.status not in allowed_from:
+        result = session.execute(
+            update(PendingOperationRecord)
+            .where(
+                PendingOperationRecord.id == operation_id,
+                PendingOperationRecord.status.in_(allowed_from),
+            )
+            .values(status=target, result=payload)
+            .execution_options(synchronize_session=False)
+        )
+        if cast(CursorResult[Any], result).rowcount != 1:
             return None
-        row.status = target
-        row.result = PendingResult(
-            operation_id=operation_id,
-            status=target,
-            reason_code=reason_code,
-            message=message,
-            recorded_at=to_utc(now),
-        ).model_dump(mode="json")
-        return row
+        return session.get(PendingOperationRecord, operation_id, populate_existing=True)
 
 
 def _terminal_outcome(
@@ -439,13 +449,23 @@ def confirm_booking(
             now=now_utc,
             retryable=error.retryable,
         )
-    except Exception:
+    except Exception as error:
+        logger.warning(
+            "模拟购票确认处理异常 operation_id=%s error=%s",
+            operation_id,
+            type(error).__name__,
+        )
+        # 短事务异常已由会话上下文回滚；先核实实际状态，再条件记录终态，不臆断回滚结果。
+        with database.session() as session:
+            existing = session.get(PendingOperationRecord, operation_id)
+        if existing is not None and existing.status == "SUCCEEDED":
+            return _success_result(database, operation_id, existing, already=True)
         return _terminal_outcome(
             database,
             operation_id,
             "FAILED",
             reason_code="CONFIRMATION_FAILED",
-            message="模拟购票执行失败，已回滚全部变更，未生成订单或扣减库存",
+            message="模拟购票执行失败，未确认生成订单；请按操作 ID 或订单列表核对实际状态",
             now=now_utc,
             retryable=True,
         )

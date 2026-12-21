@@ -291,6 +291,40 @@ def _save_semantic_focus(
     )
 
 
+def apply_tool_state_records(
+    database: Database,
+    run_id: uuid.UUID,
+    tool_records: ToolStateRecords,
+) -> bool:
+    """取消轮次也持久化已提交工具产生的待办同步与结果引用（独立短事务）。"""
+
+    with database.session() as session:
+        run = session.get(AgentRun, run_id)
+        if run is None:
+            return False
+        row = session.scalar(
+            select(ConversationState).where(
+                ConversationState.conversation_id == run.conversation_id
+            )
+        )
+        if row is None:
+            return False
+        focus = dict(row.focus or {})
+        result_refs = [
+            dict(item) for item in (row.result_refs or []) if isinstance(item, dict)
+        ]
+        updated_focus, updated_refs = apply_tool_records_to_state(
+            focus, result_refs, tool_records
+        )
+        update_conversation_state(
+            session,
+            run.conversation_id,
+            focus=updated_focus,
+            result_refs=updated_refs,
+        )
+        return True
+
+
 def persist_assistant_message(
     database: Database,
     run_id: uuid.UUID,

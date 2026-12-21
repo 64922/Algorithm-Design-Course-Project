@@ -249,12 +249,18 @@ export async function renameTrip(
 
 export async function copyTrip(
   tripId: string,
-  input: {expectedRevision: number; title?: string; conversationId?: string},
+  input: {
+    expectedRevision: number
+    title?: string
+    conversationId?: string
+    restoreOriginal?: boolean
+  },
   fetchImpl?: FetchLike,
 ): Promise<CopyTripResult> {
   const body: Record<string, unknown> = {expected_revision: input.expectedRevision}
   if (input.title !== undefined) body.title = input.title
   if (input.conversationId) body.conversation_id = input.conversationId
+  if (input.restoreOriginal) body.restore_original = true
   const data = await requestApi<unknown>(
     `/trips/${encodeURIComponent(tripId)}/copy`,
     {method: 'POST', body},

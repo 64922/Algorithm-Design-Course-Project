@@ -409,6 +409,43 @@ def main() -> None:
                             "pending_operation"
                         ]["status"] == "PENDING"
 
+                        # 9. 只买去程（指定行程段）：报价 2 张，确认仅出所选段票并只扣所选段库存。
+                        page.locator("button.new").click()
+                        send(PLAN_TEXT)
+                        expect(planner).to_be_visible()
+                        plan3 = latest_state()["focus"]["active_plan"]["trip_id"]
+                        canvas3 = api.get(f"/api/trips/{plan3}").json()["canvas"]
+                        seg_keys = {
+                            segment["position"]: [
+                                (leg["candidate_id"].replace("-", "").lower(), leg["seat_type"])
+                                for leg in segment["legs"]
+                            ]
+                            for segment in canvas3["segments"]
+                        }
+                        seg_before = read_inventory(db_path, seg_keys[1] + seg_keys[2])
+                        send("只买去程的票")
+                        seg_pending = latest_state()["focus"]["working_memory"]["pending_operation"]
+                        assert seg_pending["status"] == "PENDING"
+                        assert seg_pending["quote"]["ticket_count"] == 2
+                        assert seg_pending["quote"]["segment_positions"] == [1]
+                        seg_answer = loc(".thread .reply").last
+                        expect(seg_answer).to_contain_text("共 2 张模拟车票")
+                        seg_confirm = send("确认模拟购票")
+                        assert "confirm_pending_operation" in tool_names(sse_events(api, seg_confirm))
+                        seg_orders = api.get("/api/orders").json()["items"]
+                        assert len(seg_orders) == 2
+                        seg_order = next(item for item in seg_orders if item["order_id"] != order_id)
+                        assert seg_order["ticket_count"] == 2
+                        assert seg_order["total_amount_fen"] == seg_pending["quote"]["total_amount_fen"]
+                        seg_detail = api.get(f"/api/orders/{seg_order['order_id']}").json()
+                        assert len(seg_detail["tickets"]) == 2
+                        assert {item["segment_position"] for item in seg_detail["tickets"]} == {1}
+                        seg_after = read_inventory(db_path, seg_keys[1] + seg_keys[2])
+                        for key in seg_keys[1]:
+                            assert seg_after[key] == (seg_before[key] or 0) - 2
+                        for key in seg_keys[2]:
+                            assert seg_after[key] == seg_before[key]
+
                         assert db_path.exists()
                         assert not errors, errors
                         print(
@@ -416,7 +453,7 @@ def main() -> None:
                             "inventory deduction, idempotent confirm, order center list/search/filter/detail/"
                             "tickets/history, trip detail order link jump, snapshot immutable after plan rename/"
                             "reschedule/delete and passenger rename, expiry/condition invalidation re-quote, "
-                            "write-guard branch replay blocked"
+                            "write-guard branch replay blocked, selected outbound segment only two tickets and selected segment inventory"
                         )
                         browser.close()
 

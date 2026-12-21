@@ -12,9 +12,12 @@ import {
   filterTrips,
   formatDateRange,
   formatMinutes,
+  matchesTripFilter,
   seatLabelOf,
   stayMinutes,
   todayLabel,
+  tripBadgeLabel,
+  tripBannerLabel,
   tripPhotoCity,
   tripStatus,
 } from './serverTripsModel'
@@ -80,12 +83,37 @@ const ITEMS: TripListItem[] = [
 const TODAY = '2026-12-20'
 
 describe('正式我的行程视图纯逻辑', () => {
-  it('按真实日期与保存状态分类：规划中/待出发/已结束', () => {
+  it('按真实日期与保存状态分类：规划中/待出发/已结束/进行中/今天出发', () => {
     expect(tripStatus(ITEMS[0], TODAY)).toBe(2)
     expect(tripStatus(ITEMS[1], TODAY)).toBe(3)
     expect(tripStatus(ITEMS[2], TODAY)).toBe(1)
-    expect(tripStatus({status: 'SAVED', departureDate: '2026-12-20', endDate: '2026-12-20'}, TODAY)).toBe(2)
+    const todayTrip = {status: 'SAVED' as const, departureDate: '2026-12-20', endDate: '2026-12-20'}
+    const ongoing = {status: 'SAVED' as const, departureDate: '2026-12-19', endDate: '2026-12-21'}
+    expect(tripStatus(todayTrip, TODAY)).toBe(4)
+    expect(tripStatus(ongoing, TODAY)).toBe(4)
     expect(tripStatus({status: 'SAVED', departureDate: '2026-12-19', endDate: '2026-12-19'}, TODAY)).toBe(3)
+    expect(tripBadgeLabel(todayTrip, TODAY)).toBe('今天出发')
+    expect(tripBadgeLabel(ongoing, TODAY)).toBe('进行中')
+    expect(tripBannerLabel(ongoing, TODAY)).toBe('进行中')
+    expect(tripBannerLabel({status: 'SAVED', departureDate: '2026-12-22', endDate: '2026-12-22'}, TODAY)).toBe('距出发还有 2 天')
+    expect(matchesTripFilter(ongoing, TODAY, 2)).toBe(true)
+    expect(matchesTripFilter(ongoing, TODAY, 3)).toBe(false)
+    expect(countdownDays({departureDate: '2026-12-19'}, TODAY)).toBeNull()
+  })
+
+  it('进行中行程展示横幅不显示负倒计时；无近期计划自动收起', () => {
+    const ongoing = item({
+      id: 'ongoing',
+      title: '进行中的武汉行程',
+      departureDate: '2026-12-19',
+      endDate: '2026-12-21',
+    })
+    const base = {query: '', filter: 0 as const, sort: 0 as const, today: TODAY}
+    const banner = bannerTrip([ongoing, ITEMS[1]], base)
+    expect(banner?.item.id).toBe('ongoing')
+    expect(banner?.days).toBeNull()
+    expect(tripBannerLabel(ongoing, TODAY)).toBe('进行中')
+    expect(bannerTrip([ongoing], {...base, filter: 2})?.item.id).toBe('ongoing')
   })
 
   it('分类计数、名称与城市搜索、出发时间/最近修改排序', () => {

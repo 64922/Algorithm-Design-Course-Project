@@ -22,10 +22,13 @@ from app.api.trip_support import (
     trip_canvas,
 )
 from app.conversation.models import ConversationState
+from app.conversation.trip_binding import baseline_plan_for, clear_resume_baseline
 from app.core.time import SHANGHAI_TZ
+from app.planning.adoption import draft_for_plan
 from app.trips import service as trips_service
 from app.trips.errors import TripNotFound, TripRevisionConflict, TripValidationError
 from app.trips.plan_mapping import TripSummaryRecord
+from app.trips.schemas import TripPlan
 
 router = APIRouter(tags=["trips"])
 
@@ -41,6 +44,14 @@ class CopyTripRequest(BaseModel):
     expected_revision: int
     title: str | None = None
     conversation_id: uuid.UUID | None = None
+    restore_original: bool = False
+
+    @field_validator("restore_original", mode="before")
+    @classmethod
+    def _strict_restore(cls, value: object) -> object:
+        if not isinstance(value, bool):
+            raise ValueError("restore_original 必须是布尔值")
+        return value
 
     @field_validator("expected_revision", mode="before")
     @classmethod
@@ -84,16 +95,18 @@ def copy_trip(
     database = database_of(request)
     railway = railway_of(request)
     now = clock_of(request)()
+    if payload.restore_original and payload.conversation_id is None:
+        return json_error(
+            request,
+            422,
+            "VALIDATION_ERROR",
+            "另存为新计划并恢复原计划时必须指定当前会话",
+            retryable=False,
+        )
     try:
         with database.session() as session:
-            plan = trips_service.copy_trip(
-                session,
-                trip_id,
-                expected_revision=payload.expected_revision,
-                title=payload.title,
-                now=now,
-            )
-            canvas = trip_canvas(plan, railway)
+            restore_plan: TripPlan | None = None
+            row = None
             if payload.conversation_id is not None:
                 row = session.scalar(
                     select(ConversationState).where(
@@ -102,7 +115,40 @@ def copy_trip(
                 )
                 if row is None:
                     raise HTTPException(status_code=404, detail="会话不存在或已被删除")
-                sync_conversation_binding(session, [row], plan.id, canvas)
+            if payload.restore_original and row is not None:
+                restore_plan = baseline_plan_for(dict(row.focus or {}), trip_id)
+                if restore_plan is None:
+                    raise HTTPException(
+                        status_code=422, detail="当前会话缺少可恢复的原计划快照"
+                    )
+            plan = trips_service.copy_trip(
+                session,
+                trip_id,
+                expected_revision=payload.expected_revision,
+                title=payload.title,
+                now=now,
+            )
+            if restore_plan is not None:
+                # 另存副本后把原计划内容/状态恢复为续编前（或最近一次“更新原计划”）快照。
+                trips_service.save_trip(
+                    session,
+                    trip_id,
+                    draft_for_plan(restore_plan),
+                    expected_revision=payload.expected_revision,
+                    now=now,
+                )
+        # 在线经停网络查询必须在写事务提交关闭后执行。
+        canvas = trip_canvas(plan, railway)
+        if payload.conversation_id is not None:
+            with database.session() as session:
+                row = session.scalar(
+                    select(ConversationState).where(
+                        ConversationState.conversation_id == payload.conversation_id
+                    )
+                )
+                if row is not None:
+                    clear_resume_baseline(session, row)
+                    sync_conversation_binding(session, [row], plan.id, canvas)
     except HTTPException:
         raise
     except TripNotFound as error:

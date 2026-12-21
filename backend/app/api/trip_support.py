@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import Callable
 from datetime import datetime
 from typing import cast
@@ -22,10 +21,9 @@ from app.conversation.trip_binding import (  # noqa: F401  # REST 路由复用�
 from app.core.config import Settings
 from app.core.time import utc_now
 from app.database.session import Database
-from app.planning.canvas import CanvasData, StopsLookup, build_canvas
-from app.railway.enums import SOURCE_LOCAL_SIMULATED, DataSource
-from app.railway.schemas import TrainStop
+from app.planning.canvas import CanvasData
 from app.railway.service import RailwayQueryService
+from app.trips.canvas_view import plan_source, stops_lookup, trip_canvas
 from app.trips.schemas import TripPlan
 
 
@@ -77,32 +75,6 @@ def json_error(
         error = cast(dict[str, object], body["error"])
         error.update(extra)
     return JSONResponse(status_code=status_code, content=body)
-
-
-def stops_lookup(railway: RailwayQueryService, source: DataSource) -> StopsLookup:
-    def lookup(candidate_id: uuid.UUID) -> list[TrainStop] | None:
-        return railway.stops_for([candidate_id], source=source).get(candidate_id)
-
-    return lookup
-
-
-def plan_source(plan: TripPlan) -> DataSource:
-    sources = {leg.source for segment in plan.segments for leg in segment.legs}
-    if DataSource.ONLINE_JISU in sources:
-        return DataSource.ONLINE_JISU
-    if sources:
-        return next(iter(sources))
-    return SOURCE_LOCAL_SIMULATED
-
-
-def trip_canvas(plan: TripPlan, railway: RailwayQueryService) -> CanvasData:
-    source = plan_source(plan)
-    return build_canvas(
-        plan,
-        planning=None,
-        result_set_id=None,
-        stops_lookup=stops_lookup(railway, source),
-    )
 
 
 __all__ = [

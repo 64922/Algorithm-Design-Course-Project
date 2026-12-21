@@ -247,6 +247,7 @@ def main() -> None:
                         plan4_card.get_by_role("button", name="管理").click()
                         expect(page.get_by_role("dialog")).to_contain_text("管理行程")
                         page.get_by_role("button", name="重命名", exact=True).click()
+                        assert label("行程名称").get_attribute("maxlength") == "200"
                         label("行程名称").fill("金陵慢游")
                         page.get_by_role("button", name="保存名称").click()
                         toast("已重命名")
@@ -427,8 +428,13 @@ def main() -> None:
                         assert copy_item["id"] != plan1
                         bound = api.get(f"/api/conversations/{resumed_conv}").json()["state"]["focus"]["active_plan"]
                         assert bound == {"trip_id": copy_item["id"], "revision": 1}
+                        copy_detail = api.get(f"/api/trips/{copy_item['id']}").json()
+                        assert copy_detail["plan"]["status"] == "DRAFT" and len(copy_detail["plan"]["passengers"]) == 2
                         original_plan = api.get(f"/api/trips/{plan1}").json()
-                        assert original_plan["revision"] == 6 and original_plan["plan"]["status"] == "DRAFT"
+                        assert original_plan["revision"] == 7 and original_plan["plan"]["status"] == "SAVED"
+                        assert original_plan["plan"]["title"] == "武汉周末三人行" and len(original_plan["plan"]["passengers"]) == 3
+                        assert [seg["constraints"]["departure_date"] for seg in original_plan["plan"]["segments"]] == [
+                            (TODAY + timedelta(days=5)).isoformat(), (TODAY + timedelta(days=6)).isoformat()]
 
                         # 10. 管理行程复制与删除确认（不删除乘车人；复制不携订单/状态）。
                         open_my_trips()
@@ -470,14 +476,22 @@ def main() -> None:
                         ]
                         # 删除已保存计划不删除其他计划与乘车人。
                         assert api.get(f"/api/trips/{plan2}").json()["plan"]["status"] == "SAVED"
-                        assert db_path.exists()
-                        assert not errors, errors
+
+                        # 11. 今天出发行程不显示负倒计时：横幅与卡片显示“今天出发”。
+                        loc("button.new").click()
+                        send_and_get_plan(plan_text("一个人", "成都", "重庆", TODAY, budget=1200))
+                        save_current_plan(); open_my_trips()
+                        today_banner = loc(".trBanner")
+                        expect(today_banner.locator(".trEyebrow")).to_contain_text("今天出发")
+                        assert "还有 -" not in today_banner.inner_text()
+                        expect(loc(".trCard .trPhoto span").filter(has_text="今天出发")).to_have_count(1)
+                        assert db_path.exists() and not errors, errors
                         print(
                             "OK: formal trips real backend, empty start, save DRAFT->SAVED, list/category/search/sort/"
                             "photos/banner countdown/hide, rename, detail tickets/stops/stay/fees, 2-3 compare "
                             "without ranking, resume bound conversation, multi-passenger reschedule, save dialog "
-                            "update/save-as, stale 409 latest/retry, repeated save, copy independent, delete confirm "
-                            "keeps passengers"
+                            "update/save-as restores original, stale 409 latest/retry, repeated save, copy independent, "
+                            "delete confirm keeps passengers, today-departure banner"
                         )
                         browser.close()
 

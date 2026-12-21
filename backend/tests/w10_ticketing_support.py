@@ -49,6 +49,7 @@ class TicketingEnv:
         passenger_ids: list[uuid.UUID] | None = None,
         option_id: uuid.UUID | None = None,
         revision: int | None = None,
+        segment_positions: list[int] | None = None,
     ) -> PrepareBookingInput:
         return PrepareBookingInput(
             trip_id=self.plan.id,
@@ -59,6 +60,7 @@ class TicketingEnv:
                 if passenger_ids is None
                 else passenger_ids
             ),
+            segment_positions=segment_positions,
         )
 
 

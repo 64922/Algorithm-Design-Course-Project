@@ -5,12 +5,73 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.conversation.models import ConversationState
 from app.conversation.state import update_conversation_state
 from app.planning.canvas import CanvasData
 from app.planning.result_sets import PlanningResultSet, merge_result_sets
+from app.trips.schemas import TripPlan
+
+RESUME_BASELINE_KEY = "trip_resume_baseline"
+
+
+def resume_baseline_payload(plan: TripPlan) -> dict[str, Any]:
+    return {
+        "trip_id": str(plan.id),
+        "revision": plan.revision,
+        "plan": plan.model_dump(mode="json"),
+    }
+
+
+def baseline_plan_for(
+    focus: dict[str, Any], trip_id: uuid.UUID
+) -> TripPlan | None:
+    raw = focus.get(RESUME_BASELINE_KEY)
+    if not isinstance(raw, dict) or raw.get("trip_id") != str(trip_id):
+        return None
+    plan_raw = raw.get("plan")
+    if not isinstance(plan_raw, dict):
+        return None
+    try:
+        plan = TripPlan.model_validate(plan_raw)
+    except ValidationError:
+        return None
+    return plan if plan.id == trip_id else None
+
+
+def refresh_resume_baseline(
+    session: Any, rows: list[ConversationState], plan: TripPlan
+) -> None:
+    """‘更新原计划’保存成功后刷新续编基线，使后续另存副本恢复到最近一次保存内容。"""
+
+    trip_text = str(plan.id)
+    payload = resume_baseline_payload(plan)
+    for row in rows:
+        focus = dict(row.focus or {})
+        raw = focus.get(RESUME_BASELINE_KEY)
+        if isinstance(raw, dict) and raw.get("trip_id") == trip_text:
+            focus[RESUME_BASELINE_KEY] = payload
+            update_conversation_state(
+                session,
+                row.conversation_id,
+                focus=focus,
+                bump_revision=False,
+            )
+
+
+def clear_resume_baseline(session: Any, row: ConversationState) -> None:
+    focus = dict(row.focus or {})
+    if RESUME_BASELINE_KEY not in focus:
+        return
+    focus.pop(RESUME_BASELINE_KEY, None)
+    update_conversation_state(
+        session,
+        row.conversation_id,
+        focus=focus,
+        bump_revision=False,
+    )
 
 
 def bound_to_trip(
@@ -118,9 +179,14 @@ def clear_conversation_binding(
 
 
 __all__ = [
+    "RESUME_BASELINE_KEY",
+    "baseline_plan_for",
     "bound_to_trip",
     "clear_conversation_binding",
+    "clear_resume_baseline",
     "conversation_refs",
     "matching_states",
+    "refresh_resume_baseline",
+    "resume_baseline_payload",
     "sync_conversation_binding",
 ]
