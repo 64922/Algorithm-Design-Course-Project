@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.agent.context_loader import RunContext as RunContext
 from app.agent.context_loader import load_context as load_context
-from app.agent.tool_state_records import ToolStateRecords, apply_tool_records_to_focus
+from app.agent.tool_state_records import ToolStateRecords, apply_tool_records_to_state
 from app.conversation.context_builder import TripContext
 from app.conversation.message_ids import assistant_client_message_id
 from app.conversation.models import AgentRun, Conversation, ConversationState, Message
@@ -264,7 +264,9 @@ def _save_semantic_focus(
         summary = summary_update
     focus_raw: dict[str, object] = focus
     if tool_records is not None:
-        focus_raw = apply_tool_records_to_focus(focus_raw, tool_records)
+        focus_raw, result_refs = apply_tool_records_to_state(
+            focus_raw, result_refs, tool_records
+        )
     if summary_cursor is not None:
         current_session = parse_session_memory(focus_raw)
         if (

@@ -1,0 +1,14 @@
+{
+  "_meta": {
+    "source": "极速数据官方文档 result[] / result.list[] 形态与 W01 live 摘要 object 形态",
+    "kind": "SYNTHETIC_EMPTY_REPLAY",
+    "note": "合法空结果回放样本（status=0 但无车次），不含凭据。"
+  },
+  "ticket": {
+    "list_empty": {"status": 0, "msg": "ok", "result": {"start": "武汉", "end": "上海", "date": "2026-12-25", "list": []}},
+    "array_empty": {"status": 0, "msg": "ok", "result": []}
+  },
+  "line": {
+    "empty": {"status": 0, "msg": "ok", "result": {"trainno": "G0", "type": "G", "list": []}}
+  }
+}

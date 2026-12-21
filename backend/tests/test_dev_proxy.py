@@ -58,7 +58,13 @@ def _running_dev_servers(tmp_path: Path) -> Iterator[None]:
         env.pop(key, None)
     # 显式空值覆盖仓库根目录本地 .env，避免测试依赖个人配置。
     env["DEEPSEEK_API_KEY"] = ""
-    env["RAILWAY_API_KEY"] = ""
+    for key in (
+        "RAILWAY_API_KEY",
+        "RAILWAY_JISU_APPKEY",
+        "JISU_API_KEY",
+        "JISU_APPKEY",
+    ):
+        env[key] = ""
 
     npm = shutil.which("npm.cmd") or shutil.which("npm")
     if npm is None:

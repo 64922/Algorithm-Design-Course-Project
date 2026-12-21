@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -13,6 +13,7 @@ from pydantic import JsonValue, ValidationError
 
 from app.agent.tool_outcome import TaskExecutionOutcome
 from app.agent.tool_schemas import (
+    ModifyTripOutput,
     PlanTripOutput,
     PrepareBookingOutput,
     PrepareChangeOutput,
@@ -32,6 +33,7 @@ from app.conversation.state_models import (
     parse_session_memory,
     parse_working_memory,
 )
+from app.planning.canvas import CanvasData
 
 DEFAULT_DISPLAY_TTL = timedelta(minutes=30)
 _PREPARE_OUTPUTS = {
@@ -45,6 +47,8 @@ _PREPARE_OUTPUTS = {
 class ToolStateRecords:
     display_collections: tuple[DisplayCollection, ...] = ()
     pending_operations: tuple[PendingOperation, ...] = ()
+    canvas: CanvasData | None = None
+    focus_updates: dict[str, Any] = field(default_factory=dict)
 
 
 def _aware_utc(value: datetime) -> datetime:
@@ -111,19 +115,11 @@ def _plan_option_fields(
     return fields
 
 
-def _plan_trip_collection(
-    outcome: TaskExecutionOutcome, ttl: timedelta
+def _collection_from_planning(
+    planning: Any,
+    result_set_id: object,
+    ttl: timedelta,
 ) -> DisplayCollection | None:
-    payload = _success_payload(outcome)
-    if payload is None:
-        return None
-    try:
-        output = PlanTripOutput.model_validate(payload)
-    except ValidationError:
-        return None
-    if output.data is None:
-        return None
-    planning = output.data.planning_result
     entries: list[tuple[Any, list[str]]] = []
     recommendation = planning.recommendation
     if recommendation is not None and recommendation.recommended:
@@ -152,12 +148,48 @@ def _plan_trip_collection(
         return None
     queried_at = _aware_utc(planning.queried_at)
     return create_display_collection(
-        str(output.data.result_set_id),
+        str(result_set_id),
         items,
         kind="CANDIDATE",
         source=planning.source.value,
         queried_at=queried_at,
         expires_at=queried_at + ttl,
+    )
+
+
+def _plan_trip_collection(
+    outcome: TaskExecutionOutcome, ttl: timedelta
+) -> DisplayCollection | None:
+    payload = _success_payload(outcome)
+    if payload is None:
+        return None
+    if outcome.task.tool == "plan_trip":
+        try:
+            plan_output = PlanTripOutput.model_validate(payload)
+        except ValidationError:
+            return None
+        if plan_output.data is None:
+            return None
+        return _collection_from_planning(
+            plan_output.data.planning_result,
+            plan_output.data.result_set_id,
+            ttl,
+        )
+    try:
+        modify_output = ModifyTripOutput.model_validate(payload)
+    except ValidationError:
+        return None
+    if modify_output.data is None or modify_output.data.planning_result is None:
+        return None
+    fallback_id = (
+        modify_output.data.canvas.plan_id
+        if modify_output.data.canvas is not None
+        else modify_output.data.trip_id
+    )
+    return _collection_from_planning(
+        modify_output.data.planning_result,
+        modify_output.data.result_set_id or fallback_id,
+        ttl,
     )
 
 
@@ -263,21 +295,43 @@ def _pending_operation(outcome: TaskExecutionOutcome) -> PendingOperation | None
     )
 
 
+def _canvas_update(outcome: TaskExecutionOutcome) -> CanvasData | None:
+    payload = _success_payload(outcome)
+    if payload is None:
+        return None
+    try:
+        if outcome.task.tool == "plan_trip":
+            plan_output = PlanTripOutput.model_validate(payload)
+            return plan_output.data.canvas if plan_output.data is not None else None
+        if outcome.task.tool == "modify_trip":
+            modify_output = ModifyTripOutput.model_validate(payload)
+            return (
+                modify_output.data.canvas if modify_output.data is not None else None
+            )
+    except ValidationError:
+        return None
+    return None
+
+
 def build_tool_state_records(
     outcomes: Sequence[TaskExecutionOutcome],
     *,
     display_ttl: timedelta = DEFAULT_DISPLAY_TTL,
 ) -> ToolStateRecords:
-    """仅从成功/非取消的真实工具输出提取展示映射与待确认报价。"""
+    """仅从成功/非取消的真实工具输出提取展示映射、待确认报价与画布。"""
     collections: list[DisplayCollection] = []
     pendings: list[PendingOperation] = []
+    canvas: CanvasData | None = None
     for outcome in outcomes:
         if outcome.status != "COMPLETED":
             continue
-        if outcome.task.tool == "plan_trip":
+        if outcome.task.tool in {"plan_trip", "modify_trip"}:
             collection = _plan_trip_collection(outcome, display_ttl)
             if collection is not None:
                 collections.append(collection)
+            update = _canvas_update(outcome)
+            if update is not None:
+                canvas = update
         elif outcome.task.tool == "search_trains":
             collection = _search_trains_collection(outcome, display_ttl)
             if collection is not None:
@@ -289,6 +343,7 @@ def build_tool_state_records(
     return ToolStateRecords(
         display_collections=tuple(collections),
         pending_operations=tuple(pendings),
+        canvas=canvas,
     )
 
 
@@ -316,27 +371,44 @@ def apply_tool_records(
     return working, session
 
 
-def apply_tool_records_to_focus(
+def apply_tool_records_to_state(
     focus: dict[str, Any],
+    result_refs: list[dict[str, Any]],
     records: ToolStateRecords,
-) -> dict[str, Any]:
-    if not records.display_collections and not records.pending_operations:
-        return focus
-    working = parse_working_memory(focus)
-    session = parse_session_memory(focus)
-    working, session = apply_tool_records(working, session, records)
-    updated: dict[str, Any] = dict(focus)
-    if records.pending_operations:
-        updated["working_memory"] = working.model_dump(mode="json")
-    if records.display_collections or "session_memory" in focus:
-        updated["session_memory"] = session.model_dump(mode="json")
-    return updated
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    updated = dict(focus)
+    if records.focus_updates:
+        updated.update(records.focus_updates)
+    if records.display_collections or records.pending_operations:
+        working = parse_working_memory(updated)
+        session = parse_session_memory(updated)
+        working, session = apply_tool_records(working, session, records)
+        if records.pending_operations:
+            updated["working_memory"] = working.model_dump(mode="json")
+        if records.display_collections or "session_memory" in updated:
+            updated["session_memory"] = session.model_dump(mode="json")
+    refs = list(result_refs)
+    if records.canvas is not None:
+        canvas = records.canvas
+        updated["last_canvas"] = canvas.model_dump(mode="json")
+        updated["active_plan"] = {
+            "trip_id": str(canvas.plan_id),
+            "revision": canvas.revision,
+        }
+        refs.append(
+            {
+                "kind": "trip",
+                "id": str(canvas.plan_id),
+                "revision": canvas.revision,
+            }
+        )
+    return updated, refs
 
 
 __all__ = [
     "DEFAULT_DISPLAY_TTL",
     "ToolStateRecords",
     "apply_tool_records",
-    "apply_tool_records_to_focus",
+    "apply_tool_records_to_state",
     "build_tool_state_records",
 ]

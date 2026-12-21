@@ -166,12 +166,18 @@ def _timestamp(now: datetime | None) -> datetime:
     return to_utc(now)
 
 
-def create_trip(session: Session, draft: TripDraft, *, now: datetime | None = None) -> TripPlan:
+def create_trip(
+    session: Session,
+    draft: TripDraft,
+    *,
+    trip_id: uuid.UUID | None = None,
+    now: datetime | None = None,
+) -> TripPlan:
     timestamp = _timestamp(now)
     passengers = _resolve_passengers(session, draft.passenger_ids)
     hard_budget = draft.hard_budget
     trip = Trip(
-        id=uuid.uuid4(),
+        id=trip_id or uuid.uuid4(),
         title=draft.title,
         trip_type=draft.trip_type.value,
         status=draft.status.value,

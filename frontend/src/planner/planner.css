@@ -92,6 +92,9 @@ button.prPrimary:hover{color:white;background:var(--hover)}
 .prChoice p{font-size:13px;margin-top:5px;color:var(--muted)}
 .prChoice:disabled{opacity:1;color:var(--muted)}
 .prChoice:disabled p{color:var(--warning)}
+.prConflict{display:flex;align-items:center;gap:10px;justify-content:space-between;border-left:3px solid var(--error);padding:9px 12px;background:#fff2f0;border-radius:6px;margin:12px 0;color:var(--error);font-size:13px}
+.prConflict button{color:var(--blue);font-size:13px;padding:2px 6px;white-space:nowrap}
+.prRow em.prSource{font-style:normal;color:var(--muted)}
 .planner .prCover:before{content:"";position:absolute;inset:0;pointer-events:none;z-index:1;background:radial-gradient(#ffffff36 .9px,transparent 1px) 0 0/11px 11px;mask-image:linear-gradient(90deg,black,transparent 60%)}
 @container(max-width:545px){
  .prFilters button:last-child{margin-left:0}

@@ -57,10 +57,22 @@ Q80～Q83、Q86 已确认。下表是领域表基线，列出必要字段和约�
 - 未新增表、列或迁移。回答版本树作为受 Pydantic `BranchLayout` 严格校验的 JSON 保存在既有 `conversation_states.focus["conversation_branches"]`（含 schema 版本、版本组活动位置、版本节点、来源动作、画布快照与后续追问引用）；消息正文/状态与反馈仍保存在既有 `messages` 表（反馈复用 `messages.feedback`），执行仍保存在 `agent_runs`。
 - 单条失败消息传统重试的写保护执行 ID 保存在 `conversation_states.focus["write_guarded_run_ids"]`（有界最近 128 项）；`load_context` 结合分支版本来源动作与写保护集合决定是否允许派发写工具。分支状态更新只扩展既有 `conversation_states.focus` 结构化 JSON，不改动七域二十张表基线；这是对既有契约的最小实现补充，待用户知悉。
 
+### 在线铁路来源状态（W08 #14，无迁移，待用户知悉）
+
+- 未新增表、列或迁移（head 继续 `0006_tool_executions`）。在线/本地来源切换与故障待确认状态只复用既有 `conversation_states.focus["railway_source"]` JSON：`{"mode":"ONLINE"|"SIMULATED","pending_switch":bool,"last_error_code"?:str,"last_error_category"?:str,"failed_query"?:{"tool":str,...有界脱敏只读查询参数},"updated_at":iso}`。该键仅由后端在成功完成的轮次经既有 `persist_assistant_message` 更新，不覆盖无关 focus 键、结果引用、历史展示集合或业务表；失败/取消不提交该状态。新会话状态独立，不继承旧会话切换。
+- 在线候选查询上下文仅保存在单进程内存的线程安全有界 LRU+TTL 缓存（默认 256 项/30 分钟），不落库、不跨进程持久化；进程重启或过期后 `get_train_details`/`check_availability` 返回 `NO_RESULT` 提示重新查询，不伪造缓存结果。在线凭据仅从后端配置/本地 `.env` 读取，不写入数据库、日志、响应或缓存。该 `focus` 保留键为对既有契约的最小实现补充，**待用户知悉**；如用户不同意，可仅移除该观察/授权状态，不影响既有表结构与本地模拟数据。
+
 ### 知识问答校验快照与引用（W07 #20，无迁移，待用户知悉）
 
 - 未新增表、列或迁移。知识问答消息的经后端校验引用对象保存在既有 `messages.citations`（JSON，`list[object]`，字段见 `docs/api.md` 的 W07 #20 实现补充）；无引用轮次保持 `[]`。
 - 最近一次知识问答的补全与校验快照保存在既有 `conversation_states.focus["last_knowledge_qa"]`（含 `status`、`resolution`、`validation`、`missing_fields`、`sufficiency_level`、`conflicts`、引用数量等受校验 JSON），仅用于可解释性与测试观察，不携带原文全量。该保留键为对既有 `focus` JSON 的最小实现扩展，不需数据库迁移，**待用户知悉**；如用户不同意，可仅移除该观察快照而不影响引用与安全校验。
+
+### 行程画布联动实现补充（W08 #24，无迁移，待用户知悉）
+
+- **无新增表/列/迁移**：迁移 head 继续为 `0006_tool_executions`。画布权威数据不另建表，计划/段/区间/乘车人仍复用既有 `trips`/`trip_segments`/`trip_legs`/`trip_passengers`/`passengers`；`modify_trip` 与 `PATCH /api/trips/{id}` 共用修改用例并通过既有 `trips_service.save_trip` 条件更新 `revision = revision + 1` 原子写回（失败/冲突/取消不部分写入，原计划保持）。
+- **会话状态保留键（复用 `conversation_states.focus` JSON）**：成功完成包含画布更新的轮次后写入 `focus["last_canvas"]`（严格 `CanvasData` JSON）、`focus["active_plan"]={"trip_id","revision"}`，并在既有 `result_refs` 中追加 `{"kind":"trip","id","revision"}` 最新引用；旧引用保留作历史追踪。`build_agent_context` 对同一 trip 的冲突 revision 保持拒绝语义：追加式历史 refs 仅在 `focus.active_plan` 明确指向该 trip 的最新 ref revision 时才绑定当前版本，否则不绑定（防止伪造/冲突版本绕过）。不覆盖 `focus` 中 `last_knowledge_qa`、`conversation_branches` 等无关键；失败/取消不提交这些状态。
+- **PATCH 绑定同步**：直接画布提交 `PATCH /api/trips/{id}` 成功后，仅在确实引用该计划的匹配会话（`focus.active_plan.trip_id` 或最新 `result_refs` 指向该计划）内同步 `focus["last_canvas"]`、`focus["active_plan"]` 并追加最新 `result_refs`，以 `bump_revision=False` 更新状态视图（与原 `conversation_branches`、消息、分支版本快照、订单/票据无关，不修改历史消息或分支树）；显式请求 `conversation_id` 时只同步该会话，无关会话不被修改。这是对既有 `focus/result_refs` 契约的最小实现扩展，**待用户知悉**；如用户不同意，可改用显式会话参数同步绑定，不影响计划表与画布数据本身。
+- **REST 来源与在线失败**：`GET/PATCH /api/trips/{id}` 使用应用装配的 settings/在线客户端；`PATCH` 来源取绑定会话 `focus["railway_source"].mode` 或服务端默认（有凭据在线优先），在线失败返回 503 脱敏错误且不写入、原计划保持，不降级本地模拟改写。在线候选经停只在内存缓存与只读 `/train/line` 查询，不新增表列或持久化。
 
 删除会话只清理其消息、状态、执行轨迹及未提交待办。已办理记录保留，解除失效会话关联；不能级联删除订单、车票及独立保存的计划。删除计划可级联删除段、区间和乘车人关联，不删除乘车人或历史订单。revision 只用于并发校验。
 

@@ -1,6 +1,7 @@
 // 正式执行事件处理与轮次收尾，拆分自 formalRun 以保持单文件规模。
 import type {Turn} from './demo'
 import type {ActiveRun, FormalRunDeps} from './formalRun'
+import {tryParseCanvasUpdatedPayload} from './canvas'
 import {parseCitationsSafe, type KnowledgeCitation} from './citations'
 import {extractRunError, type RunEvent} from './runs'
 
@@ -47,6 +48,7 @@ export function finalizeRunTurn(
 
 export function handleRunEvent(run: ActiveRun, event: RunEvent, deps: FormalRunDeps): void {
   if (deps.getCurrent() !== run || run.terminal) return
+  if (deps.activeKey() !== run.entryKey) return
   const payload = event.payload
   const messageId = typeof payload.message_id === 'string' ? payload.message_id : ''
   const assistantId =
@@ -94,6 +96,21 @@ export function handleRunEvent(run: ActiveRun, event: RunEvent, deps: FormalRunD
       }),
       deps,
     )
+    return
+  }
+  if (event.type === 'canvas.updated') {
+    if (run.stopping || deps.getCurrent() !== run) return
+    if (deps.activeKey() !== run.entryKey) return
+    const canvas = tryParseCanvasUpdatedPayload(payload)
+    if (!canvas) {
+      deps.notify('画布更新格式不正确，已忽略')
+      return
+    }
+    deps.applyCanvas?.(canvas, {
+      runId: run.runId,
+      entryKey: run.entryKey,
+      allowNewPlan: true,
+    })
     return
   }
   if (event.type === 'message.completed') {

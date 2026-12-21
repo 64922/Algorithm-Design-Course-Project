@@ -16,6 +16,7 @@ from app.agent.state_stage import ConversationBinding
 from app.agent.task_graph import TaskDefinition, TaskGraph
 from app.agent.tool_registry import AgentContext, ToolRegistry
 from app.agent.tool_schemas import SearchKnowledgeInput, SearchTrainsInput
+from app.agent.trip_plan_intent import build_modify_trip_task, build_plan_trip_task
 from app.core.time import SHANGHAI_TZ
 from app.nlp.schemas import ParseResult
 from app.rag.qa_contracts import KnowledgeQueryResolution
@@ -244,20 +245,36 @@ class DeterministicToolPlanner:
                 ]
                 if all(item is not None for item in compare_tasks):
                     tasks.extend(item for item in compare_tasks if item is not None)
-        elif "SEARCH_TRAIN" in intents:
-            local_date = _local_date(parse_result)
-            if local_date is not None:
-                date_value = fields.get("departure_date")
-                date_text = (
-                    date_value.isoformat()
-                    if isinstance(date_value, date)
-                    else date_value
-                    if isinstance(date_value, str)
-                    else local_date.isoformat()
-                )
-                task = _search_task("search_trains", fields, date_text)
-                if task is not None:
-                    tasks.append(task)
+        else:
+            plan_task = (
+                build_plan_trip_task(parse_result, fields, context)
+                if "PLAN_TRIP" in intents
+                else None
+            )
+            stay_cue = bool(re.search(r"多停留|多住", parse_result.raw_text))
+            modify_task = (
+                build_modify_trip_task(parse_result, fields, binding)
+                if ("MODIFY_TRIP" in intents or stay_cue)
+                else None
+            )
+            if plan_task is not None:
+                tasks.append(plan_task)
+            elif modify_task is not None:
+                tasks.append(modify_task)
+            elif "SEARCH_TRAIN" in intents:
+                local_date = _local_date(parse_result)
+                if local_date is not None:
+                    date_value = fields.get("departure_date")
+                    date_text = (
+                        date_value.isoformat()
+                        if isinstance(date_value, date)
+                        else date_value
+                        if isinstance(date_value, str)
+                        else local_date.isoformat()
+                    )
+                    task = _search_task("search_trains", fields, date_text)
+                    if task is not None:
+                        tasks.append(task)
 
         resolution: KnowledgeQueryResolution | None = context.knowledge_resolution
         if resolution is None:

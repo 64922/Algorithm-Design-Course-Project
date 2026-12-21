@@ -44,6 +44,8 @@ export class ApiError extends Error {
   code: string
   retryable: boolean
   requestId: string
+  latestRevision?: number
+  latestTripId?: string
 
   constructor(
     message: string,
@@ -147,7 +149,18 @@ export function responseError(response: Response, data: unknown): ApiError {
         typeof raw.request_id === 'string'
           ? raw.request_id
           : response.headers.get('X-Request-ID') || ''
-      return new ApiError(message, response.status, code, retryable, requestId)
+      const apiError = new ApiError(message, response.status, code, retryable, requestId)
+      if (
+        typeof raw.latest_revision === 'number' &&
+        Number.isInteger(raw.latest_revision) &&
+        raw.latest_revision >= 1
+      ) {
+        apiError.latestRevision = raw.latest_revision
+      }
+      if (typeof raw.latest_trip_id === 'string' && raw.latest_trip_id) {
+        apiError.latestTripId = raw.latest_trip_id
+      }
+      return apiError
     }
   }
   return new ApiError(

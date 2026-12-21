@@ -15,6 +15,7 @@ import {Compare,Review} from './compare/Compare'
 import {useCompare} from './compare/useCompare'
 import {layout,explain} from './compare/rank'
 import {Planner} from './planner/Planner'
+import {ServerPlanner} from './planner/ServerPlanner'
 import {names,sample,type Trip} from './planner/model'
 import {confirmation,openPlan,planScene} from './planner/conversation'
 import {Mark} from './Art'
@@ -34,7 +35,9 @@ import {appendTranscript, degradedNotice, sourceAfterEdit, sourceAfterSend, sour
 import {createActiveRun,requestCancel,startFormalRun,type ActiveRun,type FormalRunDeps} from './services/formalRun'
 import {canvasFromTurns,canvasFromView,restoreTurnsFromBranchView} from './services/branches'
 import {parseCanvasSnapshot} from './services/canvasSnapshot'
+import {applyCanvasSnapshotView,buildBranchCanvasSnapshot} from './services/canvasSnapshotView'
 import {branchVersionTurn,clearedRetryTurn,inPlaceRetryTurn} from './services/formalSubmission'
+import {useServerCanvas} from './services/useServerCanvas'
 
 const formal=isFormalRuntime()
 const studio=Number(location.pathname.match(/Studio-([234])[.]html$/)?.[1]??0)
@@ -48,6 +51,7 @@ function App(){
  const [id,S]=useState(0),[num,N]=useState(2)
  const [dialog,D]=useState(''),[search,Q]=useState(''),[count,C]=useState(-1)
  const [trip,setTrip]=useState<Trip>()
+ const serverCanvas=useServerCanvas(()=>H(prev=>prev||1))
  const tickets=useTickets()
  const [orders,addOrders]=useState<Trip[]>([])
  const pendingOrder=useRef<Trip|undefined>(undefined)
@@ -101,15 +105,10 @@ function App(){
  const [slowTasks,slow]=useState(false)
  const start=useRef(0)
  const snapshot=():Branch=>({turns,context:{trip,route:current,id,num,mode}})
- function canvasSnapshot():Record<string,unknown>{
-   return {trip:trip??null,route:current??null,id,num,mode}
- }
- function applyCanvasSnapshot(raw:unknown){
-   const v=parseCanvasSnapshot(raw)
-   if(!v){F('画布快照格式不正确，已忽略');return}
-   if('trip' in v)setTrip(v.trip??undefined)
-   if('route' in v)setCurrent(v.route??undefined)
-   if(v.id!==undefined)S(v.id);if(v.num!==undefined)N(v.num);if(v.mode!==undefined)H(v.mode)
+ function canvasSnapshot():Record<string,unknown>{return buildBranchCanvasSnapshot(trip,current,id,num,mode,serverCanvas.snapshot())}
+ function applyCanvasSnapshot(raw:unknown,onlyNewer=false){
+   const v=parseCanvasSnapshot(raw);if(!v){F('画布快照格式不正确，已忽略');return}
+   applyCanvasSnapshotView(v,{formal,onlyNewer,setTrip,setRoute:setCurrent,setId:S,setNum:N,setMode:H,notice:F,maxRevision:serverCanvas.maxRevision,restore:serverCanvas.restoreCanvasView})
  }
  function begin(long=false){
    start.current=performance.now();slow(long);setStep(0);C(0)
@@ -194,7 +193,8 @@ function App(){
      submitMessage,
      submitVersion,
      loadMessages,
-     refreshPlan:async key=>{const canvas=canvasFromView(await loadBranchView(key));if(canvas)applyCanvasSnapshot(canvas)},
+     refreshPlan:async key=>{const canvas=canvasFromView(await loadBranchView(key));if(canvas)applyCanvasSnapshot(canvas,true);const sid=hist.find(e=>e.key===key)?.serverId;if(sid)await serverCanvas.resyncCanvas(sid)},
+     applyCanvas:(next,meta)=>{if(meta?.entryKey!==undefined&&meta.entryKey!==activeKeyRef.current)return;if(meta?.runId&&activeRunRef.current?.runId&&activeRunRef.current.runId!==meta.runId)return;if(serverCanvas.applyCanvas(next,{allowNewPlan:meta?.allowNewPlan===true}))H(prev=>prev||1)},
      notify:F,
      activeKey:()=>activeKeyRef.current,
    }
@@ -273,6 +273,7 @@ function App(){
      show({turns:restored,context:empty})
      const canvas=canvasFromTurns(restored)
      if(canvas)applyCanvasSnapshot(canvas)
+     if(entry.serverId)void serverCanvas.resyncCanvas(entry.serverId,{allowNewPlan:true})
      P(0);D('');Q('');I('');C(-1)
    },
  })
@@ -309,7 +310,7 @@ function App(){
    Y(old=>old.map(e=>e.key===active?{...e,turns:snapshot,draft:input,...state}:e))
  }
  function fresh(){
-   pendingOrder.current=undefined;remember();abortActiveRun();setScene(0);readSource(0);setCitationReader(null);setTrip(undefined);setCurrent(undefined);setActive(0);setVoice(false);setVoiceNotice('');updateSource('text')
+   pendingOrder.current=undefined;remember();abortActiveRun();setScene(0);readSource(0);setCitationReader(null);setTrip(undefined);setCurrent(undefined);setActive(0);setVoice(false);setVoiceNotice('');updateSource('text');serverCanvas.clearCanvas()
    T([]);I('');N(2);S(0);M(false);H(0);P(0);C(-1);D('');F('')
  }
  function openEntry(e:Entry){
@@ -463,7 +464,7 @@ function App(){
    {!!scene&&<button title="重播场景" onClick={()=>launch(scene,failure)}><RotateCcw/>重播</button>}
  </div>}
  <span className="flag">模拟数据</span>
- {!page&&(current||trip)&&!reading&&!citationReader&&!mode&&<button aria-label="打开画布" onClick={()=>H(1)}><PanelRight/></button>}
+ {!page&&(current||trip||(formal&&serverCanvas.canvas))&&!reading&&!citationReader&&!mode&&<button aria-label="打开画布" onClick={()=>H(1)}><PanelRight/></button>}
  </header>
  {page===1&&!review?<Trips l={library} resume={resume} start={fresh} orders={()=>{tickets.pick(library.items.find(p=>p.id===library.detail)?.order??'');P(2)}}/>:page===2?<Orders state={tickets} added={orders}/>:page===3?<Knowledge/>:page===4?<Lab last={last}/>:page?<div className="scroll"><div className="records"><button onClick={()=>P(0)}><ChevronLeft/> 返回对话</button><h2>{nav[page]}</h2>{records}</div></div>:home?<div className="home">{intro}</div>:
  <div className={compare.wide&&trip&&mode===2&&!reading&&!citationReader?"work cpFull":"work"}>
@@ -484,7 +485,8 @@ function App(){
     }
     T(old=>old.map((t,j)=>j===i?{...t,vote:nextVote}:t));F(nextVote?'反馈已记录在本次会话':'已撤销反馈')
   }}/>
- {citationReader?<CitationReader citations={citationReader.citations} selectedIndex={citationReader.index} select={index=>setCitationReader({...citationReader,index})} close={()=>setCitationReader(null)}/> : reading?<Reader selected={reading} select={readSource} close={()=>readSource(0)}/> :!!mode&&(trip&&!querying?mode===2?<Compare key={'compare-'+active} c={compare} t={trip} id={active} back={()=>{compare.expand(false);H(1)}} adopt={adopt}/>:<Planner key={'planner-'+active} trip={trip} tab={H} width={width}
+ {citationReader?<CitationReader citations={citationReader.citations} selectedIndex={citationReader.index} select={index=>setCitationReader({...citationReader,index})} close={()=>setCitationReader(null)}/> : reading?<Reader selected={reading} select={readSource} close={()=>readSource(0)}/> :!!mode&&(formal&&serverCanvas.canvas?<ServerPlanner canvas={serverCanvas.canvas} tab={H} width={width}
+   resize={n=>W(Math.max(42,Math.min(61,n)))} commitCanvas={next=>{if(serverCanvas.applyCanvas(next))H(prev=>prev||1)}} notice={F}/>:trip&&!querying?mode===2?<Compare key={'compare-'+active} c={compare} t={trip} id={active} back={()=>{compare.expand(false);H(1)}} adopt={adopt}/>:<Planner key={'planner-'+active} trip={trip} tab={H} width={width}
    resize={n=>W(Math.max(42,Math.min(61,n)))} commit={updateTrip} notice={F}
    saved={library.items.some(x=>x.t===trip)} save={()=>storeTrip(trip)}/>:panel)}
  </div>}

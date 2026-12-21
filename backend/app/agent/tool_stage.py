@@ -7,8 +7,9 @@ import logging
 import math
 import re
 import uuid
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
@@ -20,10 +21,15 @@ from app.agent.knowledge_stage import (
     sanitize_knowledge_outcomes,
 )
 from app.agent.primitives import parse_uuid
+from app.agent.railway_source_stage import (
+    build_failure_source_update,
+    merge_source_notices,
+    prepare_turn_source,
+)
 from app.agent.repository import RunContext
 from app.agent.state import RunGone
 from app.agent.state_stage import ConversationBinding, load_conversation_binding
-from app.agent.task_graph import TaskGraphError
+from app.agent.task_graph import TaskDefinition, TaskGraph, TaskGraphError
 from app.agent.tool_context import build_rejected_plan_context, build_tool_context_text
 from app.agent.tool_outcome import TaskExecutionOutcome
 from app.agent.tool_planner import DeterministicToolPlanner, TaskPlanner
@@ -35,8 +41,11 @@ from app.conversation.display_refs import DisplayCollection
 from app.conversation.state_models import PendingOperation
 from app.database.session import Database
 from app.nlp.schemas import ParseResult
+from app.planning.canvas import CanvasData
 from app.rag.qa_contracts import KnowledgeQaContext, KnowledgeQueryResolution
 from app.rag.tool_schemas import SearchRailwayKnowledgeOutput
+from app.railway.enums import DataSource
+from app.trips.seed import passenger_id_for
 
 logger = logging.getLogger("railmind")
 _TOPIC_TOKEN_RE = re.compile(r"[\u4e00-\u9fff]{2,}|[A-Za-z0-9]{2,}")
@@ -51,6 +60,8 @@ class ToolStageOutcome:
     knowledge_only: bool = False
     display_collections: tuple[DisplayCollection, ...] = ()
     pending_operations: tuple[PendingOperation, ...] = ()
+    canvas: CanvasData | None = None
+    focus_updates: dict[str, Any] = field(default_factory=dict)
 
 
 def evidence_relevance(rerank_score: float | None) -> float:
@@ -136,6 +147,9 @@ def build_agent_context(
     *,
     allow_write_tools: bool = True,
     knowledge_resolution: KnowledgeQueryResolution | None = None,
+    cancel_event: object | None = None,
+    railway_source: str = "LOCAL_SIMULATED",
+    cancel_check: Callable[[], bool] | None = None,
 ) -> AgentContext:
     allowed: dict[str, set[uuid.UUID]] = {
         "trip": set(),
@@ -154,8 +168,26 @@ def build_agent_context(
         "option": "option",
         "passenger": "passenger",
     }
+    active_plan = binding.focus.get("active_plan")
+    active_trip_id: uuid.UUID | None = None
+    active_revision: int | None = None
+    if isinstance(active_plan, dict):
+        raw_trip_id = active_plan.get("trip_id")
+        raw_revision = active_plan.get("revision")
+        if (
+            isinstance(raw_trip_id, str)
+            and isinstance(raw_revision, int)
+            and not isinstance(raw_revision, bool)
+            and raw_revision >= 1
+        ):
+            try:
+                active_trip_id = uuid.UUID(raw_trip_id)
+                active_revision = raw_revision
+            except ValueError:
+                pass
     trip_revisions: dict[uuid.UUID, int] = {}
-    conflicting_revisions: set[uuid.UUID] = set()
+    revisions_by_trip: dict[uuid.UUID, set[int]] = {}
+    last_revision_by_trip: dict[uuid.UUID, int] = {}
     for ref in binding.result_refs:
         kind = kind_map.get(ref.kind.strip().lower())
         if kind is None:
@@ -165,14 +197,23 @@ def build_agent_context(
             continue
         allowed[kind].add(parsed)
         if kind == "trip" and ref.revision is not None:
-            existing = trip_revisions.get(parsed)
-            if parsed in conflicting_revisions or (
-                existing is not None and existing != ref.revision
-            ):
-                conflicting_revisions.add(parsed)
-                trip_revisions.pop(parsed, None)
-            else:
-                trip_revisions[parsed] = ref.revision
+            revisions_by_trip.setdefault(parsed, set()).add(ref.revision)
+            last_revision_by_trip[parsed] = ref.revision
+    for trip_id, revisions in revisions_by_trip.items():
+        if len(revisions) == 1:
+            trip_revisions[trip_id] = next(iter(revisions))
+        elif (
+            trip_id == active_trip_id
+            and active_revision in revisions
+            and last_revision_by_trip.get(trip_id) == active_revision
+        ):
+            # 追加式历史 refs 只有在 focus.active_plan 明确指向最新版本时才绑定当前版本。
+            trip_revisions[trip_id] = active_revision
+    for position in range(1, 6):
+        allowed["passenger"].add(passenger_id_for(position))
+    draft_trip_id = uuid.uuid4()
+    allowed["trip"].add(draft_trip_id)
+    trip_revisions[draft_trip_id] = 1
     return AgentContext(
         run_id=run_id,
         conversation_id=conversation_id,
@@ -188,7 +229,37 @@ def build_agent_context(
         trip_revisions=trip_revisions,
         allow_write_tools=allow_write_tools,
         knowledge_resolution=knowledge_resolution,
+        draft_trip_id=draft_trip_id,
+        cancel_event=cancel_event,
+        railway_source=railway_source,
+        cancel_check=cancel_check,
     )
+
+
+def _raw_user_text(parse_result: object | None, context: RunContext) -> str:
+    if isinstance(parse_result, ParseResult):
+        return parse_result.raw_text
+    raw = getattr(parse_result, "raw_text", None)
+    if isinstance(raw, str):
+        return raw
+    return context.messages[-1].content if context.messages else ""
+
+
+def _finalize_source_notice(
+    notice: dict[str, Any] | None,
+    record: dict[str, Any] | None,
+    effective_source: DataSource,
+) -> dict[str, Any] | None:
+    if notice is None:
+        return None
+    finalized = dict(notice)
+    finalized["effective_source"] = effective_source.value
+    finalized["pending_switch"] = bool(
+        record.get("pending_switch")
+        if record is not None
+        else bool(notice.get("pending_switch"))
+    )
+    return finalized
 
 
 async def execute_tool_stage(
@@ -203,13 +274,20 @@ async def execute_tool_stage(
     emit: EmitCallback,
     cancel_event: asyncio.Event,
 ) -> ToolStageOutcome:
-    if parse_result is None:
+    online_configured = bool(getattr(registry, "online_railway_configured", False))
+    if parse_result is None and not online_configured:
         return ToolStageOutcome()
+    source_plan = None
     try:
         binding = load_conversation_binding(
             database,
             context.conversation_id,
             fallback_revision=context.state_revision,
+        )
+        source_plan = prepare_turn_source(
+            binding.focus,
+            _raw_user_text(parse_result, context),
+            online_configured=online_configured,
         )
         knowledge_resolution = (
             resolution_for_turn(parse_result, context)
@@ -222,9 +300,16 @@ async def execute_tool_stage(
             binding,
             allow_write_tools=context.allow_write_tools,
             knowledge_resolution=knowledge_resolution,
+            cancel_event=cancel_event,
+            railway_source=source_plan.effective_source.value,
+            cancel_check=lambda: cancel_event.is_set(),
         )
-        resolved_planner: TaskPlanner = planner or DeterministicToolPlanner()
-        planned = resolved_planner.plan(parse_result, binding, registry, agent_context)
+        planned = None
+        if parse_result is not None:
+            resolved_planner: TaskPlanner = planner or DeterministicToolPlanner()
+            planned = resolved_planner.plan(
+                parse_result, binding, registry, agent_context
+            )
     except RunGone:
         raise
     except TaskGraphError as error:
@@ -245,12 +330,46 @@ async def execute_tool_stage(
             "工具规划阶段失败 run_id=%s error=%s", run_id, type(error).__name__
         )
         return _rejected("TOOL_EXECUTION_FAILED")
-    if not planned.graph.tasks:
-        return ToolStageOutcome()
+    tasks: list[TaskDefinition] = (
+        list(planned.graph.tasks) if planned is not None else []
+    )
+    if source_plan is not None and source_plan.recovery_params is not None:
+        recovery_tool = source_plan.recovery_tool or "search_trains"
+        if not any(task.tool == recovery_tool for task in tasks):
+            tasks.append(
+                TaskDefinition(
+                    task_id=recovery_tool,
+                    tool=recovery_tool,
+                    params=dict(source_plan.recovery_params),
+                )
+            )
+    graph = TaskGraph(tasks=tasks)
+    if not graph.tasks:
+        record = source_plan.focus_record if source_plan is not None else None
+        effective = (
+            source_plan.effective_source
+            if source_plan is not None
+            else DataSource.LOCAL_SIMULATED
+        )
+        notice = _finalize_source_notice(
+            source_plan.notice if source_plan is not None else None,
+            record,
+            effective,
+        )
+        if record is None and notice is None:
+            return ToolStageOutcome()
+        return ToolStageOutcome(
+            context_text=(
+                build_tool_context_text((), registry, source_notice=notice)
+                if notice is not None
+                else ""
+            ),
+            focus_updates={"railway_source": record} if record is not None else {},
+        )
     try:
         outcome = await scheduler.execute(
             run_id,
-            planned.graph,
+            graph,
             agent_context,
             emit=emit,
             cancel_event=cancel_event,
@@ -279,9 +398,37 @@ async def execute_tool_stage(
         return ToolStageOutcome(cancelled=True)
     if not outcome.outcomes:
         return ToolStageOutcome()
-    intents = [item.value for item in parse_result.business_intents]
+    effective = (
+        source_plan.effective_source
+        if source_plan is not None
+        else DataSource.LOCAL_SIMULATED
+    )
+    record = source_plan.focus_record if source_plan is not None else None
+    notice = (
+        dict(source_plan.notice)
+        if source_plan is not None and source_plan.notice is not None
+        else None
+    )
+    # 未产生任务且无需更新状态时，保留原有 railway_source 记录（如无重跑参数的在线重试）。
+    if effective is DataSource.ONLINE_JISU:
+        failure = build_failure_source_update(agent_context.railway_failures)
+        if failure is not None:
+            failure_record, failure_notice = failure
+            record = failure_record
+            notice = merge_source_notices(notice, failure_notice)
+    focus_updates = {"railway_source": record} if record is not None else {}
+    notice = _finalize_source_notice(notice, record, effective)
+    intents = (
+        [item.value for item in parse_result.business_intents]
+        if isinstance(parse_result, ParseResult)
+        else []
+    )
     records = build_tool_state_records(outcome.outcomes)
-    qa_context = build_knowledge_qa_context(outcome.outcomes, knowledge_resolution)
+    qa_context = (
+        build_knowledge_qa_context(outcome.outcomes, knowledge_resolution)
+        if knowledge_resolution is not None
+        else None
+    )
     knowledge_items = (
         qa_knowledge_items(qa_context, intents=intents)
         if qa_context is not None
@@ -290,12 +437,16 @@ async def execute_tool_stage(
     sanitized_outcomes = sanitize_knowledge_outcomes(outcome.outcomes, qa_context)
     tools = {item.task.tool for item in outcome.outcomes}
     return ToolStageOutcome(
-        context_text=build_tool_context_text(sanitized_outcomes, registry),
+        context_text=build_tool_context_text(
+            sanitized_outcomes, registry, source_notice=notice
+        ),
         knowledge_items=knowledge_items,
         knowledge_qa=qa_context,
         knowledge_only=qa_context is not None and tools == {"search_railway_knowledge"},
         display_collections=records.display_collections,
         pending_operations=records.pending_operations,
+        canvas=records.canvas,
+        focus_updates=focus_updates,
     )
 
 
