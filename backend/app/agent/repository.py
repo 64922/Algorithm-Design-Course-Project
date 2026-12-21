@@ -20,6 +20,8 @@ from app.conversation.state_models import json_value, parse_session_memory
 from app.conversation.state_tracker import evolve_conversation_state
 from app.core.time import to_utc, utc_now
 from app.database.session import Database
+from app.laboratory.retrieval import store_retrieval_snapshot
+from app.laboratory.schemas import RetrievalAnalysisSnapshot
 from app.nlp.schemas import ParseResult
 from app.trips.errors import TripNotFound, TripValidationError
 from app.trips.schemas import TripPlan
@@ -223,6 +225,7 @@ def update_last_sequence(database: Database, run_id: uuid.UUID, sequence: int) -
 def _save_semantic_focus(
     session: Session,
     conversation_id: uuid.UUID,
+    run_id: uuid.UUID,
     semantic_snapshot: dict[str, object],
     *,
     parse_result: ParseResult | None = None,
@@ -231,6 +234,7 @@ def _save_semantic_focus(
     tool_records: ToolStateRecords | None = None,
     summary_cursor: int | None = None,
     knowledge_snapshot: dict[str, object] | None = None,
+    retrieval_snapshot: RetrievalAnalysisSnapshot | None = None,
 ) -> None:
     row = session.scalar(
         select(ConversationState).where(ConversationState.conversation_id == conversation_id)
@@ -278,9 +282,14 @@ def _save_semantic_focus(
                 update={"summarized_message_count": max(0, summary_cursor)}
             )
             focus_raw["session_memory"] = updated_session.model_dump(mode="json")
-    focus_raw["last_semantic_parse"] = semantic_snapshot
+    if semantic_snapshot:
+        focus_raw["last_semantic_parse"] = semantic_snapshot
     if knowledge_snapshot is not None:
         focus_raw["last_knowledge_qa"] = knowledge_snapshot
+    if retrieval_snapshot is not None:
+        focus_raw["retrieval_analyses"] = store_retrieval_snapshot(
+            focus_raw.get("retrieval_analyses"), run_id, retrieval_snapshot
+        )
     update_conversation_state(
         session,
         conversation_id,
@@ -339,6 +348,7 @@ def persist_assistant_message(
     tool_records: ToolStateRecords | None = None,
     summary_cursor: int | None = None,
     knowledge_snapshot: dict[str, object] | None = None,
+    retrieval_snapshot: RetrievalAnalysisSnapshot | None = None,
 ) -> uuid.UUID | None:
     if not content.strip():
         return None
@@ -358,17 +368,19 @@ def persist_assistant_message(
             existing.content = content
             existing.status = status
             existing.citations = list(citations)
-            if semantic_snapshot is not None:
+            if semantic_snapshot is not None or retrieval_snapshot is not None:
                 _save_semantic_focus(
                     session,
                     run.conversation_id,
-                    semantic_snapshot,
+                    run_id,
+                    semantic_snapshot or {},
                     parse_result=parse_result,
                     track_state=track_state,
                     summary_update=summary_update,
                     tool_records=tool_records,
                     summary_cursor=summary_cursor,
                     knowledge_snapshot=knowledge_snapshot,
+                    retrieval_snapshot=retrieval_snapshot,
                 )
             return existing.id
         message = Message(
@@ -387,17 +399,19 @@ def persist_assistant_message(
         if conversation is not None:
             conversation.updated_at = now
         session.flush()
-        if semantic_snapshot is not None:
+        if semantic_snapshot is not None or retrieval_snapshot is not None:
             _save_semantic_focus(
                 session,
                 run.conversation_id,
-                semantic_snapshot,
+                run_id,
+                semantic_snapshot or {},
                 parse_result=parse_result,
                 track_state=track_state,
                 summary_update=summary_update,
                 tool_records=tool_records,
                 summary_cursor=summary_cursor,
                 knowledge_snapshot=knowledge_snapshot,
+                retrieval_snapshot=retrieval_snapshot,
             )
         return message.id
 

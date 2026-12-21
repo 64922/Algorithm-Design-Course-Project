@@ -8,6 +8,7 @@ import {branch,empty,initialScene,respond,review,scenario,scenes,type Branch} fr
 import {useTickets} from './studio/Orders';import {OrderCenter} from './studio/OrderCenter';import {useOrderFocus} from './studio/useOrderFocus'
 import {Knowledge} from './studio/Knowledge'
 import {Lab} from './studio/Lab'
+import {ServerLab} from './studio/ServerLab'
 import './studio/studio.css'
 import {Trips,LibraryDialog} from './trips/Trips'
 import {entry,useLibrary,type RecordTrip} from './trips/library'
@@ -454,7 +455,7 @@ function App(){
   review={review} scene={scene} failure={failure} launch={launch} formal={formal}
   serverCanvas={serverCanvas} current={current} reading={reading}
   citationReader={citationReader} mode={mode} setMode={H} setPage={P}/>
- {page===1&&!review?(formal?<ServerTrips onResume={id=>serverTripsHook.resume(id)} onStart={fresh} notice={F} onOpenOrder={id=>{openOrder(id);P(2);H(0)}}/>:<Trips l={library} resume={resume} start={fresh} orders={()=>{tickets.pick(library.items.find(p=>p.id===library.detail)?.order??'');P(2)}}/>):page===2?<OrderCenter formal={formal} tickets={tickets} added={orders} focusOrderId={focusOrderId} onFocusConsumed={consumeOrderFocus}/>:page===3?<Knowledge/>:page===4?<Lab last={last}/>:page?<div className="scroll"><div className="records"><button onClick={()=>P(0)}><ChevronLeft/> 返回对话</button><h2>{nav[page]}</h2>{records}</div></div>:home?<div className="home">{intro}</div>:
+ {page===1&&!review?(formal?<ServerTrips onResume={id=>serverTripsHook.resume(id)} onStart={fresh} notice={F} onOpenOrder={id=>{openOrder(id);P(2);H(0)}}/>:<Trips l={library} resume={resume} start={fresh} orders={()=>{tickets.pick(library.items.find(p=>p.id===library.detail)?.order??'');P(2)}}/>):page===2?<OrderCenter formal={formal} tickets={tickets} added={orders} focusOrderId={focusOrderId} onFocusConsumed={consumeOrderFocus}/>:page===3?<Knowledge/>:page===4?(formal?<ServerLab conversationId={hist.find(e=>e.key===active)?.serverId??null}/>:<Lab last={last}/>):page?<div className="scroll"><div className="records"><button onClick={()=>P(0)}><ChevronLeft/> 返回对话</button><h2>{nav[page]}</h2>{records}</div></div>:home?<div className="home">{intro}</div>:
  <div className={(formal?serverCompare.wide:compare.wide)&&(formal?!!serverCanvas.canvas:!!trip)&&mode===2&&!reading&&!citationReader?"work cpFull":"work"}>
  <Chat key={active} turns={turns} count={count} step={step} composer={composer}
   open={openSource} notice={F} change={revise} switchTo={(i,v)=>formal?void switchFormalBranch(i,v):show(branch(snapshot(),i,v))}

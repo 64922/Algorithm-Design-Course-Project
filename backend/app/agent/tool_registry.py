@@ -246,6 +246,11 @@ ALL_TOOL_NAMES: tuple[str, ...] = tuple(item.name for item in _TOOL_CATALOG)
 _UNAVAILABLE_REASON = "该工具能力尚未交付或当前不可用（TOOL_NOT_AVAILABLE）"
 
 
+def display_text_for_tool(name: str) -> str:
+    entry = _TOOL_BY_NAME.get(name)
+    return entry.display_text if entry is not None else name
+
+
 def _railway_handler(method: Callable[[Any], BaseModel]) -> ToolHandler:
     def handle(payload: Any, _context: AgentContext) -> BaseModel:
         return method(payload)

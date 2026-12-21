@@ -46,6 +46,8 @@ from app.conversation.context_builder import KnowledgeEvidence
 from app.conversation.display_refs import DisplayCollection
 from app.conversation.state_models import PendingOperation
 from app.database.session import Database
+from app.laboratory.retrieval import snapshot_from_failure, snapshot_from_output
+from app.laboratory.schemas import RetrievalAnalysisSnapshot
 from app.nlp.schemas import ParseResult
 from app.planning.canvas import CanvasData
 from app.planning.result_sets import PlanningResultSet
@@ -71,6 +73,51 @@ class ToolStageOutcome:
     planning_sets: tuple[PlanningResultSet, ...] = ()
     pending_operation_update: PendingOperation | None = None
     order_refs: tuple[dict[str, Any], ...] = ()
+    retrieval_snapshot: RetrievalAnalysisSnapshot | None = None
+
+
+def _retrieval_snapshot_from_outcomes(
+    outcomes: Sequence[TaskExecutionOutcome],
+    resolution: Any,
+) -> RetrievalAnalysisSnapshot | None:
+    fallback_original = (
+        str(resolution.original_query) if resolution is not None else ""
+    )
+    fallback_resolved = (
+        str(resolution.resolved_query) if resolution is not None else fallback_original
+    )
+    conditions = dict(resolution.conditions) if resolution is not None else {}
+    for outcome in outcomes:
+        if outcome.task.tool != "search_railway_knowledge":
+            continue
+        params = outcome.task.params if isinstance(outcome.task.params, dict) else {}
+        raw_original = params.get("original_query")
+        raw_resolved = params.get("resolved_query")
+        original = raw_original if isinstance(raw_original, str) else fallback_original
+        resolved = raw_resolved if isinstance(raw_resolved, str) else fallback_resolved
+        if isinstance(outcome.result, SearchRailwayKnowledgeOutput):
+            return snapshot_from_output(
+                outcome.result,
+                original_query=original,
+                resolved_query=resolved,
+            )
+        error = outcome.error
+        code = error.code if error is not None else "KNOWLEDGE_SEARCH_FAILED"
+        message = (
+            error.message if error is not None else "知识检索处理失败，请稍后重试"
+        )
+        retryable = error.retryable if error is not None else True
+        status = "UNAVAILABLE" if ("UNAVAILABLE" in code or "INDEX" in code) else "FAILED"
+        return snapshot_from_failure(
+            status=status,
+            error_code=code,
+            error_message=message,
+            retryable=retryable,
+            original_query=original,
+            resolved_query=resolved,
+            conditions=conditions,
+        )
+    return None
 
 
 def evidence_relevance(rerank_score: float | None) -> float:
@@ -417,6 +464,9 @@ async def execute_tool_stage(
         planning_sets=records.planning_sets,
         pending_operation_update=pending_update,
         order_refs=confirmation.order_refs,
+        retrieval_snapshot=_retrieval_snapshot_from_outcomes(
+            outcome.outcomes, knowledge_resolution
+        ),
     )
 
 
