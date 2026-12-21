@@ -7,21 +7,25 @@ import logging
 import math
 import re
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.agent.context_scopes import canvas_scopes
+from app.agent.confirmation_stage import (
+    ConfirmationStageOutcome,
+    execute_confirmation_stage,
+    invalidate_after_plan_change,
+)
+from app.agent.context_binding import build_agent_context
 from app.agent.knowledge_stage import (
     build_knowledge_qa_context,
     qa_knowledge_items,
     resolution_for_turn,
     sanitize_knowledge_outcomes,
 )
-from app.agent.primitives import parse_uuid
 from app.agent.railway_source_stage import (
     build_failure_source_update,
     merge_source_notices,
@@ -29,12 +33,13 @@ from app.agent.railway_source_stage import (
 )
 from app.agent.repository import RunContext
 from app.agent.state import RunGone
-from app.agent.state_stage import ConversationBinding, load_conversation_binding
+from app.agent.state_stage import load_conversation_binding
 from app.agent.task_graph import TaskDefinition, TaskGraph, TaskGraphError
+from app.agent.ticketing_context import load_order_scope
 from app.agent.tool_context import build_rejected_plan_context, build_tool_context_text
 from app.agent.tool_outcome import TaskExecutionOutcome
 from app.agent.tool_planner import DeterministicToolPlanner, TaskPlanner
-from app.agent.tool_registry import AgentContext, ToolRegistry
+from app.agent.tool_registry import ToolRegistry
 from app.agent.tool_scheduler import EmitCallback, ToolScheduler
 from app.agent.tool_state_records import build_tool_state_records
 from app.conversation.context_builder import KnowledgeEvidence
@@ -44,10 +49,9 @@ from app.database.session import Database
 from app.nlp.schemas import ParseResult
 from app.planning.canvas import CanvasData
 from app.planning.result_sets import PlanningResultSet
-from app.rag.qa_contracts import KnowledgeQaContext, KnowledgeQueryResolution
+from app.rag.qa_contracts import KnowledgeQaContext
 from app.rag.tool_schemas import SearchRailwayKnowledgeOutput
 from app.railway.enums import DataSource
-from app.trips.seed import passenger_id_for
 
 logger = logging.getLogger("railmind")
 _TOPIC_TOKEN_RE = re.compile(r"[\u4e00-\u9fff]{2,}|[A-Za-z0-9]{2,}")
@@ -65,6 +69,8 @@ class ToolStageOutcome:
     canvas: CanvasData | None = None
     focus_updates: dict[str, Any] = field(default_factory=dict)
     planning_sets: tuple[PlanningResultSet, ...] = ()
+    pending_operation_update: PendingOperation | None = None
+    order_refs: tuple[dict[str, Any], ...] = ()
 
 
 def evidence_relevance(rerank_score: float | None) -> float:
@@ -143,106 +149,6 @@ def _rejected(code: str, message: str | None = None) -> ToolStageOutcome:
     return ToolStageOutcome(context_text=build_rejected_plan_context(TaskGraphError(code, message)))
 
 
-def build_agent_context(
-    run_id: uuid.UUID,
-    conversation_id: uuid.UUID,
-    binding: ConversationBinding,
-    *,
-    allow_write_tools: bool = True,
-    knowledge_resolution: KnowledgeQueryResolution | None = None,
-    cancel_event: object | None = None,
-    railway_source: str = "LOCAL_SIMULATED",
-    cancel_check: Callable[[], bool] | None = None,
-) -> AgentContext:
-    allowed: dict[str, set[uuid.UUID]] = {
-        "trip": set(),
-        "order": set(),
-        "ticket": set(),
-        "candidate": set(),
-        "option": set(),
-        "passenger": set(),
-    }
-    kind_map = {
-        "trip": "trip",
-        "plan": "trip",
-        "order": "order",
-        "ticket": "ticket",
-        "candidate": "candidate",
-        "option": "option",
-        "passenger": "passenger",
-    }
-    active_plan = binding.focus.get("active_plan")
-    active_trip_id: uuid.UUID | None = None
-    active_revision: int | None = None
-    if isinstance(active_plan, dict):
-        raw_trip_id = active_plan.get("trip_id")
-        raw_revision = active_plan.get("revision")
-        if (
-            isinstance(raw_trip_id, str)
-            and isinstance(raw_revision, int)
-            and not isinstance(raw_revision, bool)
-            and raw_revision >= 1
-        ):
-            try:
-                active_trip_id = uuid.UUID(raw_trip_id)
-                active_revision = raw_revision
-            except ValueError:
-                pass
-    trip_revisions: dict[uuid.UUID, int] = {}
-    revisions_by_trip: dict[uuid.UUID, set[int]] = {}
-    last_revision_by_trip: dict[uuid.UUID, int] = {}
-    for ref in binding.result_refs:
-        kind = kind_map.get(ref.kind.strip().lower())
-        if kind is None:
-            continue
-        parsed = parse_uuid(ref.id)
-        if parsed is None:
-            continue
-        allowed[kind].add(parsed)
-        if kind == "trip" and ref.revision is not None:
-            revisions_by_trip.setdefault(parsed, set()).add(ref.revision)
-            last_revision_by_trip[parsed] = ref.revision
-    for trip_id, revisions in revisions_by_trip.items():
-        if len(revisions) == 1:
-            trip_revisions[trip_id] = next(iter(revisions))
-        elif (
-            trip_id == active_trip_id
-            and active_revision in revisions
-            and last_revision_by_trip.get(trip_id) == active_revision
-        ):
-            # 追加式历史 refs 只有在 focus.active_plan 明确指向最新版本时才绑定当前版本。
-            trip_revisions[trip_id] = active_revision
-    for position in range(1, 6):
-        allowed["passenger"].add(passenger_id_for(position))
-    scope_options, allowed_result_set_ids, planning_sets = canvas_scopes(binding)
-    allowed["option"].update(scope_options)
-    draft_trip_id = uuid.uuid4()
-    allowed["trip"].add(draft_trip_id)
-    trip_revisions[draft_trip_id] = 1
-    return AgentContext(
-        run_id=run_id,
-        conversation_id=conversation_id,
-        state_revision=binding.revision,
-        source_authorization="READ_ONLY_LOCAL",
-        confirmation=None,
-        allowed_trip_ids=frozenset(allowed["trip"]),
-        allowed_order_ids=frozenset(allowed["order"]),
-        allowed_ticket_ids=frozenset(allowed["ticket"]),
-        allowed_candidate_ids=frozenset(allowed["candidate"]),
-        allowed_option_ids=frozenset(allowed["option"]),
-        allowed_result_set_ids=allowed_result_set_ids,
-        allowed_passenger_ids=frozenset(allowed["passenger"]),
-        planning_sets=planning_sets,
-        trip_revisions=trip_revisions,
-        allow_write_tools=allow_write_tools,
-        knowledge_resolution=knowledge_resolution,
-        draft_trip_id=draft_trip_id,
-        cancel_event=cancel_event,
-        railway_source=railway_source,
-        cancel_check=cancel_check,
-    )
-
-
 def _raw_user_text(parse_result: object | None, context: RunContext) -> str:
     if isinstance(parse_result, ParseResult):
         return parse_result.raw_text
@@ -285,6 +191,7 @@ async def execute_tool_stage(
     if parse_result is None and not online_configured:
         return ToolStageOutcome()
     source_plan = None
+    confirmation = ConfirmationStageOutcome()
     try:
         binding = load_conversation_binding(
             database,
@@ -301,6 +208,22 @@ async def execute_tool_stage(
             if isinstance(parse_result, ParseResult)
             else None
         )
+        confirmation = await execute_confirmation_stage(
+            database=database,
+            registry=registry,
+            run_id=run_id,
+            conversation_id=context.conversation_id,
+            parse_result=parse_result,
+            binding_focus=binding.focus,
+            allow_write_tools=context.allow_write_tools,
+            emit=emit,
+            cancel_event=cancel_event,
+        )
+        if confirmation.cancelled:
+            return ToolStageOutcome(cancelled=True)
+        if confirmation.blocked:
+            return ToolStageOutcome(context_text=confirmation.blocked_plan_context)
+        order_ids, order_references = load_order_scope(database)
         agent_context = build_agent_context(
             run_id,
             context.conversation_id,
@@ -310,6 +233,8 @@ async def execute_tool_stage(
             cancel_event=cancel_event,
             railway_source=source_plan.effective_source.value,
             cancel_check=lambda: cancel_event.is_set(),
+            order_ids=order_ids,
+            order_references=order_references,
         )
         planned = None
         if parse_result is not None:
@@ -363,15 +288,26 @@ async def execute_tool_stage(
             record,
             effective,
         )
-        if record is None and notice is None:
+        confirmation_active = bool(
+            confirmation.context_text
+            or confirmation.pending_operation_update is not None
+            or confirmation.order_refs
+            or confirmation.focus_updates
+        )
+        if record is None and notice is None and not confirmation_active:
             return ToolStageOutcome()
+        notice_text = (
+            build_tool_context_text((), registry, source_notice=notice)
+            if notice is not None
+            else ""
+        )
+        focus_updates = {"railway_source": record} if record is not None else {}
+        focus_updates.update(confirmation.focus_updates)
         return ToolStageOutcome(
-            context_text=(
-                build_tool_context_text((), registry, source_notice=notice)
-                if notice is not None
-                else ""
-            ),
-            focus_updates={"railway_source": record} if record is not None else {},
+            context_text=confirmation.context_text + notice_text,
+            focus_updates=focus_updates,
+            pending_operation_update=confirmation.pending_operation_update,
+            order_refs=confirmation.order_refs,
         )
     try:
         outcome = await scheduler.execute(
@@ -402,9 +338,19 @@ async def execute_tool_stage(
         )
         return _rejected("TOOL_EXECUTION_FAILED")
     if outcome.cancelled or cancel_event.is_set():
-        return ToolStageOutcome(cancelled=True)
+        return ToolStageOutcome(
+            cancelled=True,
+            context_text=confirmation.context_text,
+            pending_operation_update=confirmation.pending_operation_update,
+            order_refs=confirmation.order_refs,
+            focus_updates=confirmation.focus_updates,
+        )
     if not outcome.outcomes:
-        return ToolStageOutcome()
+        return ToolStageOutcome(
+            context_text=confirmation.context_text,
+            pending_operation_update=confirmation.pending_operation_update,
+            order_refs=confirmation.order_refs,
+        )
     effective = (
         source_plan.effective_source
         if source_plan is not None
@@ -443,10 +389,24 @@ async def execute_tool_stage(
     )
     sanitized_outcomes = sanitize_knowledge_outcomes(outcome.outcomes, qa_context)
     tools = {item.task.tool for item in outcome.outcomes}
+    pending_update = confirmation.pending_operation_update
+    if pending_update is None and context.allow_write_tools:
+        pending_update = invalidate_after_plan_change(
+            database=database,
+            registry=registry,
+            conversation_id=context.conversation_id,
+            binding_focus=binding.focus,
+            completed_tools={
+                item.task.tool
+                for item in outcome.outcomes
+                if item.status == "COMPLETED"
+            },
+        )
     return ToolStageOutcome(
         context_text=build_tool_context_text(
             sanitized_outcomes, registry, source_notice=notice
-        ),
+        )
+        + confirmation.context_text,
         knowledge_items=knowledge_items,
         knowledge_qa=qa_context,
         knowledge_only=qa_context is not None and tools == {"search_railway_knowledge"},
@@ -455,6 +415,8 @@ async def execute_tool_stage(
         canvas=records.canvas,
         focus_updates=focus_updates,
         planning_sets=records.planning_sets,
+        pending_operation_update=pending_update,
+        order_refs=confirmation.order_refs,
     )
 
 

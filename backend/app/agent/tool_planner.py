@@ -12,15 +12,18 @@ from typing import Protocol
 
 from pydantic import BaseModel, ValidationError
 
+from app.agent.booking_intent import build_booking_task
 from app.agent.comparison_planning import (
     build_adoption_task,
     build_compare_trips_task,
     build_recommend_trips_task,
 )
+from app.agent.order_intent import build_order_query_task
 from app.agent.state_stage import ConversationBinding
 from app.agent.task_graph import TaskDefinition, TaskGraph
 from app.agent.tool_registry import AgentContext, ToolRegistry
 from app.agent.tool_schemas import SearchKnowledgeInput, SearchTrainsInput
+from app.agent.trip_management_intent import build_trip_management_task
 from app.agent.trip_plan_intent import build_modify_trip_task, build_plan_trip_task
 from app.core.time import SHANGHAI_TZ
 from app.nlp.schemas import ParseResult
@@ -271,6 +274,19 @@ class DeterministicToolPlanner:
                 if ("MODIFY_TRIP" in intents or stay_cue)
                 else None
             )
+            management_task = build_trip_management_task(
+                parse_result, fields, binding, registry
+            )
+            booking_task = (
+                build_booking_task(parse_result, fields, binding, registry)
+                if "BOOK_TICKET" in intents
+                else None
+            )
+            order_task = (
+                build_order_query_task(parse_result, fields, context, registry)
+                if "QUERY_ORDER" in intents
+                else None
+            )
             if plan_task is not None:
                 tasks.append(plan_task)
             elif adoption_task is not None:
@@ -281,6 +297,12 @@ class DeterministicToolPlanner:
                     tasks.append(recommend_task)
             elif modify_task is not None:
                 tasks.append(modify_task)
+            elif management_task is not None:
+                tasks.append(management_task)
+            elif booking_task is not None:
+                tasks.append(booking_task)
+            elif order_task is not None:
+                tasks.append(order_task)
             elif "SEARCH_TRAIN" in intents:
                 local_date = _local_date(parse_result)
                 if local_date is not None:

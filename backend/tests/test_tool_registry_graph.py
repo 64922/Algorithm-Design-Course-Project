@@ -10,6 +10,7 @@ from app.agent.task_graph import TaskDefinition, TaskGraph, TaskGraphError, vali
 from app.agent.tool_registry import (
     ALL_TOOL_NAMES,
     AgentContext,
+    ToolMode,
     ToolRegistry,
     create_tool_registry,
 )
@@ -115,14 +116,6 @@ def test_registry_marks_only_delivered_capabilities_available_and_never_fakes_su
             "get_trip",
             "compare_trips",
             "recommend_trips",
-        ):
-            spec = registry.spec(name)
-            assert spec is not None
-            assert spec.available is True
-            assert spec.handler is not None
-            assert spec.unavailable_reason is None
-
-        for name in (
             "list_trips",
             "save_trip",
             "rename_trip",
@@ -130,8 +123,18 @@ def test_registry_marks_only_delivered_capabilities_available_and_never_fakes_su
             "delete_trip",
             "list_orders",
             "get_order_details",
-            "estimate_fee",
             "prepare_booking",
+        ):
+            spec = registry.spec(name)
+            assert spec is not None
+            assert spec.available is True
+            assert spec.handler is not None
+            assert spec.unavailable_reason is None
+
+        assert registry.spec("prepare_booking").mode is ToolMode.WRITE
+
+        for name in (
+            "estimate_fee",
             "prepare_refund",
             "prepare_change",
         ):
@@ -240,12 +243,8 @@ def test_graph_validation_rejects_unknown_fields_tools_unavailable_duplicates_de
                 _graph(
                     TaskDefinition(
                         task_id="t1",
-                        tool="save_trip",
-                        params={
-                            "trip_id": str(uuid.uuid4()),
-                            "revision": 1,
-                            "title": "x",
-                        },
+                        tool="prepare_refund",
+                        params={},
                     )
                 ),
                 registry,

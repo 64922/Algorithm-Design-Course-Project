@@ -42,6 +42,9 @@ def canvas_scopes(
                 parsed_option = parse_uuid(raw_option)
                 if parsed_option is not None:
                     allowed_options.add(parsed_option)
+        selected_option = parse_uuid(last_canvas.get("selected_option_id"))
+        if selected_option is not None:
+            allowed_options.add(selected_option)
         comparison = last_canvas.get("comparison")
         if isinstance(comparison, dict):
             comparison_set = parse_uuid(comparison.get("result_set_id"))

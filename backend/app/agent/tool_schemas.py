@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -41,6 +41,20 @@ from app.railway.schemas import (  # noqa: F401  # 复用已交付铁路工具�
     SearchTrainsInput,
     SearchTrainsOutput,
     ToolResult,
+)
+from app.ticketing.schemas import (  # noqa: F401  # 票务工具契约已交付，领域不反向依赖 agent
+    GetOrderDetailsData,
+    GetOrderDetailsInput,
+    GetOrderDetailsOutput,
+    ListOrdersData,
+    ListOrdersInput,
+    ListOrdersOutput,
+    OrderEventRecord,
+    OrderSummary,
+    OrderTicketSnapshot,
+    PrepareBookingInput,
+    PrepareBookingOutput,
+    QuoteData,
 )
 from app.trips.schemas import TripPlan
 
@@ -220,70 +234,7 @@ class DeleteTripOutput(ToolResult[DeleteTripData]):
     pass
 
 
-# ---- 订单与票务 ----
-
-
-class OrderSummary(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    order_id: uuid.UUID
-    order_number: str
-    status: str
-    created_at: datetime | None = None
-
-
-class ListOrdersInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    status: str | None = None
-    departure_date: date | None = None
-
-
-class ListOrdersData(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    items: list[OrderSummary] = Field(default_factory=list)
-
-
-class ListOrdersOutput(ToolResult[ListOrdersData]):
-    pass
-
-
-class GetOrderDetailsInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    order_id: uuid.UUID
-
-
-class OrderTicketSnapshot(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    ticket_id: uuid.UUID
-    passenger_name: str
-    status: str
-    price_fen: int | None = Field(default=None, ge=0)
-
-
-class OrderEventRecord(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    event_type: str
-    amount_fen: int | None = None
-    created_at: datetime
-
-
-class GetOrderDetailsData(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    order_id: uuid.UUID
-    order_number: str
-    status: str
-    tickets: list[OrderTicketSnapshot] = Field(default_factory=list)
-    history: list[OrderEventRecord] = Field(default_factory=list)
-
-
-class GetOrderDetailsOutput(ToolResult[GetOrderDetailsData]):
-    pass
+# ---- 订单与票务（只读与准备报价契约由票务领域定义） ----
 
 
 class EstimateFeeInput(BaseModel):
@@ -324,36 +275,6 @@ class EstimateFeeData(BaseModel):
 
 
 class EstimateFeeOutput(ToolResult[EstimateFeeData]):
-    pass
-
-
-class QuoteData(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    operation_id: uuid.UUID
-    quote_type: Literal["BOOKING", "REFUND", "CHANGE"]
-    targets: list[uuid.UUID] = Field(default_factory=list)
-    fee_fen: int | None = Field(default=None, ge=0)
-    difference_fen: int | None = None
-    expires_at: datetime | None = None
-    status: Literal["PENDING", "CANCELLED", "EXPIRED", "INVALIDATED"] = "PENDING"
-
-
-class PrepareBookingInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    trip_id: uuid.UUID
-    revision: int = Field(ge=1)
-    option_id: uuid.UUID
-    passenger_ids: list[uuid.UUID] = Field(min_length=1, max_length=5)
-
-    @field_validator("passenger_ids")
-    @classmethod
-    def _unique_passengers(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
-        return _unique_ids(value)
-
-
-class PrepareBookingOutput(ToolResult[QuoteData]):
     pass
 
 

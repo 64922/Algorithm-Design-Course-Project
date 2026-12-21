@@ -64,13 +64,8 @@ def test_readonly_knowledge_tools_registered_and_no_write_or_ticket_tools(
             assert spec.input_model.model_config.get("extra") == "forbid"
             assert spec.output_model.model_config.get("extra") == "forbid"
         for name in (
-            "prepare_booking",
             "prepare_refund",
             "prepare_change",
-            "save_trip",
-            "rename_trip",
-            "copy_trip",
-            "delete_trip",
             "estimate_fee",
         ):
             spec = registry.spec(name)
@@ -78,6 +73,18 @@ def test_readonly_knowledge_tools_registered_and_no_write_or_ticket_tools(
             assert spec.available is False
             assert spec.handler is None
             assert spec.unavailable_reason
+        for name in ("prepare_booking", "list_orders", "get_order_details"):
+            spec = registry.spec(name)
+            assert spec is not None
+            assert spec.available is True
+            assert spec.handler is not None
+            assert spec.unavailable_reason is None
+        for name in ("save_trip", "rename_trip", "copy_trip", "delete_trip"):
+            spec = registry.spec(name)
+            assert spec is not None
+            assert spec.available is True
+            assert spec.handler is not None
+            assert spec.unavailable_reason is None
         assert not {
             "book_ticket",
             "submit_order",

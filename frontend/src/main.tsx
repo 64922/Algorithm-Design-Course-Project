@@ -1,21 +1,22 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {ArrowUp,ArrowUpRight,ArrowLeftRight,PanelLeft,SquarePen,Search,MapPinned,Tickets,BookOpen,FlaskConical,MessagesSquare,Mic,Square,Check,Bookmark,X,Minus,Plus,TrainFront,Info,CalendarDays,RotateCcw,ChevronRight,PanelRight,ChevronLeft} from 'lucide-react'
+import {ArrowUp,ArrowUpRight,ArrowLeftRight,PanelLeft,SquarePen,Search,MapPinned,Tickets,BookOpen,FlaskConical,MessagesSquare,Mic,Square,Check,Bookmark,X,Minus,Plus,TrainFront,Info,CalendarDays,ChevronRight,ChevronLeft} from 'lucide-react'
 import {Chat} from './Chat'
 import {AppDialogs} from './AppDialogs'
-import {branch,empty,failures,initialScene,respond,review,scenario,scenes,type Branch} from './services/dialogue'
-import {Orders,useTickets} from './studio/Orders'
+import {AppHeader} from './AppHeader'
+import {branch,empty,initialScene,respond,review,scenario,scenes,type Branch} from './services/dialogue'
+import {useTickets} from './studio/Orders';import {OrderCenter} from './studio/OrderCenter';import {useOrderFocus} from './studio/useOrderFocus'
 import {Knowledge} from './studio/Knowledge'
 import {Lab} from './studio/Lab'
 import './studio/studio.css'
-import {Trips,TripReview,LibraryDialog} from './trips/Trips'
+import {Trips,LibraryDialog} from './trips/Trips'
 import {entry,useLibrary,type RecordTrip} from './trips/library'
-import {Review} from './compare/Compare'
+import {ServerTrips} from './trips/ServerTrips';import {useResumedTrip} from './trips/useResumedTrip'
 import {useCompare} from './compare/useCompare'
 import {layout,explain} from './compare/rank'
 import {useServerCompareView} from './compare/serverCompareState'
 import {WorkspacePanel} from './WorkspacePanel'
-import {names,sample,type Trip} from './planner/model'
+import {sample,type Trip} from './planner/model'
 import {confirmation,openPlan,planScene} from './planner/conversation'
 import {Mark} from './Art'
 import type {Turn} from './services/demo'
@@ -51,7 +52,7 @@ function App(){
  const [dialog,D]=useState(''),[search,Q]=useState(''),[count,C]=useState(-1)
  const [trip,setTrip]=useState<Trip>()
  const serverCanvas=useServerCanvas(()=>H(prev=>prev||1))
- const tickets=useTickets()
+ const tickets=useTickets();const {focusOrderId,openOrder,clearOrderFocus,consumeOrderFocus}=useOrderFocus()
  const [orders,addOrders]=useState<Trip[]>([])
  const pendingOrder=useRef<Trip|undefined>(undefined)
  const compare=useCompare()
@@ -245,7 +246,7 @@ function App(){
  function interrupted(){
    return turns.map(t=>t===last?{...t,stopped:true,a:t.a.slice(0,count),finished:Math.min(step,t.steps.length)}:t)
  }
- const running=count>=0,compact=mini||!!mode||!!reading||!!citationReader, home=!page&&!turns.length
+ const running=count>=0,compact=mini||!!mode||!!reading||!!citationReader, home=!page&&!turns.length&&!mode
  type Plan={route:Route,id:number,num:number}
  const [saved,B]=useState<Plan[]>([{route:routes[0],id:0,num:2}])
  const [current,setCurrent]=useState<Route>()
@@ -266,7 +267,7 @@ function App(){
  const activeKeyRef=useRef(active)
  useEffect(()=>{activeKeyRef.current=active},[active])
  useEffect(()=>()=>{activeRunRef.current?.controller.abort()},[])
- const {hist,setHist:Y,histStatus,searchHits,setSearchHits,loadHistory,submitMessage,submitVersion,loadMessages,loadBranchView,selectBranch,saveFeedback,runSearch,openServerConversation,serverIdFor,entryForSearch,deleteServerEntry,renameServerEntry}=useConversationHistory(formal,sequence,{
+ const {hist,setHist:Y,histStatus,searchHits,setSearchHits,loadHistory,submitMessage,submitVersion,loadMessages,loadBranchView,selectBranch,saveFeedback,runSearch,openServerConversation,serverIdFor,registerServerConversation,entryForSearch,deleteServerEntry,renameServerEntry}=useConversationHistory(formal,sequence,{
    notify:message=>F(message),
    rememberCurrent:()=>remember(),
    onOpenRestored:(entry,restored)=>{
@@ -278,6 +279,7 @@ function App(){
      P(0);D('');Q('');I('');C(-1)
    },
  })
+ const serverTripsHook=useResumedTrip({sequence,serverCanvas,notice:F,reset:fresh,setActive,setHist:Y,setMode:H,setPage:P,registerServer:registerServerConversation})
  async function confirmEdit(){
    if(!editing)return
    const name=search.trim()
@@ -441,33 +443,18 @@ function App(){
  <button className="new" title="新建对话" onClick={fresh}><SquarePen/><span>新建对话</span></button>
  <button title="搜索会话" onClick={()=>{Q('');if(formal){setSearchHits(null);void runSearch('')}D('搜索会话')}}><Search/><span>搜索会话</span></button>
  <hr/>
- {nav.map((n,i)=>{const Icon=icons[i];return <button key={n} title={n} className={(page===i?'active ':'')+(i===4?'lab':'')} onClick={()=>{P(i);H(0);setVoice(false);setVoiceNotice('');updateSource('text');readSource(0);setCitationReader(null);setScene(0)}}><Icon/><span>{n}</span></button>})}
+ {nav.map((n,i)=>{const Icon=icons[i];return <button key={n} title={n} className={(page===i?'active ':'')+(i===4?'lab':'')} onClick={()=>{if(i===2)clearOrderFocus();P(i);H(0);setVoice(false);setVoiceNotice('');updateSource('text');readSource(0);setCitationReader(null);setScene(0)}}><Icon/><span>{n}</span></button>})}
  <History entries={hist} active={active} open={openEntry} edit={(e,a)=>{setEditing(e);Q(e.title);D(a)}} status={formal?histStatus:undefined}/>
  <button className="info" title="关于 RailMind" onClick={()=>D('关于 RailMind')}><Info/><span>关于 RailMind</span></button>
  </nav>
  <main>
- <header className={home?'landing':''}><b>{!page&&title?title:nav[page]}</b><div className="grow"/>
- {!!studio&&<div className="planTools trTools">{[2,3,4].map(i=><button key={i} aria-pressed={page===i} onClick={()=>{P(i);H(0)}}>{nav[i]}</button>)}</div>}
- {!!entry&&<TripReview l={library} launch={launchLibrary}/>}
- {!!layout&&<Review c={compare} launch={launchCompare}/>}
- {!!planScene&&<div className="planTools">
-    <select value={trip?.scene??-1} aria-label="规划场景" onChange={e=>launchPlan(sample(+e.target.value))}>
-      <option value={-1} disabled>规划场景</option>{names.map((v,i)=><option value={i} key={i}>0{i+1}　{v}</option>)}
-    </select>
-    <button title="重置规划场景" onClick={()=>launchPlan(sample(trip?.scene??1))}><RotateCcw/></button>
- </div>}
- {review&&<div className="scenarioBar">
-   <select aria-label="体验场景" value={scene} onChange={e=>launch(Number(e.target.value))}>
-    <option value={0} disabled>体验场景</option>
-    {scenes.map(([name],i)=><option key={name} value={i+1}>0{i+1}　{name}</option>)}
-   </select>
-   {scene===6&&<select aria-label="异常类型" value={failure} onChange={e=>launch(6,Number(e.target.value))}>{failures.map(([name],i)=><option key={name} value={i}>{name}</option>)}</select>}
-   {!!scene&&<button title="重播场景" onClick={()=>launch(scene,failure)}><RotateCcw/>重播</button>}
- </div>}
- <span className="flag">模拟数据</span>
- {!page&&(current||trip||(formal&&serverCanvas.canvas))&&!reading&&!citationReader&&!mode&&<button aria-label="打开画布" onClick={()=>H(1)}><PanelRight/></button>}
- </header>
- {page===1&&!review?<Trips l={library} resume={resume} start={fresh} orders={()=>{tickets.pick(library.items.find(p=>p.id===library.detail)?.order??'');P(2)}}/>:page===2?<Orders state={tickets} added={orders}/>:page===3?<Knowledge/>:page===4?<Lab last={last}/>:page?<div className="scroll"><div className="records"><button onClick={()=>P(0)}><ChevronLeft/> 返回对话</button><h2>{nav[page]}</h2>{records}</div></div>:home?<div className="home">{intro}</div>:
+ <AppHeader home={home} page={page} title={title} nav={nav} studio={studio} entry={entry}
+  library={library} launchLibrary={launchLibrary} layout={layout} compare={compare}
+  launchCompare={launchCompare} planScene={planScene} trip={trip} launchPlan={launchPlan}
+  review={review} scene={scene} failure={failure} launch={launch} formal={formal}
+  serverCanvas={serverCanvas} current={current} reading={reading}
+  citationReader={citationReader} mode={mode} setMode={H} setPage={P}/>
+ {page===1&&!review?(formal?<ServerTrips onResume={id=>serverTripsHook.resume(id)} onStart={fresh} notice={F} onOpenOrder={id=>{openOrder(id);P(2);H(0)}}/>:<Trips l={library} resume={resume} start={fresh} orders={()=>{tickets.pick(library.items.find(p=>p.id===library.detail)?.order??'');P(2)}}/>):page===2?<OrderCenter formal={formal} tickets={tickets} added={orders} focusOrderId={focusOrderId} onFocusConsumed={consumeOrderFocus}/>:page===3?<Knowledge/>:page===4?<Lab last={last}/>:page?<div className="scroll"><div className="records"><button onClick={()=>P(0)}><ChevronLeft/> 返回对话</button><h2>{nav[page]}</h2>{records}</div></div>:home?<div className="home">{intro}</div>:
  <div className={(formal?serverCompare.wide:compare.wide)&&(formal?!!serverCanvas.canvas:!!trip)&&mode===2&&!reading&&!citationReader?"work cpFull":"work"}>
  <Chat key={active} turns={turns} count={count} step={step} composer={composer}
   open={openSource} notice={F} change={revise} switchTo={(i,v)=>formal?void switchFormalBranch(i,v):show(branch(snapshot(),i,v))}
@@ -486,7 +473,7 @@ function App(){
     }
     T(old=>old.map((t,j)=>j===i?{...t,vote:nextVote}:t));F(nextVote?'反馈已记录在本次会话':'已撤销反馈')
   }}/>
- <WorkspacePanel citationReader={citationReader} setCitationReader={setCitationReader} reading={reading} readSource={readSource} mode={mode} setMode={H} formal={formal} serverCanvas={serverCanvas} serverCompare={serverCompare} notice={F} retryServerCompare={()=>{const sid=hist.find(e=>e.key===active)?.serverId;if(sid)void serverCanvas.resyncCanvas(sid,{allowNewPlan:true})}} width={width} setWidth={W} trip={trip} querying={querying} compare={compare} active={active} adopt={adopt} updateTrip={updateTrip} library={library} storeTrip={storeTrip} panel={panel}/>
+ <WorkspacePanel citationReader={citationReader} setCitationReader={setCitationReader} reading={reading} readSource={readSource} mode={mode} setMode={H} formal={formal} serverCanvas={serverCanvas} serverCompare={serverCompare} notice={F} retryServerCompare={()=>{const sid=hist.find(e=>e.key===active)?.serverId;if(sid)void serverCanvas.resyncCanvas(sid,{allowNewPlan:true})}} width={width} setWidth={W} trip={trip} querying={querying} compare={compare} active={active} adopt={adopt} updateTrip={updateTrip} library={library} storeTrip={storeTrip} conversationId={hist.find(e=>e.key===active)?.serverId??null} resumedTripId={serverTripsHook.resumedTripId(active)} panel={panel}/>
  </div>}
  {!page&&<footer>{home?'RailMind · 智能铁路出行助手　 /　 仅供原型体验，不产生真实订单':trip?'仅供交互体验 · 车次、时刻、价格与余票均为模拟数据':scene?scenes[scene-1][1]+'　·　模拟数据':'RailMind 可能出错，车次和政策请以铁路官方信息为准。'}</footer>}
  </main>

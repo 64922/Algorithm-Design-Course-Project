@@ -4,10 +4,11 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal, cast
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from app.api.conversation_errors import conversation_http_error
+from app.api.trip_support import railway_of, trip_canvas
 from app.conversation import service as conversation_service
 from app.conversation.dto import ConversationDetail, ConversationRecord, MessageRecord
 from app.conversation.errors import (
@@ -16,7 +17,11 @@ from app.conversation.errors import (
     ConversationValidationError,
     MessageNotFound,
 )
+from app.conversation.state import update_conversation_state
+from app.conversation.trip_binding import RESUME_BASELINE_KEY, resume_baseline_payload
 from app.database.session import Database
+from app.trips import service as trips_service
+from app.trips.errors import TripNotFound, TripValidationError
 
 router = APIRouter(tags=["conversations"])
 
@@ -25,6 +30,7 @@ class ConversationCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str | None = None
+    trip_id: uuid.UUID | None = None
 
     @field_validator("title")
     @classmethod
@@ -173,9 +179,47 @@ def create_conversation(
 ) -> ConversationResponse:
     database = _database(request)
     title = payload.title if payload is not None else None
+    trip_id = payload.trip_id if payload is not None else None
     try:
+        plan = None
+        canvas = None
+        if trip_id is not None:
+            try:
+                with database.session() as session:
+                    plan = trips_service.get_trip(session, trip_id)
+            except TripNotFound as error:
+                raise HTTPException(
+                    status_code=404, detail="行程计划不存在或已被删除"
+                ) from error
+            except TripValidationError as error:
+                raise HTTPException(status_code=422, detail="行程计划数据无效") from error
+            # 在线经停查询在短读事务关闭后执行，不持有 SQLite 事务。
+            canvas = trip_canvas(plan, railway_of(request))
+            if title is None:
+                title = plan.title
         with database.session() as session:
             conversation = conversation_service.create_conversation(session, title=title)
+            if plan is not None and canvas is not None:
+                update_conversation_state(
+                    session,
+                    conversation.id,
+                    focus={
+                        "active_plan": {
+                            "trip_id": str(plan.id),
+                            "revision": plan.revision,
+                        },
+                        "last_canvas": canvas.model_dump(mode="json"),
+                        RESUME_BASELINE_KEY: resume_baseline_payload(plan),
+                    },
+                    result_refs=[
+                        {
+                            "kind": "trip",
+                            "id": str(plan.id),
+                            "revision": plan.revision,
+                        }
+                    ],
+                    bump_revision=False,
+                )
             return _conversation_payload(conversation)
     except ConversationValidationError as error:
         raise conversation_http_error(error) from error
