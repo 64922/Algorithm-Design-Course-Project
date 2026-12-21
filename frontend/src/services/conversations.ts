@@ -257,19 +257,25 @@ export async function getConversationMessages(
 
 export async function postConversationMessage(
   id: string,
-  input: {clientMessageId: string; content: string; source: MessageSource},
+  input: {
+    clientMessageId: string
+    content: string
+    source: MessageSource
+    canvas?: Record<string, unknown> | null
+    writeGuard?: boolean
+  },
   fetchImpl?: FetchLike,
 ): Promise<MessageSubmission> {
+  const body: Record<string, unknown> = {
+    client_message_id: input.clientMessageId,
+    content: input.content,
+    source: input.source,
+  }
+  if (input.canvas !== undefined) body.canvas = input.canvas
+  if (input.writeGuard) body.write_guard = true
   const data = await requestApi<unknown>(
     `/conversations/${encodeURIComponent(id)}/messages`,
-    {
-      method: 'POST',
-      body: {
-        client_message_id: input.clientMessageId,
-        content: input.content,
-        source: input.source,
-      },
-    },
+    {method: 'POST', body},
     fetchImpl,
   )
   return toMessageSubmission(data)

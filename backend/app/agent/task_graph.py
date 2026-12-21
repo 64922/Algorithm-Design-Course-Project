@@ -16,7 +16,7 @@ from app.agent.task_graph_scope import (
     extract_produced_ids,
     validate_scope_for_params,
 )
-from app.agent.tool_registry import AgentContext, ToolRegistry, ToolSpec
+from app.agent.tool_registry import AgentContext, ToolMode, ToolRegistry, ToolSpec
 
 _TASK_ID_PATTERN = r"^[A-Za-z][A-Za-z0-9_-]{0,63}$"
 _REFERENCE_PATTERN = re.compile(
@@ -180,6 +180,12 @@ def validate_task_graph(
             raise TaskGraphError(
                 "TOOL_NOT_AVAILABLE",
                 spec.unavailable_reason or info_message("TOOL_NOT_AVAILABLE"),
+                task_id=task.task_id,
+            )
+        if spec.mode is ToolMode.WRITE and not context.allow_write_tools:
+            raise TaskGraphError(
+                "WRITE_REPLAY_FORBIDDEN",
+                info_message("WRITE_REPLAY_FORBIDDEN"),
                 task_id=task.task_id,
             )
         for dependency in task.depends_on:

@@ -34,24 +34,24 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+function sseFrame(event: RunEvent): string {
+  const wire = {
+    event_id: event.eventId,
+    run_id: event.runId,
+    sequence: event.sequence,
+    type: event.type,
+    timestamp: event.timestamp,
+    payload: event.payload,
+  }
+  return (
+    `id: ${event.eventId}\nevent: ${event.type}\n` +
+    `data: ${JSON.stringify(wire)}\n\n`
+  )
+}
+
 function sseResponse(events: RunEvent[]): Response {
   const encoder = new TextEncoder()
-  const payload = events
-    .map(event => {
-      const wire = {
-        event_id: event.eventId,
-        run_id: event.runId,
-        sequence: event.sequence,
-        type: event.type,
-        timestamp: event.timestamp,
-        payload: event.payload,
-      }
-      return (
-        `id: ${event.eventId}\nevent: ${event.type}\n` +
-        `data: ${JSON.stringify(wire)}\n\n`
-      )
-    })
-    .join('')
+  const payload = events.map(event => sseFrame(event)).join('')
   return new Response(encoder.encode(payload), {
     status: 200,
     headers: {'Content-Type': 'text/event-stream'},
@@ -354,4 +354,5 @@ describe('正式执行收尾与停止对账', () => {
       expect(state.current).toBeNull()
     }
   })
+
 })

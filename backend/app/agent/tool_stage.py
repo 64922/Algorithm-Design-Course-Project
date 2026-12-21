@@ -124,6 +124,8 @@ def build_agent_context(
     run_id: uuid.UUID,
     conversation_id: uuid.UUID,
     binding: ConversationBinding,
+    *,
+    allow_write_tools: bool = True,
 ) -> AgentContext:
     allowed: dict[str, set[uuid.UUID]] = {
         "trip": set(),
@@ -174,6 +176,7 @@ def build_agent_context(
         allowed_option_ids=frozenset(allowed["option"]),
         allowed_passenger_ids=frozenset(allowed["passenger"]),
         trip_revisions=trip_revisions,
+        allow_write_tools=allow_write_tools,
     )
 
 
@@ -197,7 +200,12 @@ async def execute_tool_stage(
             context.conversation_id,
             fallback_revision=context.state_revision,
         )
-        agent_context = build_agent_context(run_id, context.conversation_id, binding)
+        agent_context = build_agent_context(
+            run_id,
+            context.conversation_id,
+            binding,
+            allow_write_tools=context.allow_write_tools,
+        )
         resolved_planner: TaskPlanner = planner or DeterministicToolPlanner()
         planned = resolved_planner.plan(parse_result, binding, registry, agent_context)
     except RunGone:

@@ -77,6 +77,7 @@ class AgentContext:
     allowed_option_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
     allowed_passenger_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
     trip_revisions: dict[uuid.UUID, int] = field(default_factory=dict)
+    allow_write_tools: bool = True
 
 
 ToolHandler = Callable[[Any, AgentContext], BaseModel]

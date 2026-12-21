@@ -2,6 +2,15 @@ import {useRef,useState} from 'react'
 import {seeds,type Entry,type HistoryStatus} from '../History'
 import type {Turn} from './demo'
 import {
+  getConversationBranches,
+  restoreTurnsFromBranchView,
+  selectConversationBranch,
+  submitConversationVersion,
+  updateConversationFeedback,
+  type BranchView,
+  type VersionAction,
+} from './branches'
+import {
   ApiError,
   USER_MESSAGE_ROLE,
   conversationGroup,
@@ -143,12 +152,43 @@ export function useConversationHistory(
     key:number,
     content:string,
     source:MessageSource='text',
+    canvas?:Record<string,unknown>|null,
+    writeGuard?:boolean,
   ):Promise<MessageSubmission>{
     const serverId=await ensureServerId(key)
     const submission=await postConversationMessage(serverId,{
       clientMessageId:newClientMessageId(),
       content,
       source,
+      canvas,
+      writeGuard,
+    })
+    try{
+      const conversation=await getConversation(serverId)
+      applyServerConversation(key,conversation)
+    }catch(error){
+      notify(`会话更新失败：${errorText(error)}`)
+    }
+    return submission
+  }
+
+  async function submitVersion(
+    key:number,
+    targetMessageId:string,
+    input:{
+      action:VersionAction
+      content?:string
+      source:MessageSource
+      canvas?:Record<string,unknown>|null
+    },
+  ){
+    const serverId=await ensureServerId(key)
+    const submission=await submitConversationVersion(serverId,targetMessageId,{
+      clientMessageId:newClientMessageId(),
+      action:input.action,
+      content:input.content,
+      source:input.source,
+      canvas:input.canvas,
     })
     try{
       const conversation=await getConversation(serverId)
@@ -163,6 +203,32 @@ export function useConversationHistory(
     const serverId=entryServers.current.get(key)
     if(!serverId)return []
     return getConversationMessages(serverId)
+  }
+
+  async function loadBranchView(key:number):Promise<BranchView>{
+    const serverId=entryServers.current.get(key)
+    if(!serverId)return {items:[]}
+    return getConversationBranches(serverId)
+  }
+
+  async function selectBranch(
+    key:number,
+    turnId:string,
+    versionPosition:number,
+    canvas?:Record<string,unknown>|null,
+  ):Promise<BranchView>{
+    const serverId=await ensureServerId(key)
+    return selectConversationBranch(serverId,{turnId,versionPosition,canvas})
+  }
+
+  async function saveFeedback(
+    key:number,
+    messageId:string,
+    value:'UP'|'DOWN'|null,
+  ):Promise<ConversationMessage>{
+    const serverId=entryServers.current.get(key)
+    if(!serverId)throw new ApiError('会话不存在或已被删除',404,'NOT_FOUND',false)
+    return updateConversationFeedback(serverId,messageId,value)
   }
 
   async function runSearch(value:string){
@@ -186,9 +252,9 @@ export function useConversationHistory(
     const token=++openToken.current
     rememberCurrent()
     try{
-      const messages=await getConversationMessages(serverId)
+      const view=await getConversationBranches(serverId)
       if(token!==openToken.current)return
-      const restored=restoreTurnsFromMessages(messages)
+      const restored=restoreTurnsFromBranchView(view)
       onOpenRestored(entry,restored)
       setHist(old=>old.some(item=>item.key===entry.key)?old:sortEntries([entry,...old]))
     }catch(error){
@@ -261,7 +327,11 @@ export function useConversationHistory(
     setSearchHits,
     loadHistory,
     submitMessage,
+    submitVersion,
     loadMessages,
+    loadBranchView,
+    selectBranch,
+    saveFeedback,
     runSearch,
     openServerConversation,
     serverIdFor,

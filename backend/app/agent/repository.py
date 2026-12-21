@@ -6,10 +6,11 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from pydantic import JsonValue
-from sqlalchemy import literal_column, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.agent.model import ChatMessage
+from app.agent.context_loader import RunContext as RunContext
+from app.agent.context_loader import load_context as load_context
 from app.agent.tool_state_records import ToolStateRecords, apply_tool_records_to_focus
 from app.conversation.context_builder import TripContext
 from app.conversation.models import AgentRun, Conversation, ConversationState, Message
@@ -46,15 +47,6 @@ class RunDetail:
     run: RunRecord
     assistant_message_id: uuid.UUID | None
     assistant_citations: list[object]
-
-
-@dataclass(frozen=True)
-class RunContext:
-    conversation_id: uuid.UUID
-    message_id: uuid.UUID
-    messages: tuple[ChatMessage, ...]
-    created_at: datetime
-    state_revision: int
 
 
 @dataclass(frozen=True)
@@ -211,47 +203,6 @@ def get_run_detail(database: Database, run_id: uuid.UUID) -> RunDetail | None:
             assistant_message_id=assistant.id if assistant is not None else None,
             assistant_citations=list(assistant.citations or []) if assistant is not None else [],
         )
-
-
-def load_context(database: Database, run_id: uuid.UUID) -> RunContext | None:
-    with database.session() as session:
-        run = session.get(AgentRun, run_id)
-        if run is None:
-            return None
-        rows = list(
-            session.scalars(
-                select(Message)
-                .where(Message.conversation_id == run.conversation_id)
-                .order_by(Message.created_at.asc(), literal_column("messages.rowid").asc())
-            )
-        )
-        conversation_id = run.conversation_id
-        message_id = run.message_id
-        current_index = next(
-            (index for index, row in enumerate(rows) if row.id == message_id),
-            None,
-        )
-        if current_index is None:
-            return None
-        messages = tuple(
-            ChatMessage(role=row.role, content=row.content)
-            for row in rows[: current_index + 1]
-            if row.role in (USER_ROLE, ASSISTANT_ROLE) and row.content.strip()
-        )
-        current = rows[current_index]
-        created_at = to_utc(current.created_at)
-        state_revision = session.scalar(
-            select(ConversationState.revision).where(
-                ConversationState.conversation_id == conversation_id
-            )
-        )
-    return RunContext(
-        conversation_id=conversation_id,
-        message_id=message_id,
-        messages=messages,
-        created_at=created_at,
-        state_revision=int(state_revision) if state_revision is not None else 1,
-    )
 
 
 def mark_running(database: Database, run_id: uuid.UUID) -> bool:

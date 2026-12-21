@@ -13,6 +13,7 @@ from app.conversation.errors import (
     ClientMessageConflict,
     ConversationNotFound,
     ConversationValidationError,
+    MessageNotFound,
 )
 from app.database.session import Database
 
@@ -47,6 +48,8 @@ class MessageCreateRequest(BaseModel):
     client_message_id: str
     content: str
     source: Literal["text", "voice"]
+    canvas: dict[str, Any] | None = None
+    write_guard: bool = False
 
     @field_validator("client_message_id")
     @classmethod
@@ -147,6 +150,8 @@ def _database(request: Request) -> Database:
 def _map_domain_error(error: Exception) -> HTTPException:
     if isinstance(error, ConversationNotFound):
         return HTTPException(status_code=404, detail="会话不存在或已被删除")
+    if isinstance(error, MessageNotFound):
+        return HTTPException(status_code=404, detail="消息不存在或不属于当前会话")
     if isinstance(error, ClientMessageConflict):
         return HTTPException(
             status_code=409,
@@ -267,6 +272,8 @@ async def submit_message(
             client_message_id=payload.client_message_id,
             content=payload.content,
             source=payload.source,
+            canvas=payload.canvas,
+            write_guard=payload.write_guard,
         )
     except (
         ConversationNotFound,
@@ -281,3 +288,38 @@ async def submit_message(
     )
     request.app.state.run_manager.start(submission.run.id)
     return response
+
+
+class FeedbackUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    value: Literal["UP", "DOWN"] | None
+
+
+@router.patch(
+    "/conversations/{conversation_id}/messages/{message_id}/feedback",
+    response_model=MessageResponse,
+    summary="保存或清除指定助手回复版本的反馈",
+)
+def update_message_feedback(
+    request: Request,
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    payload: FeedbackUpdateRequest,
+) -> MessageResponse:
+    database = _database(request)
+    try:
+        with database.session() as session:
+            message = conversation_service.update_message_feedback(
+                session,
+                conversation_id,
+                message_id,
+                value=payload.value,
+            )
+            return _message_payload(message)
+    except (
+        ConversationNotFound,
+        MessageNotFound,
+        ConversationValidationError,
+    ) as error:
+        raise _map_domain_error(error) from error

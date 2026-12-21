@@ -1,4 +1,5 @@
 // 正式对话流控制：真实事件驱动 Turn 状态、停止、重同步与失败诊断。
+import type {VersionAction, VersionSubmission} from './branches'
 import {
   ApiError,
   type ConversationMessage,
@@ -17,6 +18,12 @@ import {
   type RunSnapshot,
 } from './runs'
 
+export type BranchRequest = {
+  targetMessageId: string
+  action: 'edit' | 'regenerate' | 'retry'
+  content?: string
+}
+
 export type ActiveRun = {
   runId: string
   entryKey: number
@@ -31,6 +38,9 @@ export type ActiveRun = {
   assistantMessageId?: string
   startedAt: number
   source: MessageSource
+  canvas?: Record<string, unknown> | null
+  branchRequest?: BranchRequest
+  writeGuard?: boolean
 }
 
 export type FormalRunDeps = {
@@ -43,8 +53,21 @@ export type FormalRunDeps = {
     entryKey: number,
     content: string,
     source?: MessageSource,
+    canvas?: Record<string, unknown> | null,
+    writeGuard?: boolean,
   ) => Promise<MessageSubmission>
+  submitVersion?: (
+    entryKey: number,
+    targetMessageId: string,
+    input: {
+      action: VersionAction
+      content?: string
+      source: MessageSource
+      canvas?: Record<string, unknown> | null
+    },
+  ) => Promise<VersionSubmission>
   loadMessages: (entryKey: number) => Promise<ConversationMessage[]>
+  refreshPlan?: (entryKey: number) => Promise<void>
   notify: (message: string) => void
   activeKey: () => number
   fetchImpl?: FetchLike
@@ -58,6 +81,11 @@ export function createActiveRun(
   entryKey: number,
   turnIndex: number,
   source: MessageSource = 'text',
+  options: {
+    canvas?: Record<string, unknown> | null
+    branchRequest?: BranchRequest
+    writeGuard?: boolean
+  } = {},
 ): ActiveRun {
   return {
     runId: '',
@@ -71,7 +99,15 @@ export function createActiveRun(
     needsReconcile: false,
     startedAt: performance.now(),
     source,
+    canvas: options.canvas,
+    branchRequest: options.branchRequest,
+    writeGuard: options.writeGuard,
   }
+}
+
+function versionPlaceholders(count: number): Turn['versions'] {
+  if (count <= 1) return undefined
+  return Array.from({length: count}, () => undefined)
 }
 
 function updateTurnAt(
@@ -116,6 +152,7 @@ export function finalizeRunTurn(
       ...turn,
       a: turn.a || run.text,
       pendingReply: false,
+      assistantMessageId: run.assistantMessageId ?? turn.assistantMessageId,
       stopped: kind === 'cancelled' ? true : undefined,
       error: kind === 'failed' ? error : undefined,
       finished: kind === 'completed' ? turn.steps.length : 0,
@@ -145,7 +182,6 @@ export function handleRunEvent(run: ActiveRun, event: RunEvent, deps: FormalRunD
   const messageId = typeof payload.message_id === 'string' ? payload.message_id : ''
   const assistantId =
     typeof payload.assistant_message_id === 'string' ? payload.assistant_message_id : ''
-  if (messageId) run.assistantMessageId = messageId
   if (assistantId) run.assistantMessageId = assistantId
   if (event.type === 'task.started') {
     const taskId = typeof payload.task_id === 'string' ? payload.task_id : ''
@@ -176,13 +212,32 @@ export function handleRunEvent(run: ActiveRun, event: RunEvent, deps: FormalRunD
   }
   if (event.type === 'message.delta') {
     const text = typeof payload.text === 'string' ? payload.text : ''
+    if (messageId) run.assistantMessageId = messageId
     if (!text) return
     run.text += text
-    updateTurnAt(run, turn => ({...turn, a: turn.a + text, pendingReply: false}), deps)
+    updateTurnAt(
+      run,
+      turn => ({
+        ...turn,
+        a: turn.a + text,
+        pendingReply: false,
+        assistantMessageId: messageId || turn.assistantMessageId,
+      }),
+      deps,
+    )
     return
   }
   if (event.type === 'message.completed') {
-    updateTurnAt(run, turn => ({...turn, pendingReply: false}), deps)
+    if (messageId) run.assistantMessageId = messageId
+    updateTurnAt(
+      run,
+      turn => ({
+        ...turn,
+        pendingReply: false,
+        assistantMessageId: messageId || turn.assistantMessageId,
+      }),
+      deps,
+    )
     return
   }
   if (event.type === 'run.completed') {
@@ -278,8 +333,22 @@ export async function followFormalRun(run: ActiveRun, deps: FormalRunDeps): Prom
       }
       const snapshot = await getRun(run.runId, deps.fetchImpl)
       if (deps.getCurrent() !== run || run.terminal) return
-      if (snapshot.assistantMessageId) {
-        await reconcilePersistedText(run, deps, snapshot.assistantMessageId)
+      let persisted: ConversationMessage[] | null
+      try {
+        persisted = await deps.loadMessages(run.entryKey)
+      } catch {
+        persisted = null
+      }
+      if (deps.getCurrent() !== run || run.terminal) return
+      if (persisted && snapshot.assistantMessageId) {
+        const message = persisted.find(item => item.id === snapshot.assistantMessageId)
+        if (message) {
+          run.text = message.content
+          updateTurnAt(run, turn => ({...turn, a: message.content}), deps)
+        }
+      }
+      if (deps.refreshPlan) {
+        await deps.refreshPlan(run.entryKey)
       }
       if (deps.getCurrent() !== run || run.terminal) return
       if (terminalRunStatus(snapshot.status)) {
@@ -314,9 +383,60 @@ export async function startFormalRun(
   deps: FormalRunDeps,
 ): Promise<void> {
   try {
-    const submission = await deps.submitMessage(run.entryKey, question, run.source)
-    if (deps.getCurrent() !== run || run.terminal) return
-    run.runId = submission.runId
+    if (run.branchRequest) {
+      if (!deps.submitVersion) {
+        throw new ApiError('当前版本暂时无法提交，请稍后重试', 0, 'VERSION_UNAVAILABLE', true)
+      }
+      const branch = run.branchRequest
+      const action = branch.action.toUpperCase() as VersionAction
+      const submission = await deps.submitVersion(
+        run.entryKey,
+        branch.targetMessageId,
+        {
+          action,
+          content: branch.content,
+          source: run.source,
+          canvas: run.canvas,
+        },
+      )
+      if (deps.getCurrent() !== run || run.terminal) return
+      run.runId = submission.runId
+      deps.setTurns(old =>
+        old.map((turn, index) =>
+          index === run.turnIndex
+            ? {
+                ...turn,
+                userMessageId: submission.messageId,
+                runId: submission.runId,
+                turnId: submission.turnId,
+                position: submission.versionPosition,
+                versions: versionPlaceholders(submission.versionCount),
+              }
+            : turn,
+        ),
+      )
+    } else {
+      const submission = await deps.submitMessage(
+        run.entryKey,
+        question,
+        run.source,
+        run.canvas,
+        run.writeGuard,
+      )
+      if (deps.getCurrent() !== run || run.terminal) return
+      run.runId = submission.runId
+      deps.setTurns(old =>
+        old.map((turn, index) =>
+          index === run.turnIndex
+            ? {
+                ...turn,
+                userMessageId: submission.messageId,
+                runId: submission.runId,
+              }
+            : turn,
+        ),
+      )
+    }
     if (run.stopping) {
       await requestCancel(run, deps)
       return

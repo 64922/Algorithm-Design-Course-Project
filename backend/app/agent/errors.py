@@ -124,6 +124,11 @@ ERRORS: dict[str, ErrorInfo] = {
         message="工具依赖暂不可用，未执行工具，请稍后重试",
         retryable=True,
     ),
+    "WRITE_REPLAY_FORBIDDEN": ErrorInfo(
+        code="WRITE_REPLAY_FORBIDDEN",
+        message="编辑、重新生成或重试不会重放写操作",
+        retryable=False,
+    ),
 }
 
 DEFAULT_ERROR_CODE = "DEEPSEEK_UNAVAILABLE"
