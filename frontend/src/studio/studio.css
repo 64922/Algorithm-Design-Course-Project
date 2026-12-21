@@ -97,3 +97,11 @@
 .sx .sxAnswer .ref:hover [role=tooltip],.sx .sxAnswer .ref:focus-visible [role=tooltip]{display:block}
 .sx .sxAnswer .ref b{display:block;color:#bbd8ff;margin-bottom:4px}
 .sx .sxAnswer .ref span span{display:block;margin-bottom:4px;color:#bbd8ff;font-size:12px}
+/* W11 #29 正式订单中心退票入口（仅 ServerOrders 使用，离线 Orders 基准不受影响） */
+.sxRefundGroup{padding:10px 0;border-top:1px dashed var(--line)}
+.sxRefundGroup:first-of-type{border-top:none;padding-top:0}
+.sxRefundGroup label{display:flex;align-items:center;gap:8px;font-size:13px;color:#31496b;margin:6px 0}
+.sxRefundGroup input[type=checkbox]{flex:none;width:16px;height:16px;min-width:0;padding:0;margin:0;accent-color:var(--blue)}
+.sxRefundActions{flex-wrap:wrap;margin-top:10px}
+.sxRefundActions input{min-width:180px}
+.sxQuote[aria-label] small{display:block;margin-top:4px;color:#4d6b9e}

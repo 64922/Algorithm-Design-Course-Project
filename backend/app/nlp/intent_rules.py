@@ -44,7 +44,10 @@ _ESTIMATE_RE = re.compile(
     r"试算|扣多少|要扣多少|退票费|手续费|要多少钱|如果退|退了.*(?:多少|钱)|"
     r"只退.*(?:钱|多少)|估算.*费用|算一下.*(?:退|改)|改签.*多少钱|退票.*多少钱"
 )
-_REFUND_RE = re.compile(r"退票|退款|申请退|办理退|退掉|把.{0,8}退")
+_REFUND_RE = re.compile(
+    r"退票|退款|申请退|办理退|退掉|把.{0,8}退|"
+    r"(?:只|仅|帮我|我要|申请|办理)?退[^，。,.；;！!？?]{0,40}(?:票|款)"
+)
 _CHANGE_RE = re.compile(r"改签|换签|申请改|办理改")
 _BOOK_RE = re.compile(
     r"买票|购票|订票|预订|预定|帮我买|我要买|购买|下单|申请购票|办理购票|出票|"
@@ -61,6 +64,14 @@ _ORDER_QUERY_CUE_RE = re.compile(
 _CONFIRM_BOOKING_RE = re.compile(
     r"^(?:确认|确定|同意)[，,\s]*(?:模拟)?\s*"
     r"(?:购票|出票|下单|购买|办理(?:模拟)?(?:购票|出票))"
+)
+_CONFIRM_REFUND_RE = re.compile(
+    r"^(?:确认|确定|同意)[，,\s]*(?:模拟)?\s*"
+    r"(?:退票|退款|办理(?:模拟)?(?:退票|退款))"
+)
+_NEGATIVE_REFUND_RE = re.compile(
+    r"(?:先|暂|暂时|现在|目前)?不(?:要|用|再|需要|打算|准备)?退票|"
+    r"别退票|不用退票|不需要退票|不退了|退票[^，。,.；;]{0,4}(?:先不|不了|算了)"
 )
 _NEGATIVE_BOOK_RE = re.compile(
     r"(?:先|暂|暂时|现在|目前)?不(?:要|用|再|需要|打算|准备)?(?:买|购|订|预订|预定|下单|出票)|"
@@ -169,8 +180,16 @@ def detect_intents(text: str) -> tuple[list[BusinessIntent], RuleConfidence, boo
         r"退票|退款|改签|规划|行程|计划", text
     ):
         return [BusinessIntent.CANCEL], "HIGH", False
+    negative_refund = bool(_NEGATIVE_REFUND_RE.search(text))
+    if negative_refund and not order_query_context:
+        return [BusinessIntent.CANCEL], "HIGH", False
     confirm_booking_phrase = bool(_CONFIRM_BOOKING_RE.match(text.strip()))
-    if confirm_booking_phrase and not confirmation_invalidated and not order_query_context:
+    confirm_refund_phrase = bool(_CONFIRM_REFUND_RE.match(text.strip()))
+    if (
+        (confirm_booking_phrase or confirm_refund_phrase)
+        and not confirmation_invalidated
+        and not order_query_context
+    ):
         return [BusinessIntent.CONFIRM], "HIGH", False
     if _RENAME_RE.search(text):
         intents.append(BusinessIntent.RENAME_TRIP)
@@ -207,8 +226,11 @@ def detect_intents(text: str) -> tuple[list[BusinessIntent], RuleConfidence, boo
     estimate = bool(_ESTIMATE_RE.search(text))
     if estimate and not (policy_question and not _TICKET_TARGET_RE.search(text)):
         intents.append(BusinessIntent.ESTIMATE_FEE)
-    elif not policy_question and _REFUND_RE.search(text) and not re.search(
-        r"规定|政策|规则", text
+    elif (
+        not policy_question
+        and not confirmation_invalidated
+        and _REFUND_RE.search(text)
+        and not re.search(r"规定|政策|规则", text)
     ):
         if not order_query_context:
             intents.append(BusinessIntent.REFUND_TICKET)

@@ -187,6 +187,13 @@ def _tickets_for_orders(
     return grouped
 
 
+_EVENT_TYPE_ORDER = {
+    "BOOKING_ISSUED": 0,
+    "REFUND_SUCCEEDED": 1,
+    "CHANGE_SUCCEEDED": 2,
+}
+
+
 def _events_for_orders(
     session: Session, order_ids: Sequence[uuid.UUID]
 ) -> dict[uuid.UUID, list[OrderEventRecord]]:
@@ -197,9 +204,14 @@ def _events_for_orders(
         return grouped
     rows = list(
         session.scalars(
-            select(OrderEvent)
-            .where(OrderEvent.order_id.in_(order_ids))
-            .order_by(OrderEvent.created_at.asc(), OrderEvent.id.asc())
+            select(OrderEvent).where(OrderEvent.order_id.in_(order_ids))
+        )
+    )
+    rows.sort(
+        key=lambda row: (
+            to_utc(row.created_at),
+            _EVENT_TYPE_ORDER.get(row.event_type, 9),
+            row.id.hex,
         )
     )
     for row in rows:
