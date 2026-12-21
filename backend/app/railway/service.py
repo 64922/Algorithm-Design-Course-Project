@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager
 from datetime import datetime, time, timedelta
 from typing import Protocol, TypeVar
@@ -48,6 +48,7 @@ from app.railway.schemas import (
     ToolError,
     Train,
     TrainDetailsData,
+    TrainStop,
 )
 
 logger = logging.getLogger("railmind.railway")
@@ -443,6 +444,32 @@ class RailwayQueryService:
             missing_fields=[],
             degraded=False,
         )
+
+    def stops_for(
+        self, candidate_ids: Iterable[uuid.UUID]
+    ) -> dict[uuid.UUID, list[TrainStop] | None]:
+        """按候选车次 ID 批量读取经停站；缺失保持 null，不推导补齐。"""
+        ids = list(set(candidate_ids))
+        if not ids:
+            return {}
+        with self._database.session() as session:
+            rows = list(
+                session.scalars(
+                    select(SimulatedService).where(SimulatedService.id.in_(ids))
+                )
+            )
+        result: dict[uuid.UUID, list[TrainStop] | None] = {}
+        for row in rows:
+            try:
+                result[row.id] = build_stops(row)
+            except Exception as error:  # 损坏经停不伪造，按缺失处理
+                logger.warning(
+                    "railway stops degraded candidate=%s error=%s",
+                    row.id,
+                    type(error).__name__,
+                )
+                result[row.id] = None
+        return result
 
     def find_trains_between(
         self,

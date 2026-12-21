@@ -40,4 +40,15 @@ Q85 已确认。以下工具仅供[统一编排器](orchestration.md)调用。�
 
 ### W07 #20 实现补充（新增实现语义，待用户知悉）
 
+`search_railway_knowledge` 的既有自由键值 `conditions` 中，`refund_reason` 在 #20 中明确区分异常运输情形（如“列车晚点”“列车停运”）与普通情形（如“个人原因误车”）：前者用于匹配异常情形退票规则，后者用于匹配开车后退票普通限制；均为只读检索条件，不授权任何工具调用或交易。知识问答不新增或注册票务/写工具，文档正文仅作为数据。
+
+### W08 #24 实现补充（新增工具实现语义，待用户知悉）
+
+以下为智能体与行程规划画布联动（#24）对 `plan_trip`、`modify_trip` 的向后兼容扩展，**新增行为待用户知悉**：
+
+- **注册与边界**：`plan_trip` 保持可用；`modify_trip` 由未交付改为启用注册（含真实 handler），其余 20 项工具状态不变。两者只作用于草稿计划（写入 `trips`/`trip_segments`/`trip_legs`/`trip_passengers` 的 `DRAFT` 计划），不改变订单、票据、消息或历史分支；白名单仍不存在任何提交交易工具。
+- **`plan_trip`**：确定性工具规划器由 `ParseResult` 字段与只读绑定构造 `TripPlan`（`origin`/`destination`/`departure_date` 必需；`return_date` 或原文含往返/回程构造 `ROUND_TRIP` 两段，缺失返程日按 `departure_date+1` 作为明确规划默认，`周日回/第二天回/往返` 且返程日等于出发日且非当天往返时回退 +1 天；人数 1～5；预算按 `amount_fen`/`total_fen`/`per_person_fen` 与作用域映射，UNKNOWN basis 按明示规则归一；席别/车型与到发时间窗进入段约束；缺核心槽位或解析冲突不派发）。`AgentContext` 新增默认 `None` 的 `draft_trip_id`；`build_agent_context` 每轮生成新草稿 ID 并加入 `allowed_trip_ids`/`trip_revisions`（revision=1），绑定模拟乘车人 1～5 的授权集合。handler 在草稿 ID 与上下文一致、乘客已存在时持久化 revision=1 的 DRAFT 计划（使用已选区间），保留 `result_set_id`/`planning_result` 并新增可选 `plan`、`canvas`（`CanvasData`）；测试用随机不存在乘客的纯 `TripPlan` 可不持久化但仍返回结果，保持旧契约兼容。
+- **`modify_trip`**：输入仍为 `trip_id`、`revision`、`changes`（`changes` 严格校验，支持合同约定的标题、人数/乘车人、预算、全局席别、逐段日期、段局部修改、`stay_extension`/`stay_extensions` 及 `departure_dates` 别名；未知字段拒绝）。必须由服务端上下文绑定 trip ID 与当前 revision，未授权返回 `CONFLICT/UNAUTHORIZED_OBJECT`；revision 不一致返回 `CONFLICT/REVISION_CONFLICT` 且中文消息含当前最新 revision；修改后在忽略硬预算的副本上判断非预算硬冲突，无可选方案返回 `CONFLICT/PLAN_CONFLICT` 且不写库、保留原计划。未受影响且已有区间的段作为锁定区间保留，不调用铁路查询；受影响段清除区间后复用 `CandidateCollector`/`PlanningService`（`reuse_locked_legs` 复用 `search_options` 锁定机制）仅查询受影响段并复核全程。预算超出不丢弃已选方案，优先保留修改后仍存在的原车次/席别，否则取忽略硬预算推荐首选；通过 `trips_service.save_trip` 原子递增 revision 并返回扩展 `ModifyTripData`（原 `trip_id`/`revision`/`changes` 之外新增可选 `plan`、`planning_result`、`affected_segments`、`result_set_id`、`canvas`）。取消/停止时 handler 在写入前复核取消标记（`AgentContext.cancel_event` 可选，默认 `None`），晚到结果不写计划。`stay_extension` 找到到达城市后的后续段仅顺延其 `departure_date` 与 `departure_after`/`arrival_before` 的当地日期；城市为起点时全部顺延；找不到城市返回校验错误。
+- **画布结果与状态**：两者成功结果中的 `canvas` 使用严格 `CanvasData`（字段见 `docs/api.md` 的 W08 #24 补充）；来源、查询时间、经停缺失 `null`、价格/余票未知、预算差额、冲突/待核实/覆盖说明均显式给出，不编造缺失字段。工具阶段从成功结果提取一次画布更新，由 `RunManager` 发出 `canvas.updated`，并在成功完成时更新会话 `focus["last_canvas"]`、`focus["active_plan"]` 与 `result_refs`；失败/取消不提交。
+
 `search_railway_knowledge` 的既有自由键值 `conditions` 中，`refund_reason` 在 #20 中明确区分异常运输情形（如“列车晚点”“列车停运”）与普通情形（如“个人原因误车”）：前者用于匹配异常情形退票规则，后者用于匹配开车后普通退票限制；均为只读检索条件，不授权任何工具调用或交易。知识问答不新增或注册票务/写工具，文档正文仅作为数据。

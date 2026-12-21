@@ -1,5 +1,6 @@
 // 画布快照严格校验：仅接受与已知路线及行程模型一致的结构，非法快照整份忽略。
 import {routes, type Route} from './routes'
+import {parseCanvasData, type CanvasData} from './canvas'
 import type {Trip} from '../planner/model'
 
 type JsonObject = Record<string, unknown>
@@ -10,9 +11,11 @@ export type ParsedCanvasSnapshot = {
   id?: number
   num?: number
   mode?: number
+  serverCanvas?: CanvasData | null
+  serverRevision?: number
 }
 
-const ROOT_KEYS = ['trip', 'route', 'id', 'num', 'mode']
+const ROOT_KEYS = ['trip', 'route', 'id', 'num', 'mode', 'serverCanvas', 'serverRevision']
 const ROUTE_KEYS = [
   'from',
   'to',
@@ -242,8 +245,25 @@ export function parseCanvasSnapshot(raw: unknown): ParsedCanvasSnapshot | null {
   }
   if ('mode' in raw) {
     recognized = true
-    if (!isInt(raw.mode, 0,2)) return null
+    if (!isInt(raw.mode, 0, 2)) return null
     result.mode = raw.mode
+  }
+  if ('serverCanvas' in raw) {
+    recognized = true
+    if (raw.serverCanvas === null) {
+      result.serverCanvas = null
+    } else {
+      try {
+        result.serverCanvas = parseCanvasData(raw.serverCanvas)
+      } catch {
+        return null
+      }
+    }
+  }
+  if ('serverRevision' in raw) {
+    recognized = true
+    if (!isInt(raw.serverRevision, 0, 1_000_000_000)) return null
+    result.serverRevision = raw.serverRevision
   }
   return recognized ? result : null
 }

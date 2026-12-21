@@ -125,13 +125,20 @@ class PlanningService:
         passenger_count: int,
         gaps: list[SearchGap],
         cache: LookupCache,
+        *,
+        reuse_locked_legs: bool = False,
     ) -> tuple[dict[int, DirectCollection], dict[int, list[list[PlanLeg]]]]:
         direct_results: dict[int, DirectCollection] = {}
         direct_options_by_position: dict[int, list[list[PlanLeg]]] = {}
         for segment in ordered_segments:
-            collection = self._collector.collect_direct(
-                segment, passenger_count, gaps, cache=cache
-            )
+            if reuse_locked_legs and segment.legs:
+                collection = DirectCollection(
+                    options=[segment.legs], train_count=1, lookup_failed=False
+                )
+            else:
+                collection = self._collector.collect_direct(
+                    segment, passenger_count, gaps, cache=cache
+                )
             direct_results[segment.position] = collection
             direct_options_by_position[segment.position] = collection.options
         return direct_results, direct_options_by_position
@@ -235,6 +242,7 @@ class PlanningService:
         direct_only: bool = False,
         compare_transfers: bool = False,
         preferences: RecommendationPreferences | None = None,
+        reuse_locked_legs: bool = False,
     ) -> PlanningResult:
         queried_at = to_utc(self._clock())
         passenger_count = len(plan.passengers)
@@ -243,7 +251,11 @@ class PlanningService:
         gaps: list[SearchGap] = []
         cache = LookupCache()
         direct_results, direct_options_by_position = self._collect_direct_stage(
-            ordered_segments, passenger_count, gaps, cache
+            ordered_segments,
+            passenger_count,
+            gaps,
+            cache,
+            reuse_locked_legs=reuse_locked_legs,
         )
 
         direct_evaluations = compose_option_evaluations(
@@ -261,6 +273,11 @@ class PlanningService:
             )
             for segment in ordered_segments
         }
+        locked_positions = {
+            segment.position
+            for segment in ordered_segments
+            if reuse_locked_legs and segment.legs
+        }
 
         final_options_by_position = {
             position: list(options)
@@ -276,20 +293,26 @@ class PlanningService:
             effective_segment_direct_only = (
                 plan_direct_only or segment.constraints.direct_only
             )
-            (
-                final_options,
-                hub_scopes,
-                missing_coverage,
-                hubs_checked,
-            ) = self._expand_segment_options(
-                segment,
-                decision,
-                collection,
-                plan_direct_only=plan_direct_only,
-                passenger_count=passenger_count,
-                gaps=gaps,
-                cache=cache,
-            )
+            if position in locked_positions:
+                final_options = [segment.legs]
+                hub_scopes: list[TransferHubScope] = []
+                missing_coverage = ["已保留原选择，未重新查询该行程段"]
+                hubs_checked = False
+            else:
+                (
+                    final_options,
+                    hub_scopes,
+                    missing_coverage,
+                    hubs_checked,
+                ) = self._expand_segment_options(
+                    segment,
+                    decision,
+                    collection,
+                    plan_direct_only=plan_direct_only,
+                    passenger_count=passenger_count,
+                    gaps=gaps,
+                    cache=cache,
+                )
             any_hubs_checked = any_hubs_checked or hubs_checked
             final_options_by_position[position] = final_options
             if decision.expanded:

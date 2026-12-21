@@ -1,5 +1,6 @@
 // 正式对话流控制：真实事件驱动 Turn 状态、停止、重同步与失败诊断。
 import type {VersionAction, VersionSubmission} from './branches'
+import type {CanvasData} from './canvas'
 import {parseCitationsSafe, type KnowledgeCitation} from './citations'
 import {
   ApiError,
@@ -76,6 +77,7 @@ export type FormalRunDeps = {
   ) => Promise<VersionSubmission>
   loadMessages: (entryKey: number) => Promise<ConversationMessage[]>
   refreshPlan?: (entryKey: number) => Promise<void>
+  applyCanvas?: (canvas: CanvasData) => void
   notify: (message: string) => void
   activeKey: () => number
   fetchImpl?: FetchLike

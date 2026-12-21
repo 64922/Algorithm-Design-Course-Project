@@ -70,6 +70,18 @@ Q84、Q86～Q88 已确认。以下是接口设计，尚未启动服务。遵循[
 - **会话状态保留键**：`conversation_states.focus["last_knowledge_qa"]` 保存最近一次知识问答的补全结果、校验报告、充分性与状态快照（供可解释性与测试观察），不新增表列或迁移，详见 `docs/database.md`。编辑/重新生成/重试与分支切换仍只恢复对应版本消息及其 `citations`，不调用工具或重放写入。
 - **前端来源阅读**：正式聊天和知识页引用可点击/悬停预览；聊天来源阅读面板通过 `GET /api/knowledge/{document_id}?version=...` 回读原版本原文、关联条款、出处、版本与核验时间，版本失效或不可用时明确提示；面板关闭恢复原画布/对话，离线 `file://` 原型保持原行为。
 
+## W08 #24 实现补充（新增协议/实现补充，待用户知悉）
+
+以下为智能体与行程规划画布联动（#24）新增的向后兼容协议与实现语义，既有接口字段、状态码与消息/分支契约保持不变；**新增字段/行为尚未获得用户明确确认，特此标明待用户知悉**：
+
+- **新增/补全计划端点**：
+  - `GET /api/trips/{id}`：返回 `{"plan": TripPlan, "revision": int, "canvas": CanvasData|null}`；`canvas` 由已保存计划、已选区间与本地经停数据只读重建（不发起新的车次推荐查询），用于正式入口刷新/重连恢复当前画布。计划不存在返回 404，损坏计划返回 422。
+  - `PATCH /api/trips/{id}`：请求支持 `expected_revision`（别名 `revision`，均为正整数且同时出现时必须一致）与 `changes`，也支持平铺的已知修改字段（`title`、`passenger_count`、`passenger_ids`、`budget`、`seat_type`、`dates`/`departure_dates`、`segments`、`stay_extension`/`stay_extensions`）；`changes` 与平铺字段不能混用，未知字段或空修改返回 422。成功 200 返回 `{"plan", "revision", "changes", "affected_segments", "planning", "canvas"}`。`expected_revision` 缺失时按当前版本处理，显式携带时严格校验。版本冲突返回 409，错误体 `error` 内保留 `code="REVISION_CONFLICT"`、`message`（含当前最新 revision）、`retryable`、`request_id`，并额外携带 `latest_trip_id`、`latest_revision`；修改后存在非预算硬冲突（时间、余票、衔接、地点等）返回 409 `PLAN_CONFLICT`，原计划保持；非法变更返回 422。`PATCH` 只修改 `trips` 相关记录及匹配会话的当前绑定（见下），不修改历史消息、分支树、订单或票据。
+  - `PATCH` 成功后，对 `focus.active_plan.trip_id` 或最新 `result_refs` 绑定到同一计划的会话同步 `focus["last_canvas"]`、`focus["active_plan"]` 并追加最新 `result_refs` 的 `trip` 引用（不改 `conversation_branches`、不增加消息、不改变历史版本快照）。
+- **画布权威视图 `CanvasData`**（严格 `extra="forbid"`）：字段为 `plan_id`、`revision`、`title`、`trip_type`、`status`、`passengers`、`hard_budget`/`preferred_budget`（`{amount_fen, scope, segment_position}`）、`constraints`、`segments`（含 `origin`/`destination`、`departure_date`、`constraints`、`legs`、`options`、`cost_fen`）、`total_price_fen`、`per_passenger_fen`、`total_travel_minutes`、`budget_difference_fen`（预算上限减实际值，负数表示超出）、`source`、`queried_at`、`coverage_note`、`disclaimer`、`conflicts`、`pending`、`coverage_gaps`、`recommended_option_ids`、`selected_option_id`、`result_set_id`、`search_scope`。`CanvasLeg` 含真实车次/时刻/耗时/席别/价格/余票/来源/查询时间与 `stops`（`null` 表示经停信息缺失或不可用，不编造）。`budget_difference_fen` 负数与缺失价格/余票/经停均保持显式未知。
+- **SSE 画布更新**：工具阶段成功（未取消、非失败）且产生画布时，`RunManager` 在任务事件之后、`message.delta` 之前发出恰好一次 `canvas.updated`，`payload` 为 `{"plan_id": "<uuid>", "revision": <int>, "canvas": CanvasData}`；取消、失败或晚到结果不发射。成功完成时通过既有 `persist_assistant_message` 事务写入 `conversation_states.focus["last_canvas"]`、`focus["active_plan"]={"trip_id","revision"}` 并追加 `result_refs` 最新 `trip` 引用（旧引用保留作历史追踪），失败/取消不提交这些状态。
+- **正式入口前端**：`services/canvas.ts` 严格解析并转换为 camelCase；`canvas.updated` 经事件处理并做全局/跨执行的 `plan_id`/`revision` 单调门控，旧查询迟到、停止或断线恢复的旧画布不覆盖新画布；分支快照扩展 `serverCanvas`/`serverRevision` 严格校验（旧快照仍有效）；正式会话打开/刷新/重连通过会话 `state.last_canvas` 与 `GET /api/trips/{id}` 恢复较新画布。正式画布复用已验收 Planner/Editor 样式、54% 面板与 DOM 结构，保留离线七场景和既有截图基准；保存与交易按钮仍提示后续票接入，不伪造已保存或订单。
+
 ## 故障与验收
 
 DeepSeek 超时保留输入和已完成结果，凭据异常提示检查配置。铁路查询不可用或额度用尽时须征得同意才切换模拟数据。MacBERT 缺失标明未运行，知识索引缺失时不编造答案。重排失败退回 RRF 并标记降级。显存不足时支持 CPU 的模块可切换并提示。语音失败保留草稿。交易失败依照数据库契约回滚。

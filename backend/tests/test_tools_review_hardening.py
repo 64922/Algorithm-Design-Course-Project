@@ -139,8 +139,9 @@ def test_state_stage_validates_boundary_and_degrades_corrupted_rows_safely(
         ]
         assert any("degraded" in message for message in messages)
         context = build_agent_context(uuid.uuid4(), conversation_id, binding)
-        assert context.allowed_trip_ids == frozenset({trip_id})
-        assert context.trip_revisions == {trip_id: 2}
+        assert context.draft_trip_id is not None
+        assert context.allowed_trip_ids == frozenset({trip_id, context.draft_trip_id})
+        assert context.trip_revisions == {trip_id: 2, context.draft_trip_id: 1}
 
         missing = load_conversation_binding(
             database, uuid.uuid4(), fallback_revision=3
@@ -154,7 +155,7 @@ def test_state_stage_validates_boundary_and_degrades_corrupted_rows_safely(
         database.dispose()
 
 
-def test_build_agent_context_ignores_invalid_refs_and_conflicting_revisions() -> None:
+def test_build_agent_context_ignores_invalid_refs_and_uses_latest_trip_revision() -> None:
     trip_id = uuid.uuid4()
     binding = ConversationBinding.model_validate(
         {
@@ -168,8 +169,9 @@ def test_build_agent_context_ignores_invalid_refs_and_conflicting_revisions() ->
         }
     )
     context = build_agent_context(uuid.uuid4(), uuid.uuid4(), binding)
-    assert context.allowed_trip_ids == frozenset({trip_id})
-    assert context.trip_revisions == {}
+    assert context.draft_trip_id is not None
+    assert context.allowed_trip_ids == frozenset({trip_id, context.draft_trip_id})
+    assert context.trip_revisions == {trip_id: 3, context.draft_trip_id: 1}
 
 
 def test_nested_plan_revision_requires_bound_current_version_and_rejects_stale_or_unbound(

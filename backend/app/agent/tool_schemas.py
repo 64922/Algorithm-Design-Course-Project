@@ -17,6 +17,7 @@ from app.agent.recommend_tool_schemas import (
     RecommendTripsInput,
     RecommendTripsOutput,
 )
+from app.planning.canvas import CanvasData
 from app.planning.schemas import PlanningResult
 from app.rag.tool_schemas import (
     GetKnowledgeSourceInput,
@@ -59,6 +60,8 @@ class PlanTripData(BaseModel):
 
     result_set_id: uuid.UUID
     planning_result: PlanningResult
+    plan: TripPlan | None = None
+    canvas: CanvasData | None = None
 
 
 class PlanTripOutput(ToolResult[PlanTripData]):
@@ -79,6 +82,11 @@ class ModifyTripData(BaseModel):
     trip_id: uuid.UUID
     revision: int = Field(ge=1)
     changes: dict[str, object] = Field(default_factory=dict)
+    plan: TripPlan | None = None
+    planning_result: PlanningResult | None = None
+    affected_segments: list[int] = Field(default_factory=list)
+    result_set_id: uuid.UUID | None = None
+    canvas: CanvasData | None = None
 
 
 class ModifyTripOutput(ToolResult[ModifyTripData]):
