@@ -25,6 +25,7 @@ from app.planning.result_sets import (
     PlanningResultSet,
     build_result_set,
     merge_result_sets,
+    result_set_collection,
 )
 from app.planning.schemas import PlanningResult
 from app.planning.service import PlanningService
@@ -306,7 +307,7 @@ def patch_trip(request: Request, trip_id: uuid.UUID, payload: TripPatchRequest) 
         )
     expected_revision = payload.expected()
     railway = _railway(request)
-    planning = PlanningService(database, railway=railway)
+    planning = PlanningService(database, railway=railway, clock=_clock(request))
     online_errors: list[OnlineRailwayError] = []
     try:
         with database.session() as session:
@@ -327,8 +328,9 @@ def patch_trip(request: Request, trip_id: uuid.UUID, payload: TripPatchRequest) 
             source = resolve_effective_source(
                 focus_context, online_configured=railway.online_configured
             )
-            raw_sets = focus_context.get("planning_result_sets")
-            planning_sets = dict(raw_sets) if isinstance(raw_sets, dict) else None
+            planning_sets = result_set_collection(
+                focus_context.get("planning_result_sets")
+            )
             now_value = _clock(request)()
             if not isinstance(now_value, datetime):
                 now_value = utc_now()

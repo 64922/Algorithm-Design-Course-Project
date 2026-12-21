@@ -108,7 +108,7 @@ def test_adopt_single_option_updates_revision_canvas_and_snapshot(
         assert planning.recommendation is not None
         options = planning.recommendation.recommended
         chosen = options[1]
-        sets = {str(snapshot.result_set_id): snapshot.model_dump(mode="json")}
+        sets = (snapshot,)
         service = PlanningService(database, clock=lambda: FIXED_NOW)
         with database.session() as session:
             result = modify_trip(
@@ -145,7 +145,7 @@ def test_adopt_single_option_updates_revision_canvas_and_snapshot(
         new_snapshot = build_result_set(
             result.plan, result.planning_result, result.result_set_id
         )
-        merged = {**sets, str(new_snapshot.result_set_id): new_snapshot.model_dump(mode="json")}
+        merged = (*sets, new_snapshot)
         with database.session() as session:
             with pytest.raises(PlanConflictError) as stale:
                 modify_trip(
@@ -216,7 +216,7 @@ def test_adopt_combination_first_outbound_second_return_and_duplicate_ids(
         assert planning.recommendation is not None
         options = planning.recommendation.recommended
         first, second = options[0], options[1]
-        sets = {str(snapshot.result_set_id): snapshot.model_dump(mode="json")}
+        sets = (snapshot,)
         service = PlanningService(database, clock=lambda: FIXED_NOW)
         with database.session() as session:
             result = modify_trip(
@@ -255,9 +255,7 @@ def test_adopt_combination_first_outbound_second_return_and_duplicate_ids(
             database, budget_fen=200000
         )
         other_options = other_planning.recommendation.recommended
-        other_sets = {
-            str(other_snapshot.result_set_id): other_snapshot.model_dump(mode="json")
-        }
+        other_sets = (other_snapshot,)
         with database.session() as session:
             with pytest.raises(PlanConflictError) as wrong_count:
                 modify_trip(
@@ -310,7 +308,7 @@ def test_adoption_rejects_budget_expired_data_unavailable_unknown_and_old(
         saved, planning, snapshot = local_round_trip(database, budget_fen=90000)
         assert planning.recommendation is not None
         options = planning.recommendation.recommended
-        sets = {str(snapshot.result_set_id): snapshot.model_dump(mode="json")}
+        sets = (snapshot,)
         service = PlanningService(database, clock=lambda: FIXED_NOW)
         with database.session() as session:
             with pytest.raises(PlanConflictError) as budget_error:
@@ -360,13 +358,9 @@ def test_adoption_rejects_budget_expired_data_unavailable_unknown_and_old(
         service = PlanningService(database, clock=lambda: FIXED_NOW)
         failed_planning = add_data_unavailable(snapshot.planning_result)
         failed_snapshot = snapshot.model_copy(update={"planning_result": failed_planning})
-        failed_sets = {
-            str(failed_snapshot.result_set_id): failed_snapshot.model_dump(mode="json")
-        }
+        failed_sets = (failed_snapshot,)
         unknown_snapshot = mark_option_unverified(snapshot, 0)
-        unknown_sets = {
-            str(unknown_snapshot.result_set_id): unknown_snapshot.model_dump(mode="json")
-        }
+        unknown_sets = (unknown_snapshot,)
         with database.session() as session:
             with pytest.raises(PlanConflictError) as unavailable:
                 modify_trip(
@@ -401,9 +395,7 @@ def test_adoption_rejects_budget_expired_data_unavailable_unknown_and_old(
                     now=FIXED_NOW,
                 )
             assert "待核实" in str(unknown.value)
-            normal_sets = {
-                str(snapshot.result_set_id): snapshot.model_dump(mode="json")
-            }
+            normal_sets = (snapshot,)
             with pytest.raises(PlanConflictError) as wrong_option:
                 modify_trip(
                     session,

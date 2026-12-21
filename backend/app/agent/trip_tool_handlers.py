@@ -22,7 +22,7 @@ from app.agent.tool_schemas import (
 from app.conversation.models import ConversationState
 from app.planning.canvas import StopsLookup, build_canvas, result_set_id_for
 from app.planning.modification import OperationCancelled, PlanConflictError, modify_trip
-from app.planning.result_sets import build_result_set, merge_result_sets
+from app.planning.result_sets import combine_result_sets
 from app.planning.search import rank_feasible
 from app.railway.enums import DataSource
 from app.railway.service import RailwayQueryService
@@ -235,12 +235,14 @@ def build_trip_handlers(
                         ConversationState.conversation_id == context.conversation_id
                     )
                 )
-                combined_sets: dict[str, Any] = {}
-                if state_row is not None:
-                    raw_sets = (state_row.focus or {}).get("planning_result_sets")
-                    if isinstance(raw_sets, dict):
-                        combined_sets.update(raw_sets)
-                combined_sets.update(context.planning_sets)
+                db_raw_sets = (
+                    (state_row.focus or {}).get("planning_result_sets")
+                    if state_row is not None
+                    else None
+                )
+                combined_sets = combine_result_sets(
+                    db_raw_sets, context.planning_sets
+                )
                 result = modify_trip(
                     session,
                     trip_id=request.trip_id,
@@ -254,12 +256,6 @@ def build_trip_handlers(
                     on_online_error=plan_online_error_callback(context),
                     planning_sets=combined_sets,
                 )
-                new_set = build_result_set(
-                    result.plan, result.planning_result, result.result_set_id
-                )
-                merged = merge_result_sets(combined_sets, [new_set])
-                context.planning_sets.clear()
-                context.planning_sets.update(merged)
         except OperationCancelled:
             return _cancelled_output(ModifyTripOutput)
         except TripRevisionConflict as error:

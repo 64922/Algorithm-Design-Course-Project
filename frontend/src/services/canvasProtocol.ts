@@ -1,8 +1,18 @@
-// ??????????????CanvasData ????????????????
-import {ApiError} from './conversations'
+// 画布协议严格解析：复用 canvasJson 基础校验，拒绝未知字段与损坏数据。
+import {
+  arr,
+  int as intBase,
+  invalid,
+  keys,
+  nint as nintBase,
+  nstr,
+  obj,
+  oneOf,
+  str,
+} from './canvasJson'
 import {parseComparison, type CanvasComparison} from './comparisonProtocol'
 
-type JsonObject = Record<string, unknown>
+export {arr, invalid, nstr, obj, str} from './canvasJson'
 
 export type CanvasBudget = {
   amountFen: number
@@ -103,54 +113,12 @@ export type CanvasData = {
   comparison: CanvasComparison | null
 }
 
-export function invalid(message = '服务返回画布数据格式不正确，请稍后重试'): ApiError {
-  return new ApiError(message, 0, 'INVALID_RESPONSE', true)
-}
-
-export function obj(value: unknown, label = '画布'): JsonObject {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw invalid(`服务返回${label}格式不正确，请稍后重试`)
-  }
-  return value as JsonObject
-}
-
-export function str(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw invalid(`服务返回字段 ${label} 格式不正确`)
-  return value
-}
-
-export function nstr(value: unknown, label: string): string | null {
-  if (value === null || value === undefined) return null
-  return str(value, label)
-}
-
 export function int(value: unknown, label: string, min = 0): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < min) {
-    throw invalid(`服务返回字段 ${label} 格式不正确`)
-  }
-  return value
+  return intBase(value, label, min)
 }
 
 export function nint(value: unknown, label: string, min = 0): number | null {
-  if (value === null || value === undefined) return null
-  return int(value, label, min)
-}
-
-export function arr(value: unknown, label: string): unknown[] {
-  if (!Array.isArray(value)) throw invalid(`服务返回字段 ${label} 格式不正确`)
-  return value
-}
-
-function keys(value: JsonObject, allowed: readonly string[], label: string): void {
-  for (const key of Object.keys(value)) {
-    if (!allowed.includes(key)) throw invalid(`服务返回${label}包含未知字段 ${key}`)
-  }
-}
-
-function oneOf<T extends string>(value: unknown, values: readonly T[], label: string): T {
-  const text = str(value, label)
-  if (!values.includes(text as T)) throw invalid(`服务返回字段 ${label} 枚举不合法`)
-  return text as T
+  return nintBase(value, label, min)
 }
 
 const BUDGET_SCOPES = [

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
@@ -22,21 +22,22 @@ from app.agent.recommend_tool_schemas import (
     RecommendTripsOutput,
 )
 from app.conversation.models import ConversationState
+from app.core.time import to_utc
 from app.planning.comparison_canvas import build_canvas_comparison
 from app.planning.comparison_protocol import CanvasComparison, ComparisonOption
+from app.planning.enums import GapSeverity
 from app.planning.recommendation import recommend_trip_plan
-from app.planning.result_sets import PlanningResultSet, find_result_set
+from app.planning.result_sets import (
+    PlanningResultSet,
+    ResultSetCollection,
+    find_result_set,
+    result_set_collection,
+)
 from app.planning.schemas import PlanningResult, RecommendedOption
 from app.tool_contract import ToolStatus, error_result
 
 if TYPE_CHECKING:
     from app.agent.tool_registry import AgentContext, ToolHandler
-
-
-def _utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 def _failure(
@@ -50,7 +51,7 @@ def _failure(
 
 def _load_from_db(
     database: Any, conversation_id: uuid.UUID
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
+) -> tuple[ResultSetCollection, dict[str, Any] | None]:
     with database.session() as session:
         row = session.scalar(
             select(ConversationState).where(
@@ -58,12 +59,11 @@ def _load_from_db(
             )
         )
         if row is None:
-            return {}, None
+            return (), None
         focus = dict(row.focus or {})
-        raw_sets = focus.get("planning_result_sets")
         active = focus.get("active_plan")
         return (
-            dict(raw_sets) if isinstance(raw_sets, dict) else {},
+            result_set_collection(focus.get("planning_result_sets")),
             dict(active) if isinstance(active, dict) else None,
         )
 
@@ -73,16 +73,16 @@ def _resolve_snapshot(
     context: AgentContext,
     result_set_id: uuid.UUID,
 ) -> tuple[PlanningResultSet | None, tuple[str, str] | None]:
-    if context.allowed_result_set_ids and result_set_id not in context.allowed_result_set_ids:
+    if result_set_id not in context.allowed_result_set_ids:
         return None, ("UNAUTHORIZED_OBJECT", "结果集不属于当前会话或执行上下文")
     snapshot = find_result_set(context.planning_sets, result_set_id)
     active_plan: dict[str, Any] | None = None
     if snapshot is None:
         try:
-            raw_sets, active_plan = _load_from_db(database, context.conversation_id)
+            db_sets, active_plan = _load_from_db(database, context.conversation_id)
         except SQLAlchemyError:
             return None, ("DATA_SOURCE_UNAVAILABLE", "本地会话状态暂不可用，请稍后重试")
-        snapshot = find_result_set(raw_sets, result_set_id)
+        snapshot = find_result_set(db_sets, result_set_id)
     if snapshot is None:
         return None, ("RESULT_SET_NOT_FOUND", "结果集不存在或已过期，请重新查询或对比方案")
     bound_revision = context.trip_revisions.get(snapshot.plan_id)
@@ -190,7 +190,7 @@ def build_comparison_handlers(
             snapshot.plan,
             snapshot.planning_result,
             snapshot.result_set_id,
-            now=_utc(clock()),
+            now=to_utc(clock()),
         )
         assert base is not None
         baseline_price = rows[0].evaluation.total_price_fen
@@ -244,7 +244,7 @@ def build_comparison_handlers(
                 information_gaps = [
                     gap.message
                     for gap in planning.coverage_gaps
-                    if gap.severity.value == "UNVERIFIED"
+                    if gap.severity is GapSeverity.UNVERIFIED
                 ]
                 recommendation = recommend_trip_plan(
                     snapshot.plan,

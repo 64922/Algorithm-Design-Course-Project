@@ -85,13 +85,13 @@ def test_recommend_trips_enabled_against_authorized_result_set_snapshot(
         assert spec.unavailable_reason is None
         context = AgentContext(run_id=uuid.uuid4(), conversation_id=uuid.uuid4())
         assert context.allowed_result_set_ids == frozenset()
-        assert context.planning_sets == {}
+        assert context.planning_sets == ()
         result = spec.handler(
             {"result_set_id": str(uuid.uuid4())}, context
         )
         assert result.status.value == "CONFLICT"
         assert result.error is not None
-        assert result.error.code == "RESULT_SET_NOT_FOUND"
+        assert result.error.code == "UNAUTHORIZED_OBJECT"
         assert result.data is None
     finally:
         database.dispose()
