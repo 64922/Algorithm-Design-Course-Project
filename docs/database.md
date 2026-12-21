@@ -57,6 +57,11 @@ Q80～Q83、Q86 已确认。下表是领域表基线，列出必要字段和约�
 - 未新增表、列或迁移。回答版本树作为受 Pydantic `BranchLayout` 严格校验的 JSON 保存在既有 `conversation_states.focus["conversation_branches"]`（含 schema 版本、版本组活动位置、版本节点、来源动作、画布快照与后续追问引用）；消息正文/状态与反馈仍保存在既有 `messages` 表（反馈复用 `messages.feedback`），执行仍保存在 `agent_runs`。
 - 单条失败消息传统重试的写保护执行 ID 保存在 `conversation_states.focus["write_guarded_run_ids"]`（有界最近 128 项）；`load_context` 结合分支版本来源动作与写保护集合决定是否允许派发写工具。分支状态更新只扩展既有 `conversation_states.focus` 结构化 JSON，不改动七域二十张表基线；这是对既有契约的最小实现补充，待用户知悉。
 
+### 知识问答校验快照与引用（W07 #20，无迁移，待用户知悉）
+
+- 未新增表、列或迁移。知识问答消息的经后端校验引用对象保存在既有 `messages.citations`（JSON，`list[object]`，字段见 `docs/api.md` 的 W07 #20 实现补充）；无引用轮次保持 `[]`。
+- 最近一次知识问答的补全与校验快照保存在既有 `conversation_states.focus["last_knowledge_qa"]`（含 `status`、`resolution`、`validation`、`missing_fields`、`sufficiency_level`、`conflicts`、引用数量等受校验 JSON），仅用于可解释性与测试观察，不携带原文全量。该保留键为对既有 `focus` JSON 的最小实现扩展，不需数据库迁移，**待用户知悉**；如用户不同意，可仅移除该观察快照而不影响引用与安全校验。
+
 删除会话只清理其消息、状态、执行轨迹及未提交待办。已办理记录保留，解除失效会话关联；不能级联删除订单、车票及独立保存的计划。删除计划可级联删除段、区间和乘车人关联，不删除乘车人或历史订单。revision 只用于并发校验。
 
 ## 票据与事务

@@ -35,6 +35,19 @@ _ABNORMAL_CAUSE_TERMS = (
     "故障",
     "事故",
 )
+_ORDINARY_REASON_TERMS = (
+    "普通",
+    "个人原因",
+    "自己迟到",
+    "自身原因",
+    "非异常",
+    "并非晚点",
+    "不是晚点",
+    "误车",
+    "没赶上车",
+    "错过车",
+    "自行",
+)
 _PROHIBITION_TERMS = ("不办理退票", "不能退票", "不予退票", "不得退票")
 _EXCEPTION_TERMS = ("不收退票费", "退还全部票款", "退还票款", "退还未乘区间票款")
 
@@ -59,8 +72,18 @@ def assess_sufficiency(
     mentions_refund = any(term in query_text for term in _REFUND_TERMS)
     mentions_after_departure = _AFTER_DEPARTURE_PATTERN.search(query_text) is not None
     mentions_abnormal_cause = any(term in query_text for term in _ABNORMAL_CAUSE_TERMS)
+    reason_condition = conditions.get("refund_reason", "")
+    mentions_ordinary_cause = bool(
+        (reason_condition and any(term in reason_condition for term in _ORDINARY_REASON_TERMS))
+        or any(term in resolved_query for term in _ORDINARY_REASON_TERMS)
+    )
 
-    if mentions_refund and mentions_after_departure and not mentions_abnormal_cause:
+    if (
+        mentions_refund
+        and mentions_after_departure
+        and not mentions_abnormal_cause
+        and not mentions_ordinary_cause
+    ):
         prohibitions = [
             item
             for item in items

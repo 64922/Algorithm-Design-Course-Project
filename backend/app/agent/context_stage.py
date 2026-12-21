@@ -28,6 +28,9 @@ def build_context_bundle(
     semantic_result: ParseResult | None,
     knowledge_items: tuple[KnowledgeEvidence, ...],
     tool_records: ToolStateRecords | None = None,
+    *,
+    knowledge_instruction: str = "",
+    max_knowledge_items: int | None = None,
 ) -> ContextBundle:
     try:
         snapshot = repository.load_state_snapshot(
@@ -79,5 +82,11 @@ def build_context_bundle(
         ),
         trip=trip_context,
         knowledge_items=list(knowledge_items),
+        knowledge_instruction=knowledge_instruction,
+        **(
+            {"max_knowledge_items": max_knowledge_items}
+            if max_knowledge_items is not None
+            else {}
+        ),
     )
     return build_context(request)

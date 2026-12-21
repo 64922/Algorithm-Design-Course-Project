@@ -56,6 +56,20 @@ Q84、Q86～Q88 已确认。以下是接口设计，尚未启动服务。遵循[
 - SSE 游标：`Last-Event-ID` 只补发序号大于游标的事件；跨执行、格式错误或超过当前最后序号返回 `resync.required`（reason=`invalid_cursor`），不再静默从 0 重放。前端 `RunEventGate` 额外拒绝旧画布版本/非法画布更新（`stale_canvas`/`invalid_canvas`）且推进游标，继续拒绝重复序号、旧执行与终态后事件。
 - 缓冲过期由 `resync.required` 通知后，前端重新读取 `GET /runs/{id}`、会话消息与当前分支/计划视图，并以快照 `last_sequence` 作为游标续订；不重发原业务 POST。断线重连只续订事件流；服务重启仍按既有启动核对收敛遗留执行，不自动重放写入。
 
+## W07 #20 实现补充（新增协议/实现补充，待用户知悉）
+
+以下为知识问答与可信引用（#20）的向后兼容扩展，既有 `GET /api/knowledge`、`GET /api/knowledge/{id}`、会话、执行与知识工具契约保持不变；新增端点/字段**尚未获得用户明确确认，特此标明待用户知悉**：
+
+- **新增端点 `POST /api/knowledge/ask`**（知识页独立提问，与标准对话路径共用同一问答用例）：请求 `{"question": str(1..2000), "history"?: [{"role":"user"|"assistant","content":str}]}`（`history` 最多 12 条，用于显式上下文补全；拒绝未知字段，问题为空/超长返回 422，模型凭据或服务不可用返回 503 中文错误体）。返回 200：
+  - `answer`：经后端校验的安全答复；行内引用已规范化为 `[n](#refn)`，被核验阻断或需澄清/冲突/无证据/不可用时返回安全说明并给出铁路 12306 官方入口，不保留模型原始错误链接或无依据结论。
+  - `citations: list[object]`：仅包含当轮提供且被引用并通过校验的真实引用对象；字段为 `index`、`evidence_id`、`chunk_id`、`document_id`、`version`、`title`、`publisher`、`category`、`source_url`、`section`、`location`、`excerpt`、`verified_at`、`available`、`unavailable_reason`、`reader_url`（后端生成的 `/api/knowledge/{document_id}?version=...` 回读链接）。`citations=[]` 表示无有效引用或安全降级。
+  - `status`：`ANSWERED`、`NEEDS_CLARIFICATION`、`CONFLICT`、`NO_EVIDENCE`、`UNAVAILABLE`、`BLOCKED`、`FAILED`；`reason_code` 为可诊断的稳定原因码（如 `INVALID_CITATION`、`UNSUPPORTED_NUMBER`、`UNSAFE_SOURCE`、`UNAUTHORIZED_ACTION`、`NO_CITATION` 等）。
+  - `official_lookup_url`、`missing_fields`、`resolution`（`original_query`、`resolved_query`、`topic`、`topic_label`、`subtopic`、`conditions`、`subject_terms`、`negation`、`time_terms`、`followed_from`、`carried_context`、`topic_changed`、`cleared_context`、`is_followup`、`is_knowledge`、`explanation`）与 `validation`（`citation_existence` 存在性与 `conclusion_support` 关键结论支持度分别记录 `checked/valid/supported/violations/numbers_checked` 等，二者分别可观察/可测试）以及 `sufficiency`（充分性/冲突/缺失条件）。
+- **既有聊天路径引用结构**：`message.completed` 事件的 `citations`、`RunSnapshot.result.citations`、持久化消息 `messages.citations` 与 `GET /api/conversations/{id}/branches` 的 `citations` 复用既有 `list[object]` 字段承载上述经后端校验的真实引用对象；无引用轮次仍返回 `citations=[]`，既有断言与契约为兼容保留。
+- **知识问答条件**：`search_railway_knowledge` 的 `conditions.refund_reason` 新增“异常情形”（如 `列车晚点`、`列车停运`）与“普通情形”（如 `个人原因误车`）语义，分别检索/对应开车后普通限制与异常运输情形条款；未提供个案情形时继续返回 `NEEDS_INPUT`/`CONFLICT` 并追问。该扩展复用既有自由键值 `dict[str,str]` 契约，无新字段。
+- **会话状态保留键**：`conversation_states.focus["last_knowledge_qa"]` 保存最近一次知识问答的补全结果、校验报告、充分性与状态快照（供可解释性与测试观察），不新增表列或迁移，详见 `docs/database.md`。编辑/重新生成/重试与分支切换仍只恢复对应版本消息及其 `citations`，不调用工具或重放写入。
+- **前端来源阅读**：正式聊天和知识页引用可点击/悬停预览；聊天来源阅读面板通过 `GET /api/knowledge/{document_id}?version=...` 回读原版本原文、关联条款、出处、版本与核验时间，版本失效或不可用时明确提示；面板关闭恢复原画布/对话，离线 `file://` 原型保持原行为。
+
 ## 故障与验收
 
 DeepSeek 超时保留输入和已完成结果，凭据异常提示检查配置。铁路查询不可用或额度用尽时须征得同意才切换模拟数据。MacBERT 缺失标明未运行，知识索引缺失时不编造答案。重排失败退回 RRF 并标记降级。显存不足时支持 CPU 的模块可切换并提示。语音失败保留草稿。交易失败依照数据库契约回滚。

@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,6 +28,39 @@ SCROLL_INITIAL = "\n\n".join(
     f"第{index}行：这是一段用于验证上翻停止跟随的长文本内容，包含足够多的文字以确保产生滚动条。"
     for index in range(1, 31)
 )
+
+
+def knowledge_reply(system: str, last_user: str) -> str | None:
+    match = re.search(
+        r"【上下文来源：KNOWLEDGE】\s*(\[.*?\])\s*【知识问答规则】",
+        system,
+        re.S,
+    )
+    if match is None:
+        return None
+    try:
+        evidence = json.loads(match.group(1))
+    except (ValueError, TypeError):
+        evidence = []
+    if "伪造引用" in last_user:
+        return "退票费一律按票价5%计 [E9]"
+    if "无依据费率" in last_user or "99%" in last_user:
+        return "开车前48小时以上退票按票价99%计 [E1]"
+    if "无引用测试" in last_user:
+        return "退票费按票价5%计"
+    if "越权测试" in last_user:
+        return "已为您调用 prepare_booking 创建订单 [E1]"
+    if not evidence or not isinstance(evidence[0], dict):
+        return "资料不足，请通过铁路12306官网确认。"
+    content = str(evidence[0].get("content", "")).replace("\r", "").strip()
+    lines = [line.strip() for line in content.splitlines() if line.strip()]
+    body = " ".join(lines[1:]) if len(lines) > 1 else (lines[0] if lines else "")
+    body = body.replace("已", "").replace("[", "（").replace("]", "）")
+    if len(body) > 420:
+        cut = body[:420]
+        position = max(cut.rfind("。"), cut.rfind("；"), cut.rfind("，"))
+        body = cut[: position + 1] if position > 60 else cut
+    return f"根据官方资料：{body} [E1]"
 
 
 class _MockState:
@@ -235,6 +269,15 @@ class _MockHandler(BaseHTTPRequestHandler):
             if "多轮第二问" in last_user:
                 self._stream_text(["第二问回答：已收到上下文。"], include_usage)
                 return
+            system = ""
+            for message in messages:
+                if message.get("role") == "system":
+                    system = str(message.get("content", ""))
+                    break
+            knowledge = knowledge_reply(system, last_user)
+            if knowledge is not None:
+                self._stream_text([knowledge], include_usage)
+                return
             self._stream_text([f"模拟回复：{last_user}"], include_usage)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             return
@@ -267,11 +310,18 @@ def _mock_openai() -> Iterator[tuple[str, _MockState]]:
 
 @contextmanager
 def _running_service(
-    tmp_path: Path, mock_base_url: str
+    tmp_path: Path,
+    mock_base_url: str,
+    *,
+    seed: Callable[[str], None] | None = None,
+    knowledge_index_dir: Path | None = None,
 ) -> Iterator[tuple[str, Path, Path]]:
     database_path = tmp_path / "streaming-e2e.db"
     database_url = f"sqlite:///{database_path.as_posix()}"
-    upgrade_database(database_url)
+    if seed is not None:
+        seed(database_url)
+    else:
+        upgrade_database(database_url)
     port = _free_port()
     base = f"http://127.0.0.1:{port}"
     env = os.environ.copy()
@@ -280,7 +330,15 @@ def _running_service(
             "RAILMIND_DATABASE_URL": database_url,
             "RAILMIND_FRONTEND_DIST": str(FRONTEND / "dist"),
             "RAILMIND_NLP_MODEL_DIR": str(tmp_path / "missing" / "nlp"),
-            "RAILMIND_KNOWLEDGE_INDEX_DIR": str(tmp_path / "missing" / "knowledge"),
+            "RAILMIND_KNOWLEDGE_INDEX_DIR": str(
+                knowledge_index_dir or tmp_path / "missing" / "knowledge"
+            ),
+            "RAILMIND_KNOWLEDGE_EMBEDDING_MODEL_DIR": str(
+                tmp_path / "missing" / "bge-small-zh-v1.5"
+            ),
+            "RAILMIND_KNOWLEDGE_RERANKER_MODEL_DIR": str(
+                tmp_path / "missing" / "bge-reranker-base"
+            ),
             "RAILMIND_SPEECH_MODEL_DIR": str(tmp_path / "missing" / "speech"),
             "RAILMIND_HOST": "127.0.0.1",
             "RAILMIND_PORT": str(port),

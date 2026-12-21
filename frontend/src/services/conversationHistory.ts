@@ -1,6 +1,7 @@
 import {useRef,useState} from 'react'
 import {seeds,type Entry,type HistoryStatus} from '../History'
 import type {Turn} from './demo'
+import {parseCitationsSafe} from './citations'
 import {
   getConversationBranches,
   restoreTurnsFromBranchView,
@@ -45,12 +46,14 @@ export function restoreTurnsFromMessages(messages:ConversationMessage[]):Turn[]{
       const previous=turns.at(-1)
       const status=message.status==='CANCELLED'?{stopped:true}:
         message.status==='FAILED'?{error:{title:'上次回复未完成',message:'上次生成因超时或服务异常中断，可重试。'}}:{}
+      const citations=parseCitationsSafe(message.citations)
       if(previous){
         previous.a=message.content
         previous.pendingReply=false
+        if(citations.length)previous.citations=citations
         Object.assign(previous,status)
       }else{
-        turns.push({q:'',a:message.content,steps:[],...status})
+        turns.push({q:'',a:message.content,steps:[],...(citations.length?{citations}:{}),...status})
       }
     }
   }

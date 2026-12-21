@@ -13,6 +13,12 @@ from dataclasses import dataclass
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.agent.knowledge_stage import (
+    build_knowledge_qa_context,
+    qa_knowledge_items,
+    resolution_for_turn,
+    sanitize_knowledge_outcomes,
+)
 from app.agent.primitives import parse_uuid
 from app.agent.repository import RunContext
 from app.agent.state import RunGone
@@ -29,6 +35,7 @@ from app.conversation.display_refs import DisplayCollection
 from app.conversation.state_models import PendingOperation
 from app.database.session import Database
 from app.nlp.schemas import ParseResult
+from app.rag.qa_contracts import KnowledgeQaContext, KnowledgeQueryResolution
 from app.rag.tool_schemas import SearchRailwayKnowledgeOutput
 
 logger = logging.getLogger("railmind")
@@ -40,6 +47,7 @@ class ToolStageOutcome:
     context_text: str = ""
     cancelled: bool = False
     knowledge_items: tuple[KnowledgeEvidence, ...] = ()
+    knowledge_qa: KnowledgeQaContext | None = None
     display_collections: tuple[DisplayCollection, ...] = ()
     pending_operations: tuple[PendingOperation, ...] = ()
 
@@ -126,6 +134,7 @@ def build_agent_context(
     binding: ConversationBinding,
     *,
     allow_write_tools: bool = True,
+    knowledge_resolution: KnowledgeQueryResolution | None = None,
 ) -> AgentContext:
     allowed: dict[str, set[uuid.UUID]] = {
         "trip": set(),
@@ -177,6 +186,7 @@ def build_agent_context(
         allowed_passenger_ids=frozenset(allowed["passenger"]),
         trip_revisions=trip_revisions,
         allow_write_tools=allow_write_tools,
+        knowledge_resolution=knowledge_resolution,
     )
 
 
@@ -200,11 +210,17 @@ async def execute_tool_stage(
             context.conversation_id,
             fallback_revision=context.state_revision,
         )
+        knowledge_resolution = (
+            resolution_for_turn(parse_result, context)
+            if isinstance(parse_result, ParseResult)
+            else None
+        )
         agent_context = build_agent_context(
             run_id,
             context.conversation_id,
             binding,
             allow_write_tools=context.allow_write_tools,
+            knowledge_resolution=knowledge_resolution,
         )
         resolved_planner: TaskPlanner = planner or DeterministicToolPlanner()
         planned = resolved_planner.plan(parse_result, binding, registry, agent_context)
@@ -264,9 +280,17 @@ async def execute_tool_stage(
         return ToolStageOutcome()
     intents = [item.value for item in parse_result.business_intents]
     records = build_tool_state_records(outcome.outcomes)
+    qa_context = build_knowledge_qa_context(outcome.outcomes, knowledge_resolution)
+    knowledge_items = (
+        qa_knowledge_items(qa_context, intents=intents)
+        if qa_context is not None
+        else extract_knowledge_evidence(outcome.outcomes, intents=intents)
+    )
+    sanitized_outcomes = sanitize_knowledge_outcomes(outcome.outcomes, qa_context)
     return ToolStageOutcome(
-        context_text=build_tool_context_text(outcome.outcomes, registry),
-        knowledge_items=extract_knowledge_evidence(outcome.outcomes, intents=intents),
+        context_text=build_tool_context_text(sanitized_outcomes, registry),
+        knowledge_items=knowledge_items,
+        knowledge_qa=qa_context,
         display_collections=records.display_collections,
         pending_operations=records.pending_operations,
     )

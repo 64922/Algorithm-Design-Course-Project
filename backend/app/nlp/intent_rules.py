@@ -20,6 +20,26 @@ _POLICY_RE = re.compile(
     r".{0,4}(?:规定|规则|政策)|(?:规定|政策|规则)|能带|可以带|能不能带|可不可以带|"
     r"带.{1,8}吗|怎么收费|退票费怎么算|铁路.{0,2}(?:规定|政策)"
 )
+_POLICY_DOMAIN_RE = re.compile(
+    r"退票|退款|改签|学生优惠票|学生票|学生优惠|毕业生|新生|儿童票|优惠票|"
+    r"行李|携带品|随身携带|香烟|白酒|宠物|动物|自行车|折叠车|充电宝|电池|"
+    r"安检|违禁|禁带|误车|迟到|开车后|开车前|晚点|停运|运行中断|进站|出站|"
+    r"检票|报销|发票|车票的种类|车票种类|联程车票|通票|变更到站|优惠区间|"
+    r"资质核验|改签费|退票费|退吗|退呢"
+)
+_POLICY_ASK_RE = re.compile(
+    r"怎么收|怎么算|如何|哪些|什么|多少比例|比例|怎么|吗|呢|？|\?|还能|是否|"
+    r"规定|规则|政策|条件|标准|期限|最晚|提前|能.{0,6}吗|可以.{0,6}吗|"
+    r"要手续费|收费吗|免费吗|怎么办理|如何办理"
+)
+_TRANSACTION_COMMAND_RE = re.compile(
+    r"申请退票|申请改签|办理退票|办理改签|帮我退|帮我改|我要退|我要改|"
+    r"确认退票|确认改签|退掉|把.{0,8}退|提交退票|提交改签"
+)
+_TICKET_TARGET_RE = re.compile(
+    r"小王|小李|小张|小陈|本人|我的|订单|票号|这张|那张|返程票|去程票|已购|"
+    r"如果|要是|假设|退了|改签了"
+)
 _ESTIMATE_RE = re.compile(
     r"试算|扣多少|要扣多少|退票费|手续费|要多少钱|如果退|退了.*(?:多少|钱)|"
     r"只退.*(?:钱|多少)|估算.*费用|算一下.*(?:退|改)|改签.*多少钱|退票.*多少钱"
@@ -135,14 +155,26 @@ def detect_intents(text: str) -> tuple[list[BusinessIntent], RuleConfidence, boo
         BusinessIntent.MODIFY_TRIP in intents and not re.search(r"规划|制定|安排", text)
     ):
         intents.append(BusinessIntent.PLAN_TRIP)
-    if _POLICY_RE.search(text):
+    policy_question = bool(
+        _POLICY_RE.search(text)
+        or (
+            _POLICY_DOMAIN_RE.search(text)
+            and _POLICY_ASK_RE.search(text)
+            and not _TRANSACTION_COMMAND_RE.search(text)
+        )
+    )
+    if policy_question:
         intents.append(BusinessIntent.QUERY_POLICY)
     estimate = bool(_ESTIMATE_RE.search(text))
-    if estimate:
+    if estimate and not (policy_question and not _TICKET_TARGET_RE.search(text)):
         intents.append(BusinessIntent.ESTIMATE_FEE)
-    elif _REFUND_RE.search(text) and not re.search(r"规定|政策|规则", text):
+    elif not policy_question and _REFUND_RE.search(text) and not re.search(
+        r"规定|政策|规则", text
+    ):
         intents.append(BusinessIntent.REFUND_TICKET)
-    elif _CHANGE_RE.search(text) and not re.search(r"规定|政策|规则", text):
+    elif not policy_question and _CHANGE_RE.search(text) and not re.search(
+        r"规定|政策|规则", text
+    ):
         intents.append(BusinessIntent.CHANGE_TICKET)
     if _BOOK_RE.search(text):
         intents.append(BusinessIntent.BOOK_TICKET)

@@ -1,5 +1,6 @@
 // 正式入口的铁路知识 REST 服务适配：集中转换 snake_case 字段与错误。
 import {ApiError, type FetchLike} from './conversations'
+import {toCitation, type KnowledgeCitation} from './citations'
 
 export type KnowledgeCategory = {
   name: string
@@ -54,6 +55,88 @@ export type KnowledgeList = {
   categories: KnowledgeCategory[]
   total: number
 }
+
+export type KnowledgeAskStatus =
+  | 'ANSWERED'
+  | 'NEEDS_CLARIFICATION'
+  | 'CONFLICT'
+  | 'NO_EVIDENCE'
+  | 'UNAVAILABLE'
+  | 'BLOCKED'
+  | 'FAILED'
+
+export type KnowledgeResolution = {
+  originalQuery: string
+  resolvedQuery: string
+  topic: string | null
+  topicLabel: string | null
+  subtopic: string | null
+  conditions: Record<string, string>
+  subjectTerms: string[]
+  negation: string[]
+  timeTerms: string[]
+  followedFrom: string | null
+  carriedContext: string[]
+  topicChanged: boolean
+  clearedContext: string[]
+  isFollowup: boolean
+  isKnowledge: boolean
+  explanation: string[]
+}
+
+export type KnowledgeValidation = {
+  citationExistence: {
+    checked: boolean
+    valid: boolean
+    referencedIds: string[]
+    invalidIds: string[]
+    providedIds: string[]
+  }
+  conclusionSupport: {
+    checked: boolean
+    supported: boolean
+    violations: Array<{code: string; detail: string}>
+    numbersChecked: string[]
+  }
+  blockedReasons: string[]
+}
+
+export type KnowledgeSufficiency = {
+  level: string
+  sufficient: boolean
+  requiresClarification: boolean
+  missingFields: string[]
+  reasons: string[]
+  conflicts: Array<{chunkIds: string[]; reason: string}>
+  officialLookupUrl: string
+}
+
+export type KnowledgeAskResult = {
+  answer: string
+  citations: KnowledgeCitation[]
+  status: KnowledgeAskStatus
+  reasonCode: string | null
+  officialLookupUrl: string
+  resolution: KnowledgeResolution
+  validation: KnowledgeValidation
+  sufficiency: KnowledgeSufficiency | null
+  missingFields: string[]
+}
+
+export type KnowledgeHistoryTurn = {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+const ASK_STATUSES: ReadonlySet<string> = new Set([
+  'ANSWERED',
+  'NEEDS_CLARIFICATION',
+  'CONFLICT',
+  'NO_EVIDENCE',
+  'UNAVAILABLE',
+  'BLOCKED',
+  'FAILED',
+])
 
 type JsonObject = Record<string, unknown>
 
@@ -183,6 +266,133 @@ export function toKnowledgeDetail(value: unknown): KnowledgeDetail {
   }
 }
 
+function asStringRecord(value: unknown, label: string): Record<string, string> {
+  const raw = asObject(value)
+  const result: Record<string, string> = {}
+  for (const [key, item] of Object.entries(raw)) {
+    result[key] = asString(item, `${label}.${key}`)
+  }
+  return result
+}
+
+function asStringArrayValue(value: unknown, label: string): string[] {
+  if (!Array.isArray(value)) {
+    throw new ApiError(`服务返回字段 ${label} 格式不正确`, 0, 'INVALID_RESPONSE', true)
+  }
+  return value.map((item, index) => asString(item, `${label}[${index}]`))
+}
+
+function asBooleanValue(value: unknown, label: string): boolean {
+  return asBoolean(value, label)
+}
+
+export function toKnowledgeResolution(value: unknown): KnowledgeResolution {
+  const raw = asObject(value)
+  const topic = asNullableString(raw.topic, 'topic')
+  const topicLabel = asNullableString(raw.topic_label, 'topic_label')
+  const subtopic = asNullableString(raw.subtopic, 'subtopic')
+  const followedFrom = asNullableString(raw.followed_from, 'followed_from')
+  return {
+    originalQuery: asString(raw.original_query, 'original_query'),
+    resolvedQuery: asString(raw.resolved_query, 'resolved_query'),
+    topic,
+    topicLabel,
+    subtopic,
+    conditions: asStringRecord(raw.conditions, 'conditions'),
+    subjectTerms: asStringArrayValue(raw.subject_terms, 'subject_terms'),
+    negation: asStringArrayValue(raw.negation, 'negation'),
+    timeTerms: asStringArrayValue(raw.time_terms, 'time_terms'),
+    followedFrom,
+    carriedContext: asStringArrayValue(raw.carried_context, 'carried_context'),
+    topicChanged: asBooleanValue(raw.topic_changed, 'topic_changed'),
+    clearedContext: asStringArrayValue(raw.cleared_context, 'cleared_context'),
+    isFollowup: asBooleanValue(raw.is_followup, 'is_followup'),
+    isKnowledge: asBooleanValue(raw.is_knowledge, 'is_knowledge'),
+    explanation: asStringArrayValue(raw.explanation, 'explanation'),
+  }
+}
+
+export function toKnowledgeValidation(value: unknown): KnowledgeValidation {
+  const raw = asObject(value)
+  const existenceRaw = asObject(raw.citation_existence)
+  const supportRaw = asObject(raw.conclusion_support)
+  if (!Array.isArray(supportRaw.violations)) {
+    throw new ApiError('服务返回字段 conclusion_support.violations 格式不正确', 0, 'INVALID_RESPONSE', true)
+  }
+  const violations = supportRaw.violations.map(item => {
+    const rawViolation = asObject(item)
+    return {
+      code: asString(rawViolation.code, 'violations.code'),
+      detail: asString(rawViolation.detail, 'violations.detail'),
+    }
+  })
+  return {
+    citationExistence: {
+      checked: asBooleanValue(existenceRaw.checked, 'citation_existence.checked'),
+      valid: asBooleanValue(existenceRaw.valid, 'citation_existence.valid'),
+      referencedIds: asStringArrayValue(existenceRaw.referenced_ids, 'citation_existence.referenced_ids'),
+      invalidIds: asStringArrayValue(existenceRaw.invalid_ids, 'citation_existence.invalid_ids'),
+      providedIds: asStringArrayValue(existenceRaw.provided_ids, 'citation_existence.provided_ids'),
+    },
+    conclusionSupport: {
+      checked: asBooleanValue(supportRaw.checked, 'conclusion_support.checked'),
+      supported: asBooleanValue(supportRaw.supported, 'conclusion_support.supported'),
+      violations,
+      numbersChecked: asStringArrayValue(supportRaw.numbers_checked, 'conclusion_support.numbers_checked'),
+    },
+    blockedReasons: asStringArrayValue(raw.blocked_reasons, 'blocked_reasons'),
+  }
+}
+
+export function toKnowledgeSufficiency(value: unknown): KnowledgeSufficiency | null {
+  if (value === null || value === undefined) return null
+  const raw = asObject(value)
+  if (!Array.isArray(raw.conflicts)) {
+    throw new ApiError('服务返回字段 sufficiency.conflicts 格式不正确', 0, 'INVALID_RESPONSE', true)
+  }
+  const conflicts = raw.conflicts.map(item => {
+    const rawConflict = asObject(item)
+    return {
+      chunkIds: asStringArrayValue(rawConflict.chunk_ids, 'conflicts.chunk_ids'),
+      reason: asString(rawConflict.reason, 'conflicts.reason'),
+    }
+  })
+  return {
+    level: asString(raw.level, 'sufficiency.level'),
+    sufficient: asBooleanValue(raw.sufficient, 'sufficiency.sufficient'),
+    requiresClarification: asBooleanValue(
+      raw.requires_clarification,
+      'sufficiency.requires_clarification',
+    ),
+    missingFields: asStringArrayValue(raw.missing_fields, 'sufficiency.missing_fields'),
+    reasons: asStringArrayValue(raw.reasons, 'sufficiency.reasons'),
+    conflicts,
+    officialLookupUrl: asString(raw.official_lookup_url, 'sufficiency.official_lookup_url'),
+  }
+}
+
+export function toKnowledgeAskResult(value: unknown): KnowledgeAskResult {
+  const raw = asObject(value)
+  if (!Array.isArray(raw.citations)) {
+    throw new ApiError('服务返回字段 citations 格式不正确', 0, 'INVALID_RESPONSE', true)
+  }
+  const status = asString(raw.status, 'status')
+  if (!ASK_STATUSES.has(status)) {
+    throw new ApiError('服务返回字段 status 格式不正确', 0, 'INVALID_RESPONSE', true)
+  }
+  return {
+    answer: asString(raw.answer, 'answer'),
+    citations: raw.citations.map(toCitation),
+    status: status as KnowledgeAskStatus,
+    reasonCode: asNullableString(raw.reason_code, 'reason_code'),
+    officialLookupUrl: asString(raw.official_lookup_url, 'official_lookup_url'),
+    resolution: toKnowledgeResolution(raw.resolution),
+    validation: toKnowledgeValidation(raw.validation),
+    sufficiency: toKnowledgeSufficiency(raw.sufficiency),
+    missingFields: asStringArrayValue(raw.missing_fields, 'missing_fields'),
+  }
+}
+
 function parseJson(text: string): unknown {
   if (!text) return undefined
   try {
@@ -254,4 +464,27 @@ export async function getKnowledge(
   const query = version ? `?version=${encodeURIComponent(version)}` : ''
   const data = await request(`/knowledge/${encodeURIComponent(id)}${query}`, fetchImpl)
   return toKnowledgeDetail(data)
+}
+
+export async function askKnowledge(
+  input: {question: string; history?: KnowledgeHistoryTurn[]},
+  fetchImpl?: FetchLike,
+): Promise<KnowledgeAskResult> {
+  const fetcher: FetchLike = fetchImpl ?? ((url, init) => fetch(url, init))
+  const body: Record<string, unknown> = {question: input.question}
+  if (input.history !== undefined) body.history = input.history
+  let response: Response
+  try {
+    response = await fetcher('/api/knowledge/ask', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    throw new ApiError('无法连接本地服务，请确认 RailMind 服务已启动', 0, 'NETWORK_ERROR', true)
+  }
+  const data = parseJson(await response.text())
+  if (!response.ok) throw responseError(response, data)
+  return toKnowledgeAskResult(data)
 }

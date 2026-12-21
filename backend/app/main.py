@@ -52,9 +52,10 @@ def create_app(
     resolved_tools = tool_registry or ToolRegistry.create_default(
         resolved_database, settings=resolved_settings
     )
+    resolved_chat_model = chat_model or DeepSeekChatModel(resolved_settings)
     run_manager = RunManager(
         resolved_database,
-        chat_model or DeepSeekChatModel(resolved_settings),
+        resolved_chat_model,
         semantic_service=resolved_semantic,
         tool_registry=resolved_tools,
         tool_planner=tool_planner,
@@ -87,6 +88,7 @@ def create_app(
     app.state.semantic_service = resolved_semantic
     app.state.speech_service = resolved_speech
     app.state.tool_registry = resolved_tools
+    app.state.chat_model = resolved_chat_model
 
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next):  # type: ignore[no-untyped-def]

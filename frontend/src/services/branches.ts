@@ -1,5 +1,6 @@
 // 回答版本与分支视图服务适配：只承载视图恢复、版本元数据与反馈持久化。
 import type {Turn} from './demo'
+import {parseCitationsSafe, type KnowledgeCitation} from './citations'
 import {
   ApiError,
   requestApi,
@@ -23,7 +24,7 @@ export type BranchTurnView = {
   assistantStatus: string | null
   runStatus: string | null
   errorCode: string | null
-  citations: unknown[]
+  citations: KnowledgeCitation[]
   feedback: string | null
   canvas: Record<string, unknown> | null
 }
@@ -95,7 +96,7 @@ function toBranchItem(value: unknown): BranchTurnView {
     assistantStatus: asNullableString(raw.assistant_status, 'assistant_status'),
     runStatus: asNullableString(raw.run_status, 'run_status'),
     errorCode: asNullableString(raw.error_code, 'error_code'),
-    citations: raw.citations,
+    citations: parseCitationsSafe(raw.citations),
     feedback: asNullableString(raw.feedback, 'feedback'),
     canvas,
   }
@@ -256,6 +257,9 @@ export function restoreTurnsFromBranchView(view: BranchView): Turn[] {
     else if (item.feedback === 'DOWN') turn.vote = -1
     if (item.canvas) {
       turn.canvas = item.canvas as unknown as NonNullable<Turn['canvas']>
+    }
+    if (item.citations.length) {
+      turn.citations = item.citations
     }
     if (item.versionCount > 1) {
       turn.versions = Array.from({length: item.versionCount}, () => undefined)

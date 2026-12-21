@@ -52,6 +52,23 @@
 .ref [role=tooltip]{display:none;position:absolute;bottom:26px;right:-8px;width:225px;line-height:1.7;text-align:left;background:#152c4d;color:white;border-radius:10px;padding:12px 15px;z-index:2;font-weight:400}
 .ref:hover [role=tooltip],.ref:focus-visible [role=tooltip]{display:block}
 .ref b{display:block;color:#bbd8ff;margin-bottom:4px}
+.ref [role=tooltip] span{display:block;margin-bottom:4px;color:#bbd8ff;font-size:12px}
+.reader .citationNav{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.reader .citationNav button{border:1px solid var(--line);border-radius:8px;background:#f5f8fd;color:#43546e;font-size:12px;padding:4px 10px;text-align:left}
+.reader .citationNav button[aria-pressed=true]{background:#edf4ff;border-color:#c3d9ff;color:var(--blue)}
+.reader .readerNotice{margin:12px 0;padding:12px 14px;border-radius:10px;background:#fff6e8;color:#8a4b00;line-height:1.7}
+.reader .readerNotice p{margin:0 0 8px}
+.reader .readerNotice button{color:var(--blue);padding:0 10px;background:var(--soft);font-size:13px}
+.reader .readerChunks{margin:12px 0}
+.reader .readerChunk{padding:10px 0;border-top:1px dashed var(--line)}
+.reader .readerChunk.current{background:#f3f8ff;border-radius:10px;padding:10px 12px}
+.reader .readerChunk h3{display:block;margin:0 0 6px;font-size:14px;color:#152c4d}
+.reader .readerChunk h3 small{display:inline;margin-left:8px;color:var(--muted);font-weight:400}
+.reader .readerChunkContent{margin:0;white-space:pre-line;color:#334866;font-size:14px;line-height:1.8}
+.reader .readerRelated{margin:6px 0 0;font-size:12px;color:var(--muted)}
+.reader .sxVersions{margin:8px 0 12px}
+.reader .sxVersions button{border:1px solid var(--line);border-radius:8px;background:#f5f8fd;color:#43546e;font-size:12px;padding:4px 10px}
+.reader .sxVersions button[aria-pressed=true]{background:#edf4ff;border-color:#c3d9ff;color:var(--blue)}
 .thread .source{color:var(--blue);gap:6px}
 .thread .pendingReply{margin:0;color:var(--muted);font-size:13px}
 .reader{width:min(41%,500px);background:white;margin:10px 18px 0 0;border:1px solid var(--line);border-radius:12px;padding:23px 28px;overflow:auto;animation:appear .24s}

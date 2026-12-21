@@ -1,5 +1,6 @@
 // 正式对话流控制：真实事件驱动 Turn 状态、停止、重同步与失败诊断。
 import type {VersionAction, VersionSubmission} from './branches'
+import {parseCitationsSafe, type KnowledgeCitation} from './citations'
 import {
   ApiError,
   type ConversationMessage,
@@ -36,6 +37,7 @@ export type ActiveRun = {
   lastEventId?: string
   needsReconcile: boolean
   assistantMessageId?: string
+  citations?: KnowledgeCitation[]
   startedAt: number
   source: MessageSource
   canvas?: Record<string, unknown> | null
@@ -130,7 +132,17 @@ async function reconcilePersistedText(
     const message = messages.find(item => item.id === assistantId)
     if (!message || deps.activeKey() !== run.entryKey) return
     run.text = message.content
-    updateTurnAt(run, turn => ({...turn, a: message.content}), deps)
+    const citations = parseCitationsSafe(message.citations)
+    if (citations.length) run.citations = citations
+    updateTurnAt(
+      run,
+      turn => ({
+        ...turn,
+        a: message.content,
+        ...(citations.length ? {citations} : {}),
+      }),
+      deps,
+    )
   } catch {
     // 快照重同步时保留已流式展示的文本。
   }
@@ -153,6 +165,7 @@ export function finalizeRunTurn(
       a: turn.a || run.text,
       pendingReply: false,
       assistantMessageId: run.assistantMessageId ?? turn.assistantMessageId,
+      ...(run.citations?.length ? {citations: run.citations} : {}),
       stopped: kind === 'cancelled' ? true : undefined,
       error: kind === 'failed' ? error : undefined,
       finished: kind === 'completed' ? turn.steps.length : 0,
@@ -229,12 +242,15 @@ export function handleRunEvent(run: ActiveRun, event: RunEvent, deps: FormalRunD
   }
   if (event.type === 'message.completed') {
     if (messageId) run.assistantMessageId = messageId
+    const citations = parseCitationsSafe(payload.citations)
+    if (citations.length) run.citations = citations
     updateTurnAt(
       run,
       turn => ({
         ...turn,
         pendingReply: false,
         assistantMessageId: messageId || turn.assistantMessageId,
+        ...(citations.length ? {citations} : {}),
       }),
       deps,
     )
@@ -344,7 +360,17 @@ export async function followFormalRun(run: ActiveRun, deps: FormalRunDeps): Prom
         const message = persisted.find(item => item.id === snapshot.assistantMessageId)
         if (message) {
           run.text = message.content
-          updateTurnAt(run, turn => ({...turn, a: message.content}), deps)
+          const citations = parseCitationsSafe(message.citations)
+          if (citations.length) run.citations = citations
+          updateTurnAt(
+            run,
+            turn => ({
+              ...turn,
+              a: message.content,
+              ...(citations.length ? {citations} : {}),
+            }),
+            deps,
+          )
         }
       }
       if (deps.refreshPlan) {

@@ -18,6 +18,8 @@ from app.agent.tool_registry import AgentContext, ToolRegistry
 from app.agent.tool_schemas import SearchKnowledgeInput, SearchTrainsInput
 from app.core.time import SHANGHAI_TZ
 from app.nlp.schemas import ParseResult
+from app.rag.qa_contracts import KnowledgeQueryResolution
+from app.rag.qa_resolution import resolve_knowledge_query
 
 _TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
@@ -257,17 +259,24 @@ class DeterministicToolPlanner:
                 if task is not None:
                     tasks.append(task)
 
-        if (
-            "QUERY_POLICY" in intents
-            and registry.is_available("search_railway_knowledge")
-        ):
-            conditions: dict[str, str] = {}
+        resolution: KnowledgeQueryResolution | None = context.knowledge_resolution
+        if resolution is None:
             topic = fields.get("policy_topic")
-            if isinstance(topic, str) and topic:
-                conditions["policy_topic"] = topic
+            resolution = resolve_knowledge_query(
+                parse_result.raw_text,
+                explicit_intents=sorted(intents),
+                policy_topic=topic if isinstance(topic, str) else None,
+            )
+        knowledge_requested = "QUERY_POLICY" in intents or resolution.is_knowledge
+        if knowledge_requested and registry.is_available("search_railway_knowledge"):
+            conditions: dict[str, str] = dict(resolution.conditions)
+            if not conditions:
+                topic = fields.get("policy_topic")
+                if isinstance(topic, str) and topic:
+                    conditions["policy_topic"] = topic
             params: dict[str, object] = {
-                "original_query": parse_result.raw_text,
-                "resolved_query": parse_result.raw_text,
+                "original_query": resolution.original_query,
+                "resolved_query": resolution.resolved_query,
             }
             if conditions:
                 params["conditions"] = conditions

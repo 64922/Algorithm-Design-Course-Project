@@ -233,6 +233,7 @@ def _save_semantic_focus(
     summary_update: str | None = None,
     tool_records: ToolStateRecords | None = None,
     summary_cursor: int | None = None,
+    knowledge_snapshot: dict[str, object] | None = None,
 ) -> None:
     row = session.scalar(
         select(ConversationState).where(ConversationState.conversation_id == conversation_id)
@@ -279,6 +280,8 @@ def _save_semantic_focus(
             )
             focus_raw["session_memory"] = updated_session.model_dump(mode="json")
     focus_raw["last_semantic_parse"] = semantic_snapshot
+    if knowledge_snapshot is not None:
+        focus_raw["last_knowledge_qa"] = knowledge_snapshot
     update_conversation_state(
         session,
         conversation_id,
@@ -302,6 +305,7 @@ def persist_assistant_message(
     summary_update: str | None = None,
     tool_records: ToolStateRecords | None = None,
     summary_cursor: int | None = None,
+    knowledge_snapshot: dict[str, object] | None = None,
 ) -> uuid.UUID | None:
     if not content.strip():
         return None
@@ -331,6 +335,7 @@ def persist_assistant_message(
                     summary_update=summary_update,
                     tool_records=tool_records,
                     summary_cursor=summary_cursor,
+                    knowledge_snapshot=knowledge_snapshot,
                 )
             return existing.id
         message = Message(
@@ -359,6 +364,7 @@ def persist_assistant_message(
                 summary_update=summary_update,
                 tool_records=tool_records,
                 summary_cursor=summary_cursor,
+                knowledge_snapshot=knowledge_snapshot,
             )
         return message.id
 
