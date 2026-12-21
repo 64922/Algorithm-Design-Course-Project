@@ -12,6 +12,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.agent.comparison_tool_schemas import (
+    CompareTripsData,
+    CompareTripsInput,
+    CompareTripsOutput,
+)
 from app.agent.recommend_tool_schemas import (
     RecommendTripsData,
     RecommendTripsInput,
@@ -90,31 +95,6 @@ class ModifyTripData(BaseModel):
 
 
 class ModifyTripOutput(ToolResult[ModifyTripData]):
-    pass
-
-
-class CompareTripsInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    result_set_id: uuid.UUID
-    option_ids: list[uuid.UUID] = Field(min_length=2)
-
-    @field_validator("option_ids")
-    @classmethod
-    def _unique_option_ids(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
-        return _unique_ids(value)
-
-
-class CompareTripsData(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    result_set_id: uuid.UUID
-    option_ids: list[uuid.UUID]
-    price_differences_fen: list[int | None] = Field(default_factory=list)
-    duration_differences_minutes: list[int | None] = Field(default_factory=list)
-
-
-class CompareTripsOutput(ToolResult[CompareTripsData]):
     pass
 
 

@@ -21,6 +21,22 @@ export type {
   CanvasStation,
   CanvasStop,
 } from './canvasProtocol'
+export type {
+  CanvasComparison,
+  ComparisonCondition,
+  ComparisonDimension,
+  ComparisonLeg,
+  ComparisonOption,
+  ComparisonProfile,
+  ComparisonReason,
+  ComparisonRelaxation,
+  ComparisonScoreBreakdown,
+  ComparisonSegment,
+  ComparisonStation,
+  ComparisonStatus,
+  ComparisonSuggestion,
+  RecommendationTag,
+} from './comparisonProtocol'
 export {
   CanvasRevisionGate,
   formatYuan,

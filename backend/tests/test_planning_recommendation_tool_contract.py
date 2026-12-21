@@ -69,7 +69,7 @@ def test_recommend_trips_contract_is_strict_and_deduplicates_max_three() -> None
         )
 
 
-def test_recommend_trips_stays_unavailable_until_result_set_binding_is_confirmed(
+def test_recommend_trips_enabled_against_authorized_result_set_snapshot(
     settings: Settings,
 ) -> None:
     upgrade_database(settings.database_url)
@@ -80,11 +80,18 @@ def test_recommend_trips_stays_unavailable_until_result_set_binding_is_confirmed
         assert spec is not None
         assert spec.input_model is RecommendTripsInput
         assert spec.output_model is RecommendTripsOutput
-        assert spec.available is False
-        assert spec.handler is None
-        assert spec.unavailable_reason
-        # 未交付前不得伪造成功；服务端上下文也没有被偷换成可绕过授权的状态。
+        assert spec.available is True
+        assert spec.handler is not None
+        assert spec.unavailable_reason is None
         context = AgentContext(run_id=uuid.uuid4(), conversation_id=uuid.uuid4())
-        assert not hasattr(context, "result_set_ids")
+        assert context.allowed_result_set_ids == frozenset()
+        assert context.planning_sets == {}
+        result = spec.handler(
+            {"result_set_id": str(uuid.uuid4())}, context
+        )
+        assert result.status.value == "CONFLICT"
+        assert result.error is not None
+        assert result.error.code == "RESULT_SET_NOT_FOUND"
+        assert result.data is None
     finally:
         database.dispose()

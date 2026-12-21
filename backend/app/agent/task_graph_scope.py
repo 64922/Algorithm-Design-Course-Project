@@ -23,6 +23,8 @@ _OBJECT_KEYS: dict[str, str] = {
 _OBJECT_LIST_KEYS: dict[str, str] = {
     "ticket_ids": "ticket",
     "passenger_ids": "passenger",
+    "option_ids": "option",
+    "segment_option_ids": "option",
 }
 _KIND_HINTS: dict[str, str] = {
     "plan": "trip",

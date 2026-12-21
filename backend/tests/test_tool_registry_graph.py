@@ -113,6 +113,8 @@ def test_registry_marks_only_delivered_capabilities_available_and_never_fakes_su
             "plan_trip",
             "modify_trip",
             "get_trip",
+            "compare_trips",
+            "recommend_trips",
         ):
             spec = registry.spec(name)
             assert spec is not None
@@ -121,8 +123,6 @@ def test_registry_marks_only_delivered_capabilities_available_and_never_fakes_su
             assert spec.unavailable_reason is None
 
         for name in (
-            "compare_trips",
-            "recommend_trips",
             "list_trips",
             "save_trip",
             "rename_trip",

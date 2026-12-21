@@ -36,6 +36,7 @@ KNOWN_CHANGE_FIELDS: tuple[str, ...] = (
     "segments",
     "stay_extension",
     "stay_extensions",
+    "selection",
 )
 
 
@@ -163,6 +164,25 @@ class StayExtension(BaseModel):
         return _require_strict_int(value, "extra_days")
 
 
+class SelectionChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    result_set_id: uuid.UUID
+    option_id: uuid.UUID | None = None
+    segment_option_ids: list[uuid.UUID] | None = None
+
+    @model_validator(mode="after")
+    def _validate_target(self) -> SelectionChange:
+        has_option = self.option_id is not None
+        has_segments = self.segment_option_ids is not None
+        if has_option == has_segments:
+            raise ValueError("option_id 与 segment_option_ids 必须且只能提供一个")
+        if self.segment_option_ids is not None:
+            if not 1 <= len(self.segment_option_ids) <= 4:
+                raise ValueError("segment_option_ids 必须包含 1～4 项")
+        return self
+
+
 class PlanChanges(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -175,6 +195,7 @@ class PlanChanges(BaseModel):
     segments: list[SegmentChange] | None = None
     stay_extension: StayExtension | None = None
     stay_extensions: list[StayExtension] | None = None
+    selection: SelectionChange | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -260,9 +281,14 @@ class PlanChanges(BaseModel):
         if self.passenger_count is not None and self.passenger_ids is not None:
             raise ValueError("passenger_count 与 passenger_ids 不能同时提供")
         for field_name in ("title", "passenger_count", "passenger_ids", "seat_type",
-                           "dates", "segments", "stay_extension", "stay_extensions"):
+                           "dates", "segments", "stay_extension", "stay_extensions",
+                           "selection"):
             if field_name in self.model_fields_set and getattr(self, field_name) is None:
                 raise ValueError(f"{field_name} 不能为 null")
+        if "selection" in self.model_fields_set and self.selection is not None:
+            others = self.model_fields_set - {"selection"}
+            if others:
+                raise ValueError("selection 不能与其他修改同时提供")
         return self
 
     def stay_changes(self) -> list[StayExtension]:
@@ -300,6 +326,7 @@ __all__ = [
     "KNOWN_CHANGE_FIELDS",
     "PlanChanges",
     "SegmentChange",
+    "SelectionChange",
     "StayExtension",
     "parse_plan_changes",
 ]
