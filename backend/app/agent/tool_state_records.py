@@ -55,6 +55,8 @@ class ToolStateRecords:
     canvas: CanvasData | None = None
     focus_updates: dict[str, Any] = field(default_factory=dict)
     planning_sets: tuple[PlanningResultSet, ...] = ()
+    pending_operation_update: PendingOperation | None = None
+    order_refs: tuple[dict[str, Any], ...] = ()
 
 
 def _aware_utc(value: datetime) -> datetime:
@@ -293,9 +295,18 @@ def _pending_operation(outcome: TaskExecutionOutcome) -> PendingOperation | None
         quote={
             "quote_type": quote.quote_type,
             "fee_fen": quote.fee_fen,
+            "total_amount_fen": quote.total_amount_fen,
             "difference_fen": quote.difference_fen,
             "status": quote.status,
+            "plan_id": str(quote.plan_id) if quote.plan_id is not None else None,
+            "revision": quote.revision,
+            "option_id": str(quote.option_id) if quote.option_id is not None else None,
+            "ticket_count": len(quote.tickets),
+            "passenger_count": len(quote.passengers),
+            "sources": [source.value for source in quote.sources],
+            "impact_summary": quote.impact.summary if quote.impact is not None else None,
         },
+        expected_revision=quote.revision,
         expires_at=expires_at,
         confirmed=False,
     )
@@ -411,6 +422,10 @@ def apply_tool_records(
             update={"confirmed": False}
         )
         working = working.model_copy(update={"pending_operation": pending})
+    if records.pending_operation_update is not None:
+        working = working.model_copy(
+            update={"pending_operation": records.pending_operation_update}
+        )
     return working, session
 
 
@@ -422,11 +437,15 @@ def apply_tool_records_to_state(
     updated = dict(focus)
     if records.focus_updates:
         updated.update(records.focus_updates)
-    if records.display_collections or records.pending_operations:
+    if (
+        records.display_collections
+        or records.pending_operations
+        or records.pending_operation_update is not None
+    ):
         working = parse_working_memory(updated)
         session = parse_session_memory(updated)
         working, session = apply_tool_records(working, session, records)
-        if records.pending_operations:
+        if records.pending_operations or records.pending_operation_update is not None:
             updated["working_memory"] = working.model_dump(mode="json")
         if records.display_collections or "session_memory" in updated:
             updated["session_memory"] = session.model_dump(mode="json")
@@ -435,6 +454,7 @@ def apply_tool_records_to_state(
             updated.get("planning_result_sets"), records.planning_sets
         )
     refs = list(result_refs)
+    refs.extend(dict(item) for item in records.order_refs)
     if records.canvas is not None:
         canvas = records.canvas
         updated["last_canvas"] = canvas.model_dump(mode="json")

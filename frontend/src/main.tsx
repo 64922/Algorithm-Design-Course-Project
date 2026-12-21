@@ -4,7 +4,7 @@ import {ArrowUp,ArrowUpRight,ArrowLeftRight,PanelLeft,SquarePen,Search,MapPinned
 import {Chat} from './Chat'
 import {AppDialogs} from './AppDialogs'
 import {branch,empty,failures,initialScene,respond,review,scenario,scenes,type Branch} from './services/dialogue'
-import {Orders,useTickets} from './studio/Orders'
+import {useTickets} from './studio/Orders';import {OrderCenter} from './studio/OrderCenter';import {useOrderFocus} from './studio/useOrderFocus'
 import {Knowledge} from './studio/Knowledge'
 import {Lab} from './studio/Lab'
 import './studio/studio.css'
@@ -52,7 +52,7 @@ function App(){
  const [dialog,D]=useState(''),[search,Q]=useState(''),[count,C]=useState(-1)
  const [trip,setTrip]=useState<Trip>()
  const serverCanvas=useServerCanvas(()=>H(prev=>prev||1))
- const tickets=useTickets()
+ const tickets=useTickets();const {focusOrderId,openOrder,clearOrderFocus,consumeOrderFocus}=useOrderFocus()
  const [orders,addOrders]=useState<Trip[]>([])
  const pendingOrder=useRef<Trip|undefined>(undefined)
  const compare=useCompare()
@@ -443,7 +443,7 @@ function App(){
  <button className="new" title="新建对话" onClick={fresh}><SquarePen/><span>新建对话</span></button>
  <button title="搜索会话" onClick={()=>{Q('');if(formal){setSearchHits(null);void runSearch('')}D('搜索会话')}}><Search/><span>搜索会话</span></button>
  <hr/>
- {nav.map((n,i)=>{const Icon=icons[i];return <button key={n} title={n} className={(page===i?'active ':'')+(i===4?'lab':'')} onClick={()=>{P(i);H(0);setVoice(false);setVoiceNotice('');updateSource('text');readSource(0);setCitationReader(null);setScene(0)}}><Icon/><span>{n}</span></button>})}
+ {nav.map((n,i)=>{const Icon=icons[i];return <button key={n} title={n} className={(page===i?'active ':'')+(i===4?'lab':'')} onClick={()=>{if(i===2)clearOrderFocus();P(i);H(0);setVoice(false);setVoiceNotice('');updateSource('text');readSource(0);setCitationReader(null);setScene(0)}}><Icon/><span>{n}</span></button>})}
  <History entries={hist} active={active} open={openEntry} edit={(e,a)=>{setEditing(e);Q(e.title);D(a)}} status={formal?histStatus:undefined}/>
  <button className="info" title="关于 RailMind" onClick={()=>D('关于 RailMind')}><Info/><span>关于 RailMind</span></button>
  </nav>
@@ -469,7 +469,7 @@ function App(){
  <span className="flag">模拟数据</span>
  {!page&&(current||trip||(formal&&serverCanvas.canvas))&&!reading&&!citationReader&&!mode&&<button aria-label="打开画布" onClick={()=>H(1)}><PanelRight/></button>}
  </header>
- {page===1&&!review?(formal?<ServerTrips onResume={id=>serverTripsHook.resume(id)} onStart={fresh} notice={F}/>:<Trips l={library} resume={resume} start={fresh} orders={()=>{tickets.pick(library.items.find(p=>p.id===library.detail)?.order??'');P(2)}}/>):page===2?<Orders state={tickets} added={orders}/>:page===3?<Knowledge/>:page===4?<Lab last={last}/>:page?<div className="scroll"><div className="records"><button onClick={()=>P(0)}><ChevronLeft/> 返回对话</button><h2>{nav[page]}</h2>{records}</div></div>:home?<div className="home">{intro}</div>:
+ {page===1&&!review?(formal?<ServerTrips onResume={id=>serverTripsHook.resume(id)} onStart={fresh} notice={F} onOpenOrder={id=>{openOrder(id);P(2);H(0)}}/>:<Trips l={library} resume={resume} start={fresh} orders={()=>{tickets.pick(library.items.find(p=>p.id===library.detail)?.order??'');P(2)}}/>):page===2?<OrderCenter formal={formal} tickets={tickets} added={orders} focusOrderId={focusOrderId} onFocusConsumed={consumeOrderFocus}/>:page===3?<Knowledge/>:page===4?<Lab last={last}/>:page?<div className="scroll"><div className="records"><button onClick={()=>P(0)}><ChevronLeft/> 返回对话</button><h2>{nav[page]}</h2>{records}</div></div>:home?<div className="home">{intro}</div>:
  <div className={(formal?serverCompare.wide:compare.wide)&&(formal?!!serverCanvas.canvas:!!trip)&&mode===2&&!reading&&!citationReader?"work cpFull":"work"}>
  <Chat key={active} turns={turns} count={count} step={step} composer={composer}
   open={openSource} notice={F} change={revise} switchTo={(i,v)=>formal?void switchFormalBranch(i,v):show(branch(snapshot(),i,v))}

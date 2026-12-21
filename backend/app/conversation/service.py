@@ -38,6 +38,7 @@ from app.conversation.state import (
     read_conversation_state,
 )
 from app.core.time import utc_now
+from app.ticketing.models import PendingOperationRecord
 
 MAX_TITLE_LENGTH = 200
 AUTO_TITLE_LENGTH = 24
@@ -165,6 +166,13 @@ def delete_conversation(session: Session, conversation_id: uuid.UUID) -> None:
     session.execute(delete(Message).where(Message.conversation_id == conversation_id))
     session.execute(
         delete(ConversationState).where(ConversationState.conversation_id == conversation_id)
+    )
+    # 只清理未提交待办；已成功操作记录由外键解除会话关联并保留，订单/票/事件独立保留。
+    session.execute(
+        delete(PendingOperationRecord).where(
+            PendingOperationRecord.conversation_id == conversation_id,
+            PendingOperationRecord.status != "SUCCEEDED",
+        )
     )
     session.delete(conversation)
     session.flush()

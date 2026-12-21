@@ -25,6 +25,7 @@ type Props = {
   onResume: (planId: string) => Promise<void> | void
   onStart: () => void
   notice: (message: string) => void
+  onOpenOrder?: (orderId: string) => void
 }
 
 function RouteLine({cities}: {cities: string[]}) {
@@ -58,7 +59,7 @@ function itemFromDetail(detail: TripDetail, fallback?: TripListItem): TripListIt
   }
 }
 
-export function ServerTrips({onResume, onStart, notice}: Props) {
+export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
   const [data, setData] = useState<{today: string; items: TripListItem[]} | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -367,7 +368,8 @@ export function ServerTrips({onResume, onStart, notice}: Props) {
           : detailError ? <div className="trEmpty"><h2>计划详情加载失败</h2><p>{detailError}</p>
             <button className="primary" onClick={() => void openDetail(detailId)}>重试</button></div>
           : detail && selectedDetailItem ? <ServerTripDetail detail={detail} banner={renderBanner(selectedDetailItem, false, true)}
-            onManage={() => ask('管理行程', {id: detail.plan.id, title: detail.plan.title, revision: detail.plan.revision})}/>
+            onManage={() => ask('管理行程', {id: detail.plan.id, title: detail.plan.title, revision: detail.plan.revision})}
+            onOpenOrder={onOpenOrder}/>
           : null
       ) : compare ? <>
         <h3>已保存计划对比 · {chosen.length} 份</h3>

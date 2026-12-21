@@ -46,8 +46,15 @@ _ESTIMATE_RE = re.compile(
 )
 _REFUND_RE = re.compile(r"退票|退款|申请退|办理退|退掉|把.{0,8}退")
 _CHANGE_RE = re.compile(r"改签|换签|申请改|办理改")
-_BOOK_RE = re.compile(r"买票|购票|订票|预订|预定|帮我买|我要买|购买|下单|申请购票|办理购票|出票")
+_BOOK_RE = re.compile(
+    r"买票|购票|订票|预订|预定|帮我买|我要买|购买|下单|申请购票|办理购票|出票|"
+    r"买(?!过)[^，。；;！!？?]{0,12}(?:票|往返|车票|出行)"
+)
 _QUERY_ORDER_RE = re.compile(r"订单|我的票|已购票|买过的票|查询订单")
+_CONFIRM_BOOKING_RE = re.compile(
+    r"^(?:确认|确定|同意)[，,\s]*(?:模拟)?\s*"
+    r"(?:购票|出票|下单|购买|订单|办理(?:模拟)?(?:购票|出票))"
+)
 _MODIFY_RE = re.compile(
     r"修改.{0,4}(?:计划|行程|返程|去程|日期|时间|座位|席别|人数|预算)|改计划|"
     r"调整.{0,4}(?:计划|行程)|改到|改成|换成|换到|调到|只改|改一下|改下|"
@@ -133,6 +140,9 @@ def detect_intents(text: str) -> tuple[list[BusinessIntent], RuleConfidence, boo
     intents: list[BusinessIntent] = []
     confirmed_word = bool(_CONFIRM_WORD_RE.search(text))
     confirmation_invalidated = confirmation_invalidated_for_text(text)
+    confirm_booking_phrase = bool(_CONFIRM_BOOKING_RE.match(text.strip()))
+    if confirm_booking_phrase and not confirmation_invalidated:
+        return [BusinessIntent.CONFIRM], "HIGH", False
     if _RENAME_RE.search(text):
         intents.append(BusinessIntent.RENAME_TRIP)
     if _COPY_RE.search(text):
@@ -166,17 +176,27 @@ def detect_intents(text: str) -> tuple[list[BusinessIntent], RuleConfidence, boo
     if policy_question:
         intents.append(BusinessIntent.QUERY_POLICY)
     estimate = bool(_ESTIMATE_RE.search(text))
+    order_query_context = bool(
+        re.search(r"订单", text)
+        and not _TRANSACTION_COMMAND_RE.search(text)
+        and not re.search(
+            r"退掉|把.{0,8}退|申请退|办理退|申请改|办理改|改签|我要退|我要改|帮我退|帮我改",
+            text,
+        )
+    )
     if estimate and not (policy_question and not _TICKET_TARGET_RE.search(text)):
         intents.append(BusinessIntent.ESTIMATE_FEE)
     elif not policy_question and _REFUND_RE.search(text) and not re.search(
         r"规定|政策|规则", text
     ):
-        intents.append(BusinessIntent.REFUND_TICKET)
+        if not order_query_context:
+            intents.append(BusinessIntent.REFUND_TICKET)
     elif not policy_question and _CHANGE_RE.search(text) and not re.search(
         r"规定|政策|规则", text
     ):
-        intents.append(BusinessIntent.CHANGE_TICKET)
-    if _BOOK_RE.search(text):
+        if not order_query_context:
+            intents.append(BusinessIntent.CHANGE_TICKET)
+    if _BOOK_RE.search(text) and not confirm_booking_phrase and not order_query_context:
         intents.append(BusinessIntent.BOOK_TICKET)
     if _QUERY_ORDER_RE.search(text) and not any(
         item in intents

@@ -54,7 +54,16 @@ class PendingOperation(BaseModel):
 
     operation_id: str
     operation_type: str
-    status: Literal["PENDING", "PAUSED", "CANCELLED", "EXPIRED", "CONFIRMED"] = "PENDING"
+    status: Literal[
+        "PENDING",
+        "PAUSED",
+        "CANCELLED",
+        "EXPIRED",
+        "CONFIRMED",
+        "SUCCEEDED",
+        "FAILED",
+        "INVALIDATED",
+    ] = "PENDING"
     targets: list[JsonValue] = Field(default_factory=list)
     quote: dict[str, JsonValue] = Field(default_factory=dict)
     expected_revision: int | None = Field(default=None, ge=1)

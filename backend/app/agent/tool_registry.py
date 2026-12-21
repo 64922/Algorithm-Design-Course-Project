@@ -18,6 +18,7 @@ from app.agent import tool_schemas
 from app.agent.comparison_tool_handlers import build_comparison_handlers
 from app.agent.errors import ErrorInfo, error_for
 from app.agent.railway_source_stage import bind_railway_handler
+from app.agent.ticketing_handlers import build_ticketing_handlers
 from app.agent.tool_schemas import (
     CheckAvailabilityInput,
     CheckAvailabilityOutput,
@@ -45,6 +46,7 @@ from app.rag.tool_schemas import (  # noqa: F401  # 复用 #19 知识工具契�
 from app.rag.tools import KnowledgeToolService
 from app.railway.online_client import JisuOnlineClient
 from app.railway.service import RailwayQueryService
+from app.ticketing.revalidation import OnlineReviewFn, build_default_online_review
 
 
 class ToolMode(StrEnum):
@@ -80,6 +82,7 @@ class AgentContext:
     allowed_passenger_ids: frozenset[uuid.UUID] = field(default_factory=frozenset)
     planning_sets: tuple[PlanningResultSet, ...] = ()
     trip_revisions: dict[uuid.UUID, int] = field(default_factory=dict)
+    order_references: dict[str, uuid.UUID] = field(default_factory=dict)
     allow_write_tools: bool = True
     knowledge_resolution: KnowledgeQueryResolution | None = None
     draft_trip_id: uuid.UUID | None = None
@@ -211,6 +214,7 @@ _TOOL_CATALOG: tuple[_ToolCatalogEntry, ...] = (
         "准备购票报价",
         tool_schemas.PrepareBookingInput,
         tool_schemas.PrepareBookingOutput,
+        mode=ToolMode.WRITE,
     ),
     _entry(
         "prepare_refund",
@@ -255,6 +259,7 @@ class ToolRegistry:
         self.online_railway_configured = online_railway_configured
         self.railway: RailwayQueryService | None = None
         self.clock: Callable[[], Any] = utc_now
+        self.online_review: OnlineReviewFn | None = None
 
     @classmethod
     def create_default(
@@ -265,6 +270,7 @@ class ToolRegistry:
         settings: Settings | None = None,
         knowledge_service: KnowledgeToolService | None = None,
         online_client: JisuOnlineClient | None = None,
+        online_review: OnlineReviewFn | None = None,
     ) -> ToolRegistry:
         resolved_settings = settings or Settings()
         railway = RailwayQueryService(
@@ -276,6 +282,7 @@ class ToolRegistry:
         registry = cls(online_railway_configured=railway.online_configured)
         registry.railway = railway
         registry.clock = clock
+        registry.online_review = online_review or build_default_online_review(railway)
         planning = _build_planning_service(database, clock=clock, railway=railway)
         knowledge = knowledge_service or KnowledgeToolService.from_settings(
             database, resolved_settings, clock=clock
@@ -292,6 +299,7 @@ class ToolRegistry:
         handlers.update(build_trip_handlers(database, railway, planning, clock))
         handlers.update(build_trip_management_handlers(database, railway, clock))
         handlers.update(build_comparison_handlers(database, clock))
+        handlers.update(build_ticketing_handlers(database, clock))
         for item in _TOOL_CATALOG:
             handler = handlers.get(item.name)
             registry.register(
@@ -372,6 +380,7 @@ def create_tool_registry(
     settings: Settings | None = None,
     knowledge_service: KnowledgeToolService | None = None,
     online_client: JisuOnlineClient | None = None,
+    online_review: OnlineReviewFn | None = None,
 ) -> ToolRegistry:
     return ToolRegistry.create_default(
         database,
@@ -379,6 +388,7 @@ def create_tool_registry(
         settings=settings,
         knowledge_service=knowledge_service,
         online_client=online_client,
+        online_review=online_review,
     )
 
 
