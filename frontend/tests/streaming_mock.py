@@ -335,6 +335,7 @@ def _running_service(
     seed: Callable[[str], None] | None = None,
     knowledge_index_dir: Path | None = None,
     experiments_dir: Path | None = None,
+    clock_file: Path | None = None,
 ) -> Iterator[tuple[str, Path, Path]]:
     database_path = tmp_path / "streaming-e2e.db"
     database_url = f"sqlite:///{database_path.as_posix()}"
@@ -381,20 +382,45 @@ def _running_service(
     log_path = tmp_path / "uvicorn.log"
     if not (FRONTEND / "dist" / "RailMind.html").is_file():
         raise AssertionError("缺少前端构建，请先在 frontend 执行 npm run build")
+    if clock_file is None:
+        command = [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "app.main:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--workers",
+            "1",
+        ]
+    else:
+        command = [sys.executable, "-c", """
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import uvicorn
+from app.agent.tool_registry import create_tool_registry
+from app.core.config import Settings
+from app.database.session import Database
+from app.main import create_app
+
+settings = Settings()
+database = Database(settings)
+clock_file = Path(sys.argv[1])
+
+def clock():
+    return datetime.fromisoformat(clock_file.read_text(encoding="utf-8"))
+
+registry = create_tool_registry(database, clock=clock, settings=settings)
+app = create_app(settings, database=database, tool_registry=registry)
+uvicorn.run(app, host="127.0.0.1", port=int(sys.argv[2]))
+""", str(clock_file), str(port)]
     with log_path.open("wb") as log_stream:
         process = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "uvicorn",
-                "app.main:app",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(port),
-                "--workers",
-                "1",
-            ],
+            command,
             cwd=ROOT / "backend",
             env=env,
             stdout=log_stream,

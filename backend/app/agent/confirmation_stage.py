@@ -249,7 +249,8 @@ async def execute_confirmation_stage(
                 )
             if snapshot.type == "CHANGE":
                 return ticketing_service.confirm_change(
-                    database, snapshot.operation_id, now=_now(registry)
+                    database, snapshot.operation_id,
+                    now=_now(registry), clock=lambda: _now(registry),
                 )
             # 在线来源仅购票确认需要只读复核；退票/改签仅作本地票据处理。
             return ticketing_service.confirm_booking(

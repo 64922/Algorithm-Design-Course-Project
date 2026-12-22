@@ -40,22 +40,50 @@ def compute_order_status(ticket_statuses: Sequence[str]) -> OrderStatus:
     return "ISSUED"
 
 
-def effective_ticket_status(status: str, arrival_at: datetime, now: datetime) -> str:
-    if status == "ISSUED" and to_utc(arrival_at) <= to_utc(now):
+def ticket_has_arrived(snapshot: TicketSnapshot, now: datetime) -> bool:
+    return to_utc(snapshot.arrival_at) <= to_utc(now)
+
+
+def load_ticket_snapshot(row: Ticket) -> TicketSnapshot:
+    try:
+        return TicketSnapshot.model_validate(row.snapshot)
+    except ValidationError as error:
+        raise OrderDataError("票据快照数据无效") from error
+
+
+def _ticket_status(row: Ticket, snapshot: TicketSnapshot, now: datetime) -> TicketStatus:
+    if (
+        row.status == "ISSUED"
+        and to_utc(row.issued_at) <= to_utc(snapshot.departure_at)
+        and ticket_has_arrived(snapshot, now)
+    ):
         return "COMPLETED"
-    return status
+    return cast(TicketStatus, row.status)
+
+
+def all_order_ticket_statuses(
+    session: Session, order_id: uuid.UUID, now: datetime,
+) -> list[tuple[uuid.UUID, str]]:
+    rows = session.scalars(
+        select(Ticket).where(Ticket.order_id == order_id).execution_options(populate_existing=True)
+    )
+    return [
+        (
+            row.id,
+            _ticket_status(row, load_ticket_snapshot(row), now)
+            if row.status == "ISSUED" else row.status,
+        )
+        for row in rows
+    ]
 
 
 def _ticket_record(row: Ticket, now: datetime) -> OrderTicketSnapshot:
-    try:
-        snapshot = TicketSnapshot.model_validate(row.snapshot)
-    except ValidationError as error:
-        raise OrderDataError("票据快照数据无效") from error
+    snapshot = load_ticket_snapshot(row)
     if row.price_fen != snapshot.price_fen:
         raise OrderDataError("票据金额与快照不一致")
     if row.passenger_id != snapshot.passenger_id:
         raise OrderDataError("票据乘车人与快照不一致")
-    status = cast(TicketStatus, effective_ticket_status(row.status, snapshot.arrival_at, now))
+    status = _ticket_status(row, snapshot, now)
     try:
         return OrderTicketSnapshot(
             ticket_id=row.id,
@@ -302,8 +330,11 @@ def list_order_events(
 
 
 __all__ = [
+    "all_order_ticket_statuses",
     "compute_order_status",
     "get_order_details",
     "list_order_events",
     "list_orders",
+    "load_ticket_snapshot",
+    "ticket_has_arrived",
 ]

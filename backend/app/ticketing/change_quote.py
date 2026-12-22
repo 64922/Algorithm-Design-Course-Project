@@ -40,10 +40,9 @@ from app.ticketing.errors import (
     TicketValidationError,
 )
 from app.ticketing.models import Order
-from app.ticketing.orders import compute_order_status, effective_ticket_status
+from app.ticketing.orders import all_order_ticket_statuses, compute_order_status, ticket_has_arrived
 from app.ticketing.refund_rules import load_verified_refund_rule
 from app.ticketing.refund_schemas import FeeItem
-from app.ticketing.refund_support import _all_order_ticket_statuses
 
 
 def build_change_quote(
@@ -62,13 +61,14 @@ def build_change_quote(
     if set(mapping) != {item.row.id for item in resolved}:
         raise TicketValidationError("逐票替换对象必须与目标票集一一对应")
     for ticket in resolved:
-        status = effective_ticket_status(ticket.row.status, ticket.snapshot.arrival_at, now_utc)
-        if status != "ISSUED":
+        if ticket.row.status != "ISSUED":
             raise TicketValidationError(
                 f"票据（{ticket.snapshot.passenger_name} 第{ticket.snapshot.segment_position}段）"
-                f"当前状态为 {status}，只有已出票（ISSUED）的票可办理改签",
+                f"当前状态为 {ticket.row.status}，只有已出票（ISSUED）的票可办理改签",
                 "TICKET_NOT_CHANGEABLE",
             )
+        if ticket_has_arrived(ticket.snapshot, now_utc):
+            raise TicketValidationError("目标车次已到达，不能办理改签", "TICKET_NOT_CHANGEABLE")
         if ticket.row.replaces_ticket_id is not None:
             raise TicketValidationError(
                 "每张车票只能办理一次改签，已改签生成的车票不能再次改签",
@@ -197,7 +197,7 @@ def build_change_quote(
     validate_change_inventory_feasibility(
         session, restorations=restorations, deductions=deductions
     )
-    statuses = _all_order_ticket_statuses(session, order.id, now_utc)
+    statuses = all_order_ticket_statuses(session, order.id, now_utc)
     order_before = compute_order_status([status for _, status in statuses])
     order_after = status_after_change(
         statuses, {ticket.row.id for ticket in resolved}
