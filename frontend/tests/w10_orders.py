@@ -243,9 +243,12 @@ def main() -> None:
                         expect(loc(".sxDetail")).to_contain_text("模拟出票")
                         expect(loc(".sxDetail")).to_contain_text("4 张")
                         expect(loc(".sxDetail")).to_contain_text(yuan(summary["total_amount_fen"]))
-                        expect(loc(".sxDetail")).to_contain_text("退票、改签等后续能力尚未开放")
-                        assert loc(".sxDetail").get_by_role("button", name="退票").count() == 0
-                        assert loc(".sxDetail").get_by_role("button", name="改签").count() == 0
+                        expect(loc(".sxDetail")).to_contain_text("改签等后续能力尚未开放")
+                        expect(loc(".sxRefundBox")).to_be_visible()
+                        expect(loc(".sxRefundBox").get_by_role("button", name="试算退票费")
+                            ).to_be_visible()
+                        assert loc(".sxDetail").get_by_role(
+                            "button", name="改签", exact=True).count() == 0
 
                         search = label("搜索订单")
                         search.fill("小王")

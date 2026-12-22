@@ -39,6 +39,7 @@ from app.nlp.schemas import ParseResult
 from app.nlp.service import SemanticService
 from app.rag.qa_contracts import MAX_PROVIDED_EVIDENCE
 from app.rag.qa_prompt import render_knowledge_instruction
+from app.rag.retrieval_analysis import RetrievalAnalysisSnapshot
 
 logger = logging.getLogger("railmind")
 
@@ -134,6 +135,7 @@ class RunManager(ManagerRuntimeMixin):
         strict_content: str | None = None
         citations: list[object] = []
         knowledge_snapshot: dict[str, Any] | None = None
+        retrieval_snapshot: RetrievalAnalysisSnapshot | None = None
         stream_outcome: StreamOutcome | None = None
         try:
             context = repository.load_context(self.database, run_id)
@@ -205,6 +207,8 @@ class RunManager(ManagerRuntimeMixin):
                             pending_operation_update=tool_stage.pending_operation_update,
                             order_refs=tool_stage.order_refs,
                         )
+                    if tool_stage.retrieval_snapshot is not None:
+                        retrieval_snapshot = tool_stage.retrieval_snapshot
                     if cancelled_now:
                         cancelled = True
                     else:
@@ -369,6 +373,7 @@ class RunManager(ManagerRuntimeMixin):
                     summary_cursor=summary_cursor,
                     citations=citations,
                     knowledge_snapshot=knowledge_snapshot,
+                    retrieval_snapshot=retrieval_snapshot,
                 )
                 payload = {"status": "COMPLETED"}
                 if assistant_final_id is not None:

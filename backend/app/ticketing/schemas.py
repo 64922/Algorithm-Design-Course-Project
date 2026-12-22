@@ -9,6 +9,19 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.railway.enums import DataSource, SeatType, TrainType
+from app.ticketing.refund_schemas import (
+    EstimateFeeData,
+    EstimateFeeInput,
+    EstimateFeeOutput,
+    FeeItem,
+    InventoryRestoration,
+    PrepareRefundInput,
+    RefundImpact,
+    RefundQuote,
+    RefundQuotePassenger,
+    RefundQuoteTicket,
+    RefundSegmentImpact,
+)
 from app.tool_contract import ToolResult
 from app.trips.schemas import StationSnapshot
 
@@ -112,6 +125,13 @@ class QuoteData(BaseModel):
     sources: list[DataSource] = Field(default_factory=list)
     impact: BookingImpact | None = None
     segment_positions: list[int] = Field(default_factory=list)
+    order_id: uuid.UUID | None = None
+    order_number: str | None = None
+    fee_rule_version: str | None = None
+    fee_rule_source: str | None = None
+    refund_items: list[FeeItem] = Field(default_factory=list)
+    refund_segments: list[RefundSegmentImpact] = Field(default_factory=list)
+    refund_impact: RefundImpact | None = None
 
     @field_validator("expires_at")
     @classmethod
@@ -149,6 +169,10 @@ class PrepareBookingInput(BaseModel):
 
 
 class PrepareBookingOutput(ToolResult[QuoteData]):
+    pass
+
+
+class PrepareRefundOutput(ToolResult[QuoteData]):
     pass
 
 
@@ -401,6 +425,8 @@ class PendingResult(BaseModel):
     order_number: str | None = None
     ticket_count: int | None = Field(default=None, ge=0)
     total_amount_fen: int | None = Field(default=None, ge=0)
+    fee_fen: int | None = Field(default=None, ge=0)
+    rule_version: str | None = None
     reason_code: str | None = None
     message: str
     recorded_at: datetime
@@ -428,10 +454,15 @@ __all__ = [
     "BookingImpact",
     "BookingQuote",
     "ConfirmationResult",
+    "EstimateFeeData",
+    "EstimateFeeInput",
+    "EstimateFeeOutput",
+    "FeeItem",
     "GetOrderDetailsData",
     "GetOrderDetailsInput",
     "GetOrderDetailsOutput",
     "InventoryDeduction",
+    "InventoryRestoration",
     "ListOrdersData",
     "ListOrdersInput",
     "ListOrdersOutput",
@@ -443,9 +474,16 @@ __all__ = [
     "PendingStatus",
     "PrepareBookingInput",
     "PrepareBookingOutput",
+    "PrepareRefundInput",
+    "PrepareRefundOutput",
     "QuoteData",
     "QuotePassenger",
     "QuoteTicket",
+    "RefundImpact",
+    "RefundQuote",
+    "RefundQuotePassenger",
+    "RefundQuoteTicket",
+    "RefundSegmentImpact",
     "TicketDraft",
     "TicketSnapshot",
     "TicketStatus",

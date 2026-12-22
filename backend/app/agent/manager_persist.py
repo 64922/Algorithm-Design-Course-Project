@@ -11,6 +11,7 @@ from app.agent.state import RunGone
 from app.agent.streaming import task_payload
 from app.agent.tool_state_records import ToolStateRecords
 from app.nlp.schemas import ParseResult
+from app.rag.retrieval_analysis import RetrievalAnalysisSnapshot
 
 if TYPE_CHECKING:
     from app.agent.manager import RunManager
@@ -61,6 +62,7 @@ async def persist_and_complete(
     summary_cursor: int | None = None,
     citations: list[object] | None = None,
     knowledge_snapshot: dict[str, object] | None = None,
+    retrieval_snapshot: RetrievalAnalysisSnapshot | None = None,
 ) -> str | None:
     if not content.strip():
         return None
@@ -83,6 +85,7 @@ async def persist_and_complete(
         tool_records=tool_records if status == "COMPLETED" else None,
         summary_cursor=summary_cursor if status == "COMPLETED" else None,
         knowledge_snapshot=knowledge_snapshot if status == "COMPLETED" else None,
+        retrieval_snapshot=retrieval_snapshot if status == "COMPLETED" else None,
     )
     if persisted_id is None:
         raise RunGone()

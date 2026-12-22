@@ -18,6 +18,7 @@ from app.agent import tool_schemas
 from app.agent.comparison_tool_handlers import build_comparison_handlers
 from app.agent.errors import ErrorInfo, error_for
 from app.agent.railway_source_stage import bind_railway_handler
+from app.agent.ticketing_context import TicketScopeItem
 from app.agent.ticketing_handlers import build_ticketing_handlers
 from app.agent.tool_schemas import (
     CheckAvailabilityInput,
@@ -83,6 +84,7 @@ class AgentContext:
     planning_sets: tuple[PlanningResultSet, ...] = ()
     trip_revisions: dict[uuid.UUID, int] = field(default_factory=dict)
     order_references: dict[str, uuid.UUID] = field(default_factory=dict)
+    ticket_scope: tuple[TicketScopeItem, ...] = ()
     allow_write_tools: bool = True
     knowledge_resolution: KnowledgeQueryResolution | None = None
     draft_trip_id: uuid.UUID | None = None
@@ -221,6 +223,7 @@ _TOOL_CATALOG: tuple[_ToolCatalogEntry, ...] = (
         "准备退票报价",
         tool_schemas.PrepareRefundInput,
         tool_schemas.PrepareRefundOutput,
+        mode=ToolMode.WRITE,
     ),
     _entry(
         "prepare_change",
@@ -244,6 +247,11 @@ _TOOL_CATALOG: tuple[_ToolCatalogEntry, ...] = (
 _TOOL_BY_NAME: dict[str, _ToolCatalogEntry] = {item.name: item for item in _TOOL_CATALOG}
 ALL_TOOL_NAMES: tuple[str, ...] = tuple(item.name for item in _TOOL_CATALOG)
 _UNAVAILABLE_REASON = "该工具能力尚未交付或当前不可用（TOOL_NOT_AVAILABLE）"
+
+
+def display_text_for_tool(name: str) -> str:
+    entry = _TOOL_BY_NAME.get(name)
+    return entry.display_text if entry is not None else name
 
 
 def _railway_handler(method: Callable[[Any], BaseModel]) -> ToolHandler:

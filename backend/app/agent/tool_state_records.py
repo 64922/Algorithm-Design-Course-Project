@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import JsonValue, ValidationError
 
+from app.agent.pending_quote import pending_summary_from_quote_data
 from app.agent.tool_outcome import TaskExecutionOutcome
 from app.agent.tool_schemas import (
     ModifyTripOutput,
@@ -292,22 +293,8 @@ def _pending_operation(outcome: TaskExecutionOutcome) -> PendingOperation | None
         operation_type=quote.quote_type,
         status="PENDING",
         targets=[str(item) for item in quote.targets],
-        quote={
-            "quote_type": quote.quote_type,
-            "fee_fen": quote.fee_fen,
-            "total_amount_fen": quote.total_amount_fen,
-            "difference_fen": quote.difference_fen,
-            "status": quote.status,
-            "plan_id": str(quote.plan_id) if quote.plan_id is not None else None,
-            "revision": quote.revision,
-            "option_id": str(quote.option_id) if quote.option_id is not None else None,
-            "ticket_count": len(quote.tickets),
-            "passenger_count": len(quote.passengers),
-            "sources": [source.value for source in quote.sources],
-            "segment_positions": list(quote.segment_positions),
-            "impact_summary": quote.impact.summary if quote.impact is not None else None,
-        },
-        expected_revision=quote.revision,
+        quote=pending_summary_from_quote_data(quote),
+        expected_revision=quote.revision if quote.revision is not None else 1,
         expires_at=expires_at,
         confirmed=False,
     )

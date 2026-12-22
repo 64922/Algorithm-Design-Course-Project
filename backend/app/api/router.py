@@ -7,6 +7,7 @@ from app.api.branching import router as branching_router
 from app.api.conversations import router as conversations_router
 from app.api.health import router as health_router
 from app.api.knowledge import router as knowledge_router
+from app.api.laboratory import router as laboratory_router
 from app.api.orders import router as orders_router
 from app.api.passengers import router as passengers_router
 from app.api.runs import router as runs_router
@@ -19,6 +20,7 @@ api_router.include_router(audio_router)
 api_router.include_router(branching_router)
 api_router.include_router(conversations_router)
 api_router.include_router(knowledge_router)
+api_router.include_router(laboratory_router)
 api_router.include_router(orders_router)
 api_router.include_router(passengers_router)
 api_router.include_router(runs_router)

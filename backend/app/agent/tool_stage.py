@@ -35,7 +35,7 @@ from app.agent.repository import RunContext
 from app.agent.state import RunGone
 from app.agent.state_stage import load_conversation_binding
 from app.agent.task_graph import TaskDefinition, TaskGraph, TaskGraphError
-from app.agent.ticketing_context import load_order_scope
+from app.agent.ticketing_context import load_order_scope, load_ticket_scope
 from app.agent.tool_context import build_rejected_plan_context, build_tool_context_text
 from app.agent.tool_outcome import TaskExecutionOutcome
 from app.agent.tool_planner import DeterministicToolPlanner, TaskPlanner
@@ -50,6 +50,11 @@ from app.nlp.schemas import ParseResult
 from app.planning.canvas import CanvasData
 from app.planning.result_sets import PlanningResultSet
 from app.rag.qa_contracts import KnowledgeQaContext
+from app.rag.retrieval_analysis import (
+    RetrievalAnalysisSnapshot,
+    snapshot_from_failure,
+    snapshot_from_output,
+)
 from app.rag.tool_schemas import SearchRailwayKnowledgeOutput
 from app.railway.enums import DataSource
 
@@ -71,6 +76,51 @@ class ToolStageOutcome:
     planning_sets: tuple[PlanningResultSet, ...] = ()
     pending_operation_update: PendingOperation | None = None
     order_refs: tuple[dict[str, Any], ...] = ()
+    retrieval_snapshot: RetrievalAnalysisSnapshot | None = None
+
+
+def _retrieval_snapshot_from_outcomes(
+    outcomes: Sequence[TaskExecutionOutcome],
+    resolution: Any,
+) -> RetrievalAnalysisSnapshot | None:
+    fallback_original = (
+        str(resolution.original_query) if resolution is not None else ""
+    )
+    fallback_resolved = (
+        str(resolution.resolved_query) if resolution is not None else fallback_original
+    )
+    conditions = dict(resolution.conditions) if resolution is not None else {}
+    for outcome in outcomes:
+        if outcome.task.tool != "search_railway_knowledge":
+            continue
+        params = outcome.task.params if isinstance(outcome.task.params, dict) else {}
+        raw_original = params.get("original_query")
+        raw_resolved = params.get("resolved_query")
+        original = raw_original if isinstance(raw_original, str) else fallback_original
+        resolved = raw_resolved if isinstance(raw_resolved, str) else fallback_resolved
+        if isinstance(outcome.result, SearchRailwayKnowledgeOutput):
+            return snapshot_from_output(
+                outcome.result,
+                original_query=original,
+                resolved_query=resolved,
+            )
+        error = outcome.error
+        code = error.code if error is not None else "KNOWLEDGE_SEARCH_FAILED"
+        message = (
+            error.message if error is not None else "知识检索处理失败，请稍后重试"
+        )
+        retryable = error.retryable if error is not None else True
+        status = "UNAVAILABLE" if ("UNAVAILABLE" in code or "INDEX" in code) else "FAILED"
+        return snapshot_from_failure(
+            status=status,
+            error_code=code,
+            error_message=message,
+            retryable=retryable,
+            original_query=original,
+            resolved_query=resolved,
+            conditions=conditions,
+        )
+    return None
 
 
 def evidence_relevance(rerank_score: float | None) -> float:
@@ -224,6 +274,7 @@ async def execute_tool_stage(
         if confirmation.blocked:
             return ToolStageOutcome(context_text=confirmation.blocked_plan_context)
         order_ids, order_references = load_order_scope(database)
+        ticket_ids, ticket_scope = load_ticket_scope(database)
         agent_context = build_agent_context(
             run_id,
             context.conversation_id,
@@ -235,6 +286,8 @@ async def execute_tool_stage(
             cancel_check=lambda: cancel_event.is_set(),
             order_ids=order_ids,
             order_references=order_references,
+            ticket_ids=ticket_ids,
+            ticket_scope=ticket_scope,
         )
         planned = None
         if parse_result is not None:
@@ -417,6 +470,9 @@ async def execute_tool_stage(
         planning_sets=records.planning_sets,
         pending_operation_update=pending_update,
         order_refs=confirmation.order_refs,
+        retrieval_snapshot=_retrieval_snapshot_from_outcomes(
+            outcome.outcomes, knowledge_resolution
+        ),
     )
 
 

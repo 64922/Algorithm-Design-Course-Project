@@ -42,6 +42,13 @@ from app.railway.schemas import (  # noqa: F401  # 复用已交付铁路工具�
     SearchTrainsOutput,
     ToolResult,
 )
+from app.ticketing.refund_schemas import (  # noqa: F401  # 票务工具契约复用领域严格类型
+    EstimateFeeData,
+    EstimateFeeInput,
+    EstimateFeeOutput,
+    FeeItem,
+    PrepareRefundInput,
+)
 from app.ticketing.schemas import (  # noqa: F401  # 票务工具契约已交付，领域不反向依赖 agent
     GetOrderDetailsData,
     GetOrderDetailsInput,
@@ -54,6 +61,7 @@ from app.ticketing.schemas import (  # noqa: F401  # 票务工具契约已交付
     OrderTicketSnapshot,
     PrepareBookingInput,
     PrepareBookingOutput,
+    PrepareRefundOutput,
     QuoteData,
 )
 from app.trips.schemas import TripPlan
@@ -235,63 +243,6 @@ class DeleteTripOutput(ToolResult[DeleteTripData]):
 
 
 # ---- 订单与票务（只读与准备报价契约由票务领域定义） ----
-
-
-class EstimateFeeInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    order_id: uuid.UUID
-    ticket_ids: list[uuid.UUID] = Field(min_length=1)
-    action: Literal["REFUND", "CHANGE"]
-    replacement_id: uuid.UUID | None = None
-
-    @field_validator("ticket_ids")
-    @classmethod
-    def _unique_tickets(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
-        return _unique_ids(value)
-
-    @model_validator(mode="after")
-    def _require_replacement_for_change(self) -> EstimateFeeInput:
-        if self.action == "CHANGE" and self.replacement_id is None:
-            raise ValueError("改签试算必须指定替代车次")
-        return self
-
-
-class FeeItem(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    ticket_id: uuid.UUID
-    fee_fen: int | None = Field(default=None, ge=0)
-    rule_version: str | None = None
-
-
-class EstimateFeeData(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    order_id: uuid.UUID
-    action: Literal["REFUND", "CHANGE"]
-    items: list[FeeItem] = Field(default_factory=list)
-    total_fee_fen: int | None = Field(default=None, ge=0)
-
-
-class EstimateFeeOutput(ToolResult[EstimateFeeData]):
-    pass
-
-
-class PrepareRefundInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    order_id: uuid.UUID
-    ticket_ids: list[uuid.UUID] = Field(min_length=1)
-
-    @field_validator("ticket_ids")
-    @classmethod
-    def _unique_tickets(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
-        return _unique_ids(value)
-
-
-class PrepareRefundOutput(ToolResult[QuoteData]):
-    pass
 
 
 class TicketReplacement(BaseModel):
