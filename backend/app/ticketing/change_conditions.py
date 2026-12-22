@@ -33,9 +33,9 @@ from app.ticketing.common import _local_inventory
 from app.ticketing.errors import OrderDataError, QuoteConditionError
 from app.ticketing.inventory_schemas import InventoryRestoration
 from app.ticketing.models import Order, Ticket
-from app.ticketing.orders import effective_ticket_status
+from app.ticketing.orders import load_ticket_snapshot, ticket_has_arrived
 from app.ticketing.refund_rules import load_verified_refund_rule
-from app.ticketing.refund_support import ResolvedTicket, load_ticket_snapshot
+from app.ticketing.refund_support import ResolvedTicket
 from app.ticketing.schemas import TicketSnapshot
 
 
@@ -301,7 +301,7 @@ def validate_change_conditions(
             raise ConditionsChanged(
                 "TICKET_CHANGED", "目标票据数据无效或已变化，请重新核对订单"
             ) from error
-        if effective_ticket_status(row.status, snapshot.arrival_at, now) == "COMPLETED":
+        if ticket_has_arrived(snapshot, now):
             raise ConditionsChanged("TICKET_STATE_CHANGED", "目标票据已完成，不能办理改签")
         if not snapshot_matches_old(row, snapshot, quoted):
             raise ConditionsChanged(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, cast
 
@@ -36,12 +37,8 @@ from app.ticketing.inventory_schemas import (
     InventoryRestoration,
 )
 from app.ticketing.models import OrderEvent, PendingOperationRecord, Ticket
-from app.ticketing.orders import compute_order_status
-from app.ticketing.refund_support import (
-    _all_order_ticket_statuses,
-    money_text,
-    order_status_label,
-)
+from app.ticketing.orders import all_order_ticket_statuses, compute_order_status
+from app.ticketing.refund_support import money_text, order_status_label
 from app.ticketing.schemas import ConfirmationResult, PendingResult
 
 logger = logging.getLogger("railmind")
@@ -184,7 +181,7 @@ def _record_change_event(
 def _execute_change_short_transaction(
     database: Database,
     operation_id: uuid.UUID,
-    now: datetime,
+    clock: Callable[[], datetime],
 ) -> ConfirmationResult | uuid.UUID:
     with database.session() as session:
         row = session.get(PendingOperationRecord, operation_id)
@@ -192,28 +189,29 @@ def _execute_change_short_transaction(
             raise ConcurrentRace()
         if row.type != "CHANGE":
             raise ConfirmationFailure("QUOTE_CORRUPT", "待确认操作类型不是改签报价")
+        claim = session.execute(
+            update(PendingOperationRecord)
+            .where(
+                PendingOperationRecord.id == operation_id,
+                PendingOperationRecord.status == "PENDING",
+            )
+            .values(status="CONFIRMED")
+            .execution_options(synchronize_session=False)
+        )
+        if cast(CursorResult[Any], claim).rowcount != 1:
+            raise ConcurrentRace()
+        # 认领可能等待 SQLite 写锁，取得写权限后才判定报价和到达时刻。
+        now = clock()
         if now > to_utc(row.expires_at):
             expired_message = "当前改签报价已过期，请重新报价并再次明确确认"
-            result = session.execute(
-                update(PendingOperationRecord)
-                .where(
-                    PendingOperationRecord.id == operation_id,
-                    PendingOperationRecord.status == "PENDING",
-                )
-                .values(
-                    status="EXPIRED",
-                    result=PendingResult(
-                        operation_id=operation_id,
-                        status="EXPIRED",
-                        reason_code="QUOTE_EXPIRED",
-                        message=expired_message,
-                        recorded_at=now,
-                    ).model_dump(mode="json"),
-                )
-                .execution_options(synchronize_session=False)
-            )
-            if cast(CursorResult[Any], result).rowcount != 1:
-                raise ConcurrentRace()
+            row.status = "EXPIRED"
+            row.result = PendingResult(
+                operation_id=operation_id,
+                status="EXPIRED",
+                reason_code="QUOTE_EXPIRED",
+                message=expired_message,
+                recorded_at=now,
+            ).model_dump(mode="json")
             return ConfirmationResult(
                 operation_id=operation_id,
                 status="EXPIRED",
@@ -230,18 +228,6 @@ def _execute_change_short_transaction(
             raise ConfirmationFailure("QUOTE_CORRUPT", "改签报价订单归属不一致，无法执行")
         if not targets_match(row.targets, [item.ticket_id for item in quote.tickets]):
             raise ConfirmationFailure("QUOTE_CORRUPT", "改签报价目标票与待办不一致，无法执行")
-        claim = session.execute(
-            update(PendingOperationRecord)
-            .where(
-                PendingOperationRecord.id == operation_id,
-                PendingOperationRecord.status == "PENDING",
-                PendingOperationRecord.expires_at >= now,
-            )
-            .values(status="CONFIRMED")
-            .execution_options(synchronize_session=False)
-        )
-        if cast(CursorResult[Any], claim).rowcount != 1:
-            raise ConcurrentRace()
         order, _resolved, _replacements, restorations, deductions = (
             validate_change_conditions(session, quote, now)
         )
@@ -252,7 +238,7 @@ def _execute_change_short_transaction(
             session, restorations=restorations, deductions=deductions
         )
         session.flush()
-        statuses = _all_order_ticket_statuses(session, order.id, now)
+        statuses = all_order_ticket_statuses(session, order.id, now)
         order_after = compute_order_status([status for _, status in statuses])
         _record_change_event(
             session,
@@ -312,8 +298,16 @@ def confirm_change(
     operation_id: uuid.UUID,
     *,
     now: datetime,
+    clock: Callable[[], datetime] | None = None,
 ) -> ConfirmationResult:
     now_utc = to_utc(now)
+
+    def after_claim() -> datetime:
+        nonlocal now_utc
+        if clock is not None:
+            now_utc = to_utc(clock())
+        return now_utc
+
     with database.session() as session:
         row = session.get(PendingOperationRecord, operation_id)
         if row is None:
@@ -349,7 +343,7 @@ def confirm_change(
                 now=now_utc,
                 retryable=target != "FAILED",
             )
-        outcome = _execute_change_short_transaction(database, operation_id, now_utc)
+        outcome = _execute_change_short_transaction(database, operation_id, after_claim)
     except ConcurrentRace:
         with database.session() as session:
             row = session.get(PendingOperationRecord, operation_id)

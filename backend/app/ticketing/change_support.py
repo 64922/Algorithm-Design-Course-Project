@@ -34,10 +34,9 @@ from app.ticketing.errors import (
 )
 from app.ticketing.inventory_schemas import InventoryRestoration
 from app.ticketing.models import Order, Ticket
-from app.ticketing.orders import effective_ticket_status
+from app.ticketing.orders import load_ticket_snapshot, ticket_has_arrived
 from app.ticketing.refund_support import (
     ResolvedTicket,
-    load_ticket_snapshot,
 )
 from app.ticketing.schemas import TicketSnapshot
 from app.trips.schemas import StationSnapshot
@@ -332,7 +331,7 @@ def list_change_candidates(
         snapshot = TicketSnapshot.model_validate(row.snapshot)
     except ValidationError as error:
         raise OrderDataError("票据快照数据无效") from error
-    if effective_ticket_status(row.status, snapshot.arrival_at, now_utc) == "COMPLETED":
+    if ticket_has_arrived(snapshot, now_utc):
         return ChangeCandidateListData(order_id=order.id, ticket_id=ticket_id, items=[])
     origin = session.scalar(
         select(Station).where(Station.station_code == snapshot.origin_station.station_code)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 from test_w10_ticketing_api import _client
 from w10_ticketing_support import NOW, build_ticketing_env, create_conversation, make_quote
@@ -111,7 +112,10 @@ def test_arrived_ticket_has_no_change_candidates_or_fee(settings: Settings) -> N
 
 
 
-def test_valid_change_quote_cannot_confirm_after_ticket_arrives(settings: Settings) -> None:
+@pytest.mark.parametrize("arrives_during_confirmation", [False, True])
+def test_valid_change_quote_cannot_confirm_after_ticket_arrives(
+    settings: Settings, arrives_during_confirmation: bool,
+) -> None:
     env = build_change_env(settings, mode="one_way", passenger_count=1)
     try:
         ticket = env.order.tickets[0]
@@ -143,7 +147,13 @@ def test_valid_change_quote_cannot_confirm_after_ticket_arrives(settings: Settin
                 conversation_id=conversation,
                 now=arrival - timedelta(minutes=1),
             )
-        completed = confirm_change(env.database, quote.operation_id, now=arrival)
+        if arrives_during_confirmation:
+            completed = confirm_change(
+                env.database, quote.operation_id,
+                now=arrival - timedelta(microseconds=1), clock=lambda: arrival,
+            )
+        else:
+            completed = confirm_change(env.database, quote.operation_id, now=arrival)
         assert completed.status == "INVALIDATED"
         assert completed.reason_code == "TICKET_STATE_CHANGED"
 
@@ -152,5 +162,44 @@ def test_valid_change_quote_cannot_confirm_after_ticket_arrives(settings: Settin
             assert body["status"] == "COMPLETED"
             assert [item["status"] for item in body["tickets"]] == ["COMPLETED"]
             assert [event["event_type"] for event in body["history"]] == ["BOOKING_ISSUED"]
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("after_arrival", [False, True])
+def test_ticket_issued_after_departure_does_not_complete(
+    settings: Settings, after_arrival: bool,
+) -> None:
+    env = build_change_env(settings, mode="one_way", passenger_count=1)
+    try:
+        timely = env.order.tickets[0]
+        if after_arrival:
+            issued_at = timely.arrival_at + timedelta(seconds=1)
+            quoted_at = issued_at
+        else:
+            issued_at = timely.departure_at + timedelta(seconds=1)
+            quoted_at = timely.departure_at - timedelta(seconds=1)
+        env.ticketing.result_set = env.ticketing.result_set.model_copy(update={
+            "expires_at": quoted_at + timedelta(minutes=1),
+        })
+        quote, _ = make_quote(env.ticketing, now=quoted_at)
+        late = confirm_booking(env.database, quote.operation_id, now=issued_at)
+        assert late.order is not None
+        checked_at = timely.arrival_at + timedelta(minutes=1)
+        with TestClient(_client(env.ticketing, settings, clock=lambda: checked_at)) as client:
+            url = f"/api/orders/{late.order.order_id}"
+            details = client.get(url).json()
+            assert details["status"] == "ISSUED"
+            assert [ticket["status"] for ticket in details["tickets"]] == ["ISSUED"]
+            assert details["history"] == client.get(f"{url}/events").json()["items"]
+            assert [event["event_type"] for event in details["history"]] == ["BOOKING_ISSUED"]
+            completed = client.get("/api/orders", params={"status": "COMPLETED"}).json()
+            assert [order["order_id"] for order in completed["items"]] == [str(env.order.order_id)]
+            candidates = client.get(
+                f"{url}/change-candidates",
+                params={"ticket_id": details["tickets"][0]["ticket_id"]},
+            )
+            assert candidates.status_code == 200
+            assert candidates.json()["items"] == []
     finally:
         env.close()

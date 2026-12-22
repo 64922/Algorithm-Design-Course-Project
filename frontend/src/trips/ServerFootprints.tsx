@@ -3,7 +3,7 @@ import {getOrderDetail, listOrders, orderErrorMessage, type OrderTicket} from '.
 import {Footprints} from './Footprints'
 import {buildFootprints} from './footprintsModel'
 
-export function ServerFootprints({today,onBack}: {today:string;onBack:()=>void}) {
+export function ServerFootprints({onBack}: {onBack:()=>void}) {
   const [data, setData] = useState<ReturnType<typeof buildFootprints> | null>(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -16,7 +16,7 @@ export function ServerFootprints({today,onBack}: {today:string;onBack:()=>void})
         const tickets: OrderTicket[] = []
         for (const order of summaries) {
           if (!current) return
-          if (order.status === 'REFUNDED' || (today && order.departureDate && order.departureDate > today)) continue
+          if (order.status === 'REFUNDED') continue
           const detail = await getOrderDetail(order.orderId)
           tickets.push(...detail.tickets)
         }
@@ -30,7 +30,7 @@ export function ServerFootprints({today,onBack}: {today:string;onBack:()=>void})
     }
     void load()
     return () => {current = false}
-  }, [attempt,today])
+  }, [attempt])
 
   if (error) return <div className="trEmpty" role="alert"><h2>旅行足迹加载失败</h2><p>{error}</p>
     <button className="primary" onClick={() => {setError(''); setAttempt(value => value + 1)}}>重试</button>

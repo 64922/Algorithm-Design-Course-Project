@@ -26,7 +26,11 @@ from app.ticketing.confirmation_common import targets_match
 from app.ticketing.confirmation_common import terminal_outcome as _terminal_outcome
 from app.ticketing.errors import OrderDataError, QuoteConditionError
 from app.ticketing.models import Order, OrderEvent, PendingOperationRecord, Ticket
-from app.ticketing.orders import compute_order_status
+from app.ticketing.orders import (
+    all_order_ticket_statuses,
+    compute_order_status,
+    load_ticket_snapshot,
+)
 from app.ticketing.refund_rules import assess_refund_fee, load_verified_refund_rule
 from app.ticketing.refund_schemas import (
     InventoryRestoration,
@@ -35,8 +39,6 @@ from app.ticketing.refund_schemas import (
 )
 from app.ticketing.refund_support import (
     ResolvedTicket,
-    _all_order_ticket_statuses,
-    load_ticket_snapshot,
     local_restoration_entries,
     money_text,
     order_status_label,
@@ -315,7 +317,7 @@ def _execute_refund_short_transaction(
             order, _resolved, restorations = _validate_refund_conditions(session, quote, now)
             ticket_ids = _apply_ticket_refunds(session, quote, order)
             _restore_local_inventory(session, restorations)
-            statuses = _all_order_ticket_statuses(session, order.id, now)
+            statuses = all_order_ticket_statuses(session, order.id, now)
             order_after = compute_order_status([status for _, status in statuses])
             _record_refund_event(
                 session,

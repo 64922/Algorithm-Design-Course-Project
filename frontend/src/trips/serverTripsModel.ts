@@ -5,9 +5,9 @@ import type {OrderSummary} from '../services/orders'
 
 export const TRIP_FILTERS = ['全部', '规划中', '待出发', '已结束'] as const
 export type TripFilter = 0 | 1 | 2 | 3
-export type TripState = 1 | 2 | 3 | 4
+export type TripState = 1 | 2 | 3 | 4 | 5
 type TripTicketState = 'COMPLETED' | 'INCOMPLETE'
-export type TripDisplayItem = TripListItem & {ticketState?: TripTicketState}
+export type TripDisplayItem = TripListItem & {ticketState?: TripTicketState | 'UNKNOWN'}
 type TripStatusItem = Pick<TripDisplayItem, 'status' | 'departureDate' | 'endDate' | 'ticketState'>
 
 export function tripTicketStates(orders: OrderSummary[]): Map<string, TripTicketState> {
@@ -25,6 +25,7 @@ export function tripStatus(
   today: string,
 ): TripState {
   if (item.status === 'DRAFT') return 1
+  if (item.ticketState === 'UNKNOWN') return 5
   if (item.ticketState === 'COMPLETED') return 3
   const first = item.departureDate ?? ''
   const last = item.endDate ?? first
@@ -34,6 +35,7 @@ export function tripStatus(
 }
 
 export function tripStateLabel(state: TripState): string {
+  if (state === 5) return '票务状态待确认'
   return state === 1 ? '规划中' : state === 2 ? '待出发' : state === 3 ? '已结束' : '进行中'
 }
 
