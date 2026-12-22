@@ -246,7 +246,7 @@ def confirm_booking(
                 message="待确认操作不存在或已清理",
             )
         if row.status == "SUCCEEDED":
-            return _success_result(database, operation_id, row, already=True)
+            return _success_result(database, operation_id, row, already=True, now=now_utc)
         if row.status != "PENDING":
             return _non_pending_result(row)
     blocked = review_before_write(database, operation_id, now_utc, online_review)
@@ -275,7 +275,7 @@ def confirm_booking(
                     message="待确认操作不存在或已清理",
                 )
             if row.status == "SUCCEEDED":
-                return _success_result(database, operation_id, row, already=True)
+                return _success_result(database, operation_id, row, already=True, now=now_utc)
             if row.status == "PENDING":
                 return ConfirmationResult(
                     operation_id=operation_id,
@@ -316,7 +316,7 @@ def confirm_booking(
         with database.session() as session:
             existing = session.get(PendingOperationRecord, operation_id)
         if existing is not None and existing.status == "SUCCEEDED":
-            return _success_result(database, operation_id, existing, already=True)
+            return _success_result(database, operation_id, existing, already=True, now=now_utc)
         return _terminal_outcome(
             database,
             operation_id,
@@ -338,18 +338,18 @@ def confirm_booking(
                 reason_code="OPERATION_NOT_FOUND",
                 message="待确认操作不存在或已清理",
             )
-        return _success_result(database, operation_id, row, already=False)
+        return _success_result(database, operation_id, row, already=False, now=now_utc)
 
 
 def lookup_confirmation(
-    database: Database, operation_id: uuid.UUID
+    database: Database, operation_id: uuid.UUID, *, now: datetime | None = None
 ) -> ConfirmationResult | None:
     with database.session() as session:
         row = session.get(PendingOperationRecord, operation_id)
         if row is None:
             return None
         if row.status == "SUCCEEDED":
-            return _success_result(database, operation_id, row, already=True)
+            return _success_result(database, operation_id, row, already=True, now=now)
         return _non_pending_result(row)
 
 

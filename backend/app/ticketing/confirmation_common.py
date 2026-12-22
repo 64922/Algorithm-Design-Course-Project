@@ -46,9 +46,11 @@ def parse_result(row: PendingOperationRecord) -> PendingResult | None:
         return None
 
 
-def order_detail(database: Database, order_id: uuid.UUID) -> GetOrderDetailsData | None:
+def order_detail(
+    database: Database, order_id: uuid.UUID, *, now: datetime | None
+) -> GetOrderDetailsData | None:
     with database.session() as session:
-        return get_order_details(session, order_id)
+        return get_order_details(session, order_id, now=now)
 
 
 def success_result(
@@ -57,11 +59,12 @@ def success_result(
     row: PendingOperationRecord,
     *,
     already: bool,
+    now: datetime | None,
 ) -> ConfirmationResult:
     payload = parse_result(row)
     order: GetOrderDetailsData | None = None
     if payload is not None and payload.order_id is not None:
-        order = order_detail(database, payload.order_id)
+        order = order_detail(database, payload.order_id, now=now)
     message = (
         payload.message
         if payload is not None
@@ -178,7 +181,7 @@ def terminal_outcome(
                 message="待确认操作不存在",
             )
         if row.status == "SUCCEEDED":
-            return success_result(database, operation_id, row, already=True)
+            return success_result(database, operation_id, row, already=True, now=now)
         return non_pending_result(row)
 
 

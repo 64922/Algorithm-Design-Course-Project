@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -18,7 +19,7 @@ from app.ticketing.errors import (
     TicketValidationError,
 )
 from app.ticketing.models import Order, Ticket
-from app.ticketing.orders import compute_order_status
+from app.ticketing.orders import compute_order_status, effective_ticket_status
 from app.ticketing.refund_schemas import (
     FeeItem,
     InventoryRestoration,
@@ -98,12 +99,20 @@ def resolve_refund_targets(
 
 
 def _all_order_ticket_statuses(
-    session: Session, order_id: uuid.UUID
+    session: Session, order_id: uuid.UUID, now: datetime
 ) -> list[tuple[uuid.UUID, str]]:
-    rows = session.execute(
-        select(Ticket.id, Ticket.status).where(Ticket.order_id == order_id)
-    ).all()
-    return [(row[0], str(row[1])) for row in rows]
+    rows = session.scalars(
+        select(Ticket).where(Ticket.order_id == order_id).execution_options(populate_existing=True)
+    )
+    return [
+        (
+            row.id,
+            effective_ticket_status(row.status, load_ticket_snapshot(row).arrival_at, now)
+            if row.status == "ISSUED"
+            else row.status,
+        )
+        for row in rows
+    ]
 
 
 def _status_after_refund(

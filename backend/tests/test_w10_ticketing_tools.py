@@ -225,6 +225,6 @@ def test_list_orders_and_get_order_details_handlers_read_only(settings: Settings
         with env.database.session() as session:
             rows = list(session.scalars(select(PendingOperationRecord)))
             assert len(rows) == 1 and rows[0].status == "SUCCEEDED"
-            assert get_order_details(session, order.order_id) is not None
+            assert get_order_details(session, order.order_id, now=NOW) is not None
     finally:
         env.close()

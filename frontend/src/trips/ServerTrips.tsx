@@ -6,19 +6,21 @@ import {
 import {CityGallery,cityImage} from '../Cities'
 import {ApiError} from '../services/conversations'
 import {formatYuan} from '../services/canvas'
+import {listOrders} from '../services/orders'
 import {
   copyTrip, deleteTrip, getTripDetail, listTrips, renameTrip, tripErrorMessage,
-  type TripDetail, type TripListItem,
+  type TripDetail,
 } from '../services/trips'
 import {ServerTripDetail} from './ServerTripDetail'
+import {ServerFootprints} from './ServerFootprints'
 import {
   ManageTripDialog, type ManageKind, type ManageTarget,
 } from './ServerTripDialogs'
 import {
   bannerTrip, buildCompareMetrics, compareLine, emptyCopy,
   filterTrips, formatDateRange, matchesTripFilter, todayLabel, TRIP_FILTERS,
-  tripBadgeLabel, tripBannerLabel, tripPhotoCity, tripStatus, tripStateLabel,
-  type TripFilter,
+  tripBadgeLabel, tripBannerLabel, tripPhotoCity, tripStatus, tripStateLabel, tripTicketStates,
+  type TripDisplayItem, type TripFilter,
 } from './serverTripsModel'
 import './trips.css'
 
@@ -34,7 +36,16 @@ function RouteLine({cities}: {cities: string[]}) {
     <span key={index}>{index > 0 && <ArrowRight/>}{city}</span>)}</div>
 }
 
-function itemFromDetail(detail: TripDetail, fallback?: TripListItem): TripListItem {
+async function loadTripLibrary() {
+  const [result, orders] = await Promise.all([listTrips(), listOrders()])
+  const ticketStates = tripTicketStates(orders)
+  return {
+    ...result,
+    items: result.items.map(item => ({...item, ticketState: ticketStates.get(item.id)})),
+  }
+}
+
+function itemFromDetail(detail: TripDetail, fallback?: TripDisplayItem): TripDisplayItem {
   const {canvas, plan} = detail
   const segments = [...canvas.segments].sort((a, b) => a.position - b.position)
   const cities = segments.length
@@ -46,6 +57,7 @@ function itemFromDetail(detail: TripDetail, fallback?: TripListItem): TripListIt
     status: plan.status,
     tripType: plan.tripType,
     revision: plan.revision,
+    ticketState: fallback?.ticketState,
     createdAt: fallback?.createdAt ?? plan.updatedAt,
     updatedAt: plan.updatedAt,
     originCity: segments[0]?.origin.city ?? null,
@@ -61,7 +73,7 @@ function itemFromDetail(detail: TripDetail, fallback?: TripListItem): TripListIt
 }
 
 export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
-  const [data, setData] = useState<{today: string; items: TripListItem[]} | null>(null)
+  const [data, setData] = useState<{today: string; items: TripDisplayItem[]} | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
@@ -92,7 +104,7 @@ export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
       setError('')
     }
     try {
-      const result = await listTrips()
+      const result = await loadTripLibrary()
       if (token !== listToken.current) return
       setData(result)
       setError('')
@@ -211,7 +223,7 @@ export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
 
   async function refreshDialogTarget(kind: ManageKind, id: string) {
     try {
-      const result = await listTrips()
+      const result = await loadTripLibrary()
       setData(result)
       const updated = result.items.find(item => item.id === id)
       if (updated) {
@@ -291,17 +303,6 @@ export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
     }
   }
 
-  if (loading && !data) {
-    return <div className="scroll trPage"><div className="trWrap trC">
-      <div className="trEmpty" role="status"><h2>正在加载行程…</h2></div>
-    </div></div>
-  }
-  if (error && !data) {
-    return <div className="scroll trPage"><div className="trWrap trC">
-      <div className="trEmpty"><TrainFront/><h2>行程列表加载失败</h2><p>{error}</p>
-        <button className="primary" onClick={() => void reloadList()}>重试</button></div>
-    </div></div>
-  }
   const today = data?.today ?? ''
   const items = data?.items ?? []
   const options = {query, filter, sort, today}
@@ -310,9 +311,9 @@ export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
   const selectedDetailItem = detail
     ? itemFromDetail(detail, items.find(item => item.id === detail.plan.id))
     : undefined
-  const main = !map && !detailId && !compare
+  const main = !map && !detailId && !compare && !!data
 
-  function renderBanner(item: TripListItem, featured: boolean, detailMode = false) {
+  function renderBanner(item: TripDisplayItem, featured: boolean, detailMode = false) {
     const photo = cityImage(tripPhotoCity(item))
     const checked = chosen.includes(item.id)
     return <div className="trBanner">
@@ -355,14 +356,15 @@ export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
             <button aria-pressed={!map} onClick={() => { setMap(false); closeDetail(); setCompare(false) }}><MapPinned/>行程计划</button>
             <button aria-pressed={map} onClick={() => { setMap(true); closeDetail(); setCompare(false) }}><Steps/>旅行足迹</button>
           </div>}
-        <span className="grow"/><small>模拟日期　{todayLabel(today)}</small>
+        <span className="grow"/>{today && <small>模拟日期　{todayLabel(today)}</small>}
         {main && <button className="primary" onClick={onStart}><CalendarPlus/>规划新行程</button>}
       </div>
 
-      {map ? <div className="trEmpty"><h2>还没有已完成的旅行</h2>
-        <p>完成模拟乘车后，足迹会按已保存订单统计。</p>
-        <button className="primary" onClick={() => setMap(false)}>返回行程计划</button>
-      </div> : detailId ? (
+      {map ? <ServerFootprints today={today} onBack={() => setMap(false)}/>
+      : loading && !data ? <div className="trEmpty" role="status"><h2>正在加载行程…</h2></div>
+      : error && !data ? <div className="trEmpty"><TrainFront/><h2>行程列表加载失败</h2><p>{error}</p>
+        <button className="primary" onClick={() => void reloadList()}>重试</button></div>
+      : detailId ? (
         detailLoading ? <div className="trEmpty" role="status"><h2>正在加载计划详情…</h2></div>
           : detailError ? <div className="trEmpty"><h2>计划详情加载失败</h2><p>{detailError}</p>
             <button className="primary" onClick={() => void openDetail(detailId)}>重试</button></div>

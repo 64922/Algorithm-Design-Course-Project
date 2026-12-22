@@ -247,7 +247,7 @@ def test_refund_confirm_rejects_tampered_targets_and_quote_without_side_effects(
             assert inventory_snapshot(env.database) == before_inventory
             assert counts(env.database)["order_events"] == before_events
             with env.database.session() as session:
-                detail = get_order_details(session, env.order.order_id)
+                detail = get_order_details(session, env.order.order_id, now=NOW)
             assert detail is not None and detail.status == "ISSUED"
 
         def tamper_targets(transform):  # type: ignore[no-untyped-def]

@@ -157,7 +157,7 @@ def estimate_refund(
     )
     rule_resolution: RefundRuleResolution = load_verified_refund_rule(session, now_utc)
     rule = rule_resolution.rule
-    statuses = _all_order_ticket_statuses(session, order.id)
+    statuses = _all_order_ticket_statuses(session, order.id, now_utc)
     order_before = compute_order_status([status for _, status in statuses])
     items: list[FeeItem] = []
     for ticket in resolved:
@@ -339,7 +339,7 @@ def build_refund_quote(
             )
         )
     restorations, online = local_restoration_entries(session, resolved)
-    statuses = _all_order_ticket_statuses(session, order.id)
+    statuses = _all_order_ticket_statuses(session, order.id, now_utc)
     order_before = compute_order_status([status for _, status in statuses])
     order_after = _status_after_refund(statuses, {ticket.row.id for ticket in resolved})
     segments = build_segments(resolved, items)

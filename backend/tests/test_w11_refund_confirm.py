@@ -137,7 +137,7 @@ def test_confirm_single_ticket_partial_refund_inventory_event_history_and_idempo
         assert repeat.order is not None and repeat.order.status == "PARTIALLY_REFUNDED"
         assert table_counts(env.database) == counts
         assert inventory_snapshot(env.database) == after_inventory
-        looked = lookup_confirmation(env.database, quote.operation_id)
+        looked = lookup_confirmation(env.database, quote.operation_id, now=NOW)
         assert looked is not None and looked.succeeded is True
         assert looked.order is not None and looked.order.status == "PARTIALLY_REFUNDED"
         assert conversation_id
@@ -235,7 +235,7 @@ def test_partial_then_full_refund_restores_all_inventory_and_updates_status(
         after_inventory = inventory_snapshot(env.database)
         expected_total = _expected_inventory_delta(env, [first, *remaining])
         with env.database.session() as session:
-            detail = get_order_details(session, env.order.order_id)
+            detail = get_order_details(session, env.order.order_id, now=NOW)
         assert detail is not None and detail.status == "REFUNDED"
         for key, count in expected_total.items():
             before_value = before_inventory.get(key)

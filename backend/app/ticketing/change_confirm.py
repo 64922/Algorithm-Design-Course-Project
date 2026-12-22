@@ -38,6 +38,7 @@ from app.ticketing.inventory_schemas import (
 from app.ticketing.models import OrderEvent, PendingOperationRecord, Ticket
 from app.ticketing.orders import compute_order_status
 from app.ticketing.refund_support import (
+    _all_order_ticket_statuses,
     money_text,
     order_status_label,
 )
@@ -251,10 +252,8 @@ def _execute_change_short_transaction(
             session, restorations=restorations, deductions=deductions
         )
         session.flush()
-        rows_status = list(
-            session.scalars(select(Ticket.status).where(Ticket.order_id == order.id))
-        )
-        order_after = compute_order_status([str(status) for status in rows_status])
+        statuses = _all_order_ticket_statuses(session, order.id, now)
+        order_after = compute_order_status([status for _, status in statuses])
         _record_change_event(
             session,
             order_id=order.id,
@@ -334,7 +333,7 @@ def confirm_change(
                 message="待确认操作类型不是改签报价",
             )
         if row.status == "SUCCEEDED":
-            return _success_result(database, operation_id, row, already=True)
+            return _success_result(database, operation_id, row, already=True, now=now_utc)
         if row.status != "PENDING":
             return _non_pending_result(row)
     try:
@@ -363,7 +362,7 @@ def confirm_change(
                     message="待确认操作不存在或已清理",
                 )
             if row.status == "SUCCEEDED":
-                return _success_result(database, operation_id, row, already=True)
+                return _success_result(database, operation_id, row, already=True, now=now_utc)
             if row.status == "PENDING":
                 return ConfirmationResult(
                     operation_id=operation_id,
@@ -403,7 +402,7 @@ def confirm_change(
         with database.session() as session:
             existing = session.get(PendingOperationRecord, operation_id)
         if existing is not None and existing.status == "SUCCEEDED":
-            return _success_result(database, operation_id, existing, already=True)
+            return _success_result(database, operation_id, existing, already=True, now=now_utc)
         return _terminal_outcome(
             database,
             operation_id,
@@ -425,7 +424,7 @@ def confirm_change(
                 reason_code="OPERATION_NOT_FOUND",
                 message="待确认操作不存在或已清理",
             )
-        return _success_result(database, operation_id, row, already=False)
+        return _success_result(database, operation_id, row, already=False, now=now_utc)
 
 
 __all__ = ["confirm_change", "review_change_before_write"]

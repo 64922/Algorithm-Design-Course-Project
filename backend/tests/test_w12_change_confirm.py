@@ -77,7 +77,7 @@ def test_confirm_change_replaces_old_ticket_links_new_ticket_and_is_idempotent(
         assert result.succeeded is True and result.already_succeeded is False
         assert result.status == "SUCCEEDED" and result.order is not None
         with env.database.session() as session:
-            detail = get_order_details(session, env.order.order_id)
+            detail = get_order_details(session, env.order.order_id, now=NOW)
         # 确认
         assert detail is not None
         assert detail.status == "ISSUED"
