@@ -35,6 +35,7 @@ from app.ticketing.refund_schemas import (
 )
 from app.ticketing.refund_support import (
     ResolvedTicket,
+    _all_order_ticket_statuses,
     load_ticket_snapshot,
     local_restoration_entries,
     money_text,
@@ -314,10 +315,8 @@ def _execute_refund_short_transaction(
             order, _resolved, restorations = _validate_refund_conditions(session, quote, now)
             ticket_ids = _apply_ticket_refunds(session, quote, order)
             _restore_local_inventory(session, restorations)
-            rows_status = list(
-                session.scalars(select(Ticket.status).where(Ticket.order_id == order.id))
-            )
-            order_after = compute_order_status([str(status) for status in rows_status])
+            statuses = _all_order_ticket_statuses(session, order.id, now)
+            order_after = compute_order_status([status for _, status in statuses])
             _record_refund_event(
                 session,
                 order_id=order.id,
@@ -381,7 +380,7 @@ def confirm_refund(
                 message="待确认操作类型不是退票报价",
             )
         if row.status == "SUCCEEDED":
-            return _success_result(database, operation_id, row, already=True)
+            return _success_result(database, operation_id, row, already=True, now=now_utc)
         if row.status != "PENDING":
             return _non_pending_result(row)
     try:
@@ -410,7 +409,7 @@ def confirm_refund(
                     message="待确认操作不存在或已清理",
                 )
             if row.status == "SUCCEEDED":
-                return _success_result(database, operation_id, row, already=True)
+                return _success_result(database, operation_id, row, already=True, now=now_utc)
             if row.status == "PENDING":
                 return ConfirmationResult(
                     operation_id=operation_id,
@@ -450,7 +449,7 @@ def confirm_refund(
         with database.session() as session:
             existing = session.get(PendingOperationRecord, operation_id)
         if existing is not None and existing.status == "SUCCEEDED":
-            return _success_result(database, operation_id, existing, already=True)
+            return _success_result(database, operation_id, existing, already=True, now=now_utc)
         return _terminal_outcome(
             database,
             operation_id,
@@ -472,7 +471,7 @@ def confirm_refund(
                 reason_code="OPERATION_NOT_FOUND",
                 message="待确认操作不存在或已清理",
             )
-        return _success_result(database, operation_id, row, already=False)
+        return _success_result(database, operation_id, row, already=False, now=now_utc)
 
 
 __all__ = ["confirm_refund", "review_refund_before_write"]

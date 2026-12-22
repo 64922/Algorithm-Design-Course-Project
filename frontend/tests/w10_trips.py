@@ -136,7 +136,7 @@ def main() -> None:
                         assert api.get(f"/api/trips/{plan1}").json()["revision"] == 2
                         first_title = saved1["plan"]["title"]
 
-                        # 2. 通过文字创建不同路线/日期/状态的计划：待出发、已结束与规划中。
+                        # 2. 通过文字创建不同路线、日期和保存状态的计划。
                         loc("button.new").click()
                         conv2, plan2 = send_and_get_plan(
                             plan_text("一个人", "成都", "重庆", FUTURE2, budget=1200)
@@ -147,7 +147,7 @@ def main() -> None:
                             plan_text("一个人", "北京", "上海", FUTURE4, budget=1500)
                         )
                         save_current_plan()
-                        # 通过画布编辑改期到过去并重新保存，验证已结束分类与改期。
+                        # 通过画布编辑改期到过去并重新保存，验证日期已过但无有效票的计划归入规划中分类。
                         label("编辑条件").click()
                         edit3 = page.get_by_role("dialog")
                         edit3.locator(".prDates input[type='date']").nth(0).fill(PAST.isoformat())
@@ -163,9 +163,9 @@ def main() -> None:
                         save_dialog3.get_by_role("button", name="更新原计划").click()
                         toast("已保存行程")
                         expect(loc(".prDock .prPrimary")).to_have_text("已保存")
-                        ended = api.get(f"/api/trips/{plan3}").json()
-                        assert ended["plan"]["status"] == "SAVED"
-                        assert ended["plan"]["segments"][0]["constraints"]["departure_date"] == PAST.isoformat()
+                        past_plan = api.get(f"/api/trips/{plan3}").json()
+                        assert past_plan["plan"]["status"] == "SAVED"
+                        assert past_plan["plan"]["segments"][0]["constraints"]["departure_date"] == PAST.isoformat()
                         loc("button.new").click()
                         conv4, plan4 = send_and_get_plan(
                             plan_text("一个人", "南京", "上海", FUTURE3, budget=900)
@@ -192,19 +192,19 @@ def main() -> None:
 
                         filters = loc(".trFilters button")
                         expect(filters.nth(0)).to_contain_text("4")
-                        expect(filters.nth(1)).to_contain_text("1")
+                        expect(filters.nth(1)).to_contain_text("2")
                         expect(filters.nth(2)).to_contain_text("2")
-                        expect(filters.nth(3)).to_contain_text("1")
+                        expect(filters.nth(3)).to_contain_text("0")
                         filters.nth(1).click()
-                        expect(cards).to_have_count(1)
-                        expect(cards.first).to_contain_text("规划中")
+                        expect(cards).to_have_count(2)
+                        expect(cards.filter(has_text="北京至上海单程")).to_contain_text("规划中")
                         expect(loc(".trBanner")).to_have_count(0)
                         filters.nth(2).click()
                         expect(cards).to_have_count(2)
                         expect(loc(".trBanner")).to_be_visible()
                         filters.nth(3).click()
-                        expect(cards).to_have_count(1)
-                        expect(cards.first).to_contain_text("已结束")
+                        expect(cards).to_have_count(0)
+                        expect(loc(".trEmpty h2")).to_have_text("没有匹配的行程")
                         expect(loc(".trBanner")).to_have_count(0)
                         filters.nth(0).click()
                         expect(cards).to_have_count(4)

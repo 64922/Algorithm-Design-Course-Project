@@ -208,7 +208,7 @@ def test_plan_rename_before_confirm_keeps_pending_and_plan_delete_keeps_refund_h
                 session, env.ticketing.plan.id, expected_revision=2
             )
         with env.database.session() as session:
-            detail = get_order_details(session, env.order.order_id)
+            detail = get_order_details(session, env.order.order_id, now=NOW)
         assert detail is not None
         assert detail.trip_id is None
         assert detail.status == "PARTIALLY_REFUNDED"

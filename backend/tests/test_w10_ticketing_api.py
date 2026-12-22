@@ -242,10 +242,10 @@ def test_orders_rest_status_filter_computed_from_tickets(settings: Settings) -> 
                 assert second is not None
                 second.status = "COMPLETED"
             assert [item["order_id"] for item in client.get(
-                "/api/orders", params={"status": "PARTIALLY_REFUNDED"}
+                "/api/orders", params={"status": "COMPLETED"}
             ).json()["items"]] == [str(order1.order_id)]
             detail = client.get(f"/api/orders/{order1.order_id}").json()
-            assert detail["status"] == "PARTIALLY_REFUNDED"
+            assert detail["status"] == "COMPLETED"
             assert len(detail["tickets"]) == 2
     finally:
         env.close()

@@ -128,12 +128,12 @@ def test_confirm_round_trip_creates_one_order_four_tickets_event_and_deducts_inv
         }
 
         # 按操作 ID 核对（结果未知/断线恢复路径）。
-        looked = lookup_confirmation(env.database, quote.operation_id)
+        looked = lookup_confirmation(env.database, quote.operation_id, now=NOW)
         assert looked is not None and looked.succeeded is True
         assert looked.order is not None and looked.order.order_id == order.order_id
         with env.database.session() as session:
-            all_orders = list_orders(session)
-            detail = get_order_details(session, order.order_id)
+            all_orders = list_orders(session, now=NOW)
+            detail = get_order_details(session, order.order_id, now=NOW)
             events = list_order_events(session, order.order_id)
         assert len(all_orders) == 1 and all_orders[0].order_id == order.order_id
         assert detail is not None and len(detail.tickets) == 4
@@ -164,13 +164,13 @@ def test_issued_ticket_snapshot_is_immutable_after_plan_and_name_changes(
             )
             renamed_passenger(session, env.passengers[0].id, "后来改名")
         with env.database.session() as session:
-            after_rename = get_order_details(session, original_order_id)
+            after_rename = get_order_details(session, original_order_id, now=NOW)
         assert after_rename is not None
         assert after_rename.tickets[0].model_dump(mode="json") == original_snapshot
         with env.database.session() as session:
             trips_service.delete_trip(session, env.plan.id, expected_revision=2)
         with env.database.session() as session:
-            after_delete = get_order_details(session, original_order_id)
+            after_delete = get_order_details(session, original_order_id, now=NOW)
             order_row = session.get(Order, original_order_id)
             tickets = list(session.scalars(select(Ticket)))
             events = list(session.scalars(select(OrderEvent)))
@@ -181,7 +181,7 @@ def test_issued_ticket_snapshot_is_immutable_after_plan_and_name_changes(
         assert after_delete.tickets[0].passenger_name == "办理时姓名"
         assert len(tickets) == 1 and len(events) == 1
         with env.database.session() as session:
-            assert list_orders(session, trip_id=env.plan.id) == []
+            assert list_orders(session, trip_id=env.plan.id, now=NOW) == []
     finally:
         env.close()
 

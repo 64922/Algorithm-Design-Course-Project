@@ -440,6 +440,7 @@ def build_ticketing_handlers(
                     query=request.query,
                     status=request.status,
                     departure_date=request.departure_date,
+                    now=now_value(),
                 )
         except TicketValidationError as error:
             return error_result(
@@ -466,7 +467,9 @@ def build_ticketing_handlers(
             return invalid_output(GetOrderDetailsOutput, "订单 ID 不合法")
         try:
             with database.session() as session:
-                detail = ticketing_service.get_order_details(session, request.order_id)
+                detail = ticketing_service.get_order_details(
+                    session, request.order_id, now=now_value()
+                )
         except OrderDataError as error:
             return error_result(
                 GetOrderDetailsOutput, ToolStatus.FAILED, error.code, error.message, False

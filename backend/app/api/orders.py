@@ -91,6 +91,7 @@ def list_orders(
                 status=status,
                 departure_date=departure_date,
                 trip_id=trip_id,
+                now=clock_of(request)(),
             )
     except TicketValidationError as error:
         return json_error(
@@ -249,7 +250,7 @@ def get_order(request: Request, order_id: uuid.UUID) -> object:
     database = database_of(request)
     try:
         with database.session() as session:
-            detail = ticketing_service.get_order_details(session, order_id)
+            detail = ticketing_service.get_order_details(session, order_id, now=clock_of(request)())
     except OrderDataError as error:
         return json_error(request, 422, "ORDER_INVALID", error.message, retryable=False)
     except SQLAlchemyError:

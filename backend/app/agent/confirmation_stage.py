@@ -286,7 +286,7 @@ async def execute_confirmation_stage(
             verified: ConfirmationResult | None = None
             try:
                 verified = ticketing_service.lookup_confirmation(
-                    database, snapshot.operation_id
+                    database, snapshot.operation_id, now=_now(registry)
                 )
             except Exception as lookup_error:
                 logger.warning(
