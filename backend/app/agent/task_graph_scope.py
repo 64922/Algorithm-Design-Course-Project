@@ -17,6 +17,7 @@ _OBJECT_KEYS: dict[str, str] = {
     "trip_id": "trip",
     "order_id": "order",
     "candidate_id": "candidate",
+    "replacement_id": "candidate",
     "option_id": "option",
     "ticket_id": "ticket",
 }

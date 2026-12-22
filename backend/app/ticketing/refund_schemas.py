@@ -9,6 +9,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.railway.enums import DataSource, SeatType, TrainType
+from app.ticketing.change_schemas import (
+    ChangeImpact,
+    ChangeSegmentImpact,
+    TicketReplacement,
+)
+from app.ticketing.inventory_schemas import InventoryRestoration
 from app.tool_contract import ToolResult
 
 RefundOrderStatus = Literal["ISSUED", "PARTIALLY_REFUNDED", "REFUNDED", "COMPLETED"]
@@ -40,22 +46,23 @@ class FeeItem(BaseModel):
     refund_amount_fen: int | None = Field(default=None, ge=0)
     reason_code: str | None = None
     message: str | None = None
+    new_price_fen: int | None = Field(default=None, ge=0)
+    price_difference_fen: int | None = None
+    settlement_fen: int | None = None
+    new_candidate_id: uuid.UUID | None = None
+    new_train_number: str | None = None
+    new_train_type: TrainType | None = None
+    new_origin_station_name: str | None = None
+    new_destination_station_name: str | None = None
+    new_departure_at: datetime | None = None
+    new_arrival_at: datetime | None = None
+    new_seat_type: SeatType | None = None
+    new_source: DataSource | None = None
 
-    @field_validator("departure_at")
+    @field_validator("departure_at", "new_departure_at", "new_arrival_at")
     @classmethod
     def _aware(cls, value: datetime | None) -> datetime | None:
-        return None if value is None else _utc(value, "出发时间")
-
-
-class InventoryRestoration(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    service_id: uuid.UUID
-    candidate_id: uuid.UUID
-    seat_type: SeatType
-    segment_position: int = Field(ge=1, le=4)
-    leg_position: int = Field(ge=1, le=2)
-    restore_count: int = Field(ge=1, le=10)
+        return None if value is None else _utc(value)
 
 
 class RefundSegmentImpact(BaseModel):
@@ -105,6 +112,8 @@ class EstimateFeeInput(BaseModel):
     ticket_ids: list[uuid.UUID] = Field(min_length=1)
     action: Literal["REFUND", "CHANGE"]
     replacement_id: uuid.UUID | None = None
+    replacement_seat_type: SeatType | None = None
+    replacements: list[TicketReplacement] | None = None
 
     @field_validator("ticket_ids")
     @classmethod
@@ -115,8 +124,21 @@ class EstimateFeeInput(BaseModel):
 
     @model_validator(mode="after")
     def _require_replacement_for_change(self) -> EstimateFeeInput:
-        if self.action == "CHANGE" and self.replacement_id is None:
-            raise ValueError("改签试算必须指定替代车次")
+        if self.action == "CHANGE":
+            if self.replacements is not None:
+                if self.replacement_id is not None or self.replacement_seat_type is not None:
+                    raise ValueError("逐票替换对象不能与统一替代车次混用")
+                replaced = [item.ticket_id for item in self.replacements]
+                if (
+                    len(set(replaced)) != len(replaced)
+                    or set(replaced) != set(self.ticket_ids)
+                    or len(replaced) != len(self.ticket_ids)
+                ):
+                    raise ValueError("逐票替换对象必须与目标票集一一对应")
+            elif self.replacement_id is None:
+                raise ValueError("改签试算必须指定替代车次")
+        elif self.replacements is not None or self.replacement_seat_type is not None:
+            raise ValueError("退票试算不接受替代车次")
         return self
 
 
@@ -134,6 +156,11 @@ class EstimateFeeData(BaseModel):
     impact: RefundImpact | None = None
     reason_code: str | None = None
     message: str | None = None
+    total_price_difference_fen: int | None = None
+    total_settlement_fen: int | None = None
+    settlement_direction: Literal["PAY", "REFUND", "EVEN"] | None = None
+    change_segments: list[ChangeSegmentImpact] = Field(default_factory=list)
+    change_impact: ChangeImpact | None = None
 
 
 class EstimateFeeOutput(ToolResult[EstimateFeeData]):
@@ -385,4 +412,5 @@ __all__ = [
     "RefundQuotePassenger",
     "RefundQuoteTicket",
     "RefundSegmentImpact",
+    "TicketReplacement",
 ]

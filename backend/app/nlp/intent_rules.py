@@ -59,7 +59,7 @@ _QUERY_ORDER_RE = re.compile(r"订单|我的票|已购票|买过的票|查询订
 _ORDER_QUERY_CUE_RE = re.compile(
     r"订单.{0,4}(?:状态|详情|信息|记录|列表|号)|"
     r"(?:查看|查询|查一下|查下|看一下|核对|确认).{0,8}订单|"
-    r"我的订单|所有订单|历史订单|已出票|已退票|部分退票"
+    r"我的订单|所有订单|历史订单|已出票|已退票|已改签|部分退票"
 )
 _CONFIRM_BOOKING_RE = re.compile(
     r"^(?:确认|确定|同意)[，,\s]*(?:模拟)?\s*"
@@ -68,6 +68,10 @@ _CONFIRM_BOOKING_RE = re.compile(
 _CONFIRM_REFUND_RE = re.compile(
     r"^(?:确认|确定|同意)[，,\s]*(?:模拟)?\s*"
     r"(?:退票|退款|办理(?:模拟)?(?:退票|退款))"
+)
+_CONFIRM_CHANGE_RE = re.compile(
+    r"^(?:确认|确定|同意)[，,\s]*(?:模拟)?\s*"
+    r"(?:改签|办理(?:模拟)?改签)"
 )
 _NEGATIVE_REFUND_RE = re.compile(
     r"(?:先|暂|暂时|现在|目前)?不(?:要|用|再|需要|打算|准备)?退票|"
@@ -185,8 +189,9 @@ def detect_intents(text: str) -> tuple[list[BusinessIntent], RuleConfidence, boo
         return [BusinessIntent.CANCEL], "HIGH", False
     confirm_booking_phrase = bool(_CONFIRM_BOOKING_RE.match(text.strip()))
     confirm_refund_phrase = bool(_CONFIRM_REFUND_RE.match(text.strip()))
+    confirm_change_phrase = bool(_CONFIRM_CHANGE_RE.match(text.strip()))
     if (
-        (confirm_booking_phrase or confirm_refund_phrase)
+        (confirm_booking_phrase or confirm_refund_phrase or confirm_change_phrase)
         and not confirmation_invalidated
         and not order_query_context
     ):
@@ -234,8 +239,11 @@ def detect_intents(text: str) -> tuple[list[BusinessIntent], RuleConfidence, boo
     ):
         if not order_query_context:
             intents.append(BusinessIntent.REFUND_TICKET)
-    elif not policy_question and _CHANGE_RE.search(text) and not re.search(
-        r"规定|政策|规则", text
+    elif (
+        not policy_question
+        and not confirmation_invalidated
+        and _CHANGE_RE.search(text)
+        and not re.search(r"规定|政策|规则", text)
     ):
         if not order_query_context:
             intents.append(BusinessIntent.CHANGE_TICKET)

@@ -117,6 +117,24 @@ describe('正式订单服务协议解析', () => {
     expect(() => parseOrderDetail({...detailRaw, ticket_count: 2})).toThrow(ApiError)
     expect(() => parseOrderDetail({...detailRaw, tickets: [{...ticketRaw, order_id: 'o2'}]}))
       .toThrow(ApiError)
+    const changedOld = {...ticketRaw, ticket_id: 'tk0', status: 'CHANGED'}
+    const replacement = {
+      ...ticketRaw,
+      ticket_id: 'tk1',
+      replaces_ticket_id: 'tk0',
+    }
+    const changedDetail = parseOrderDetail({
+      ...detailRaw,
+      tickets: [changedOld, replacement],
+      ticket_count: 1,
+    })
+    expect(changedDetail.tickets).toHaveLength(2)
+    expect(changedDetail.tickets[0].status).toBe('CHANGED')
+    expect(changedDetail.tickets[1].replacesTicketId).toBe('tk0')
+    expect(() => parseOrderDetail({
+      ...detailRaw,
+      tickets: [ticketRaw, {...replacement, ticket_id: 'tk2'}],
+    })).toThrow(ApiError)
     expect(() => parseOrderEvent({...eventRaw, amount_fen: -1})).toThrow(ApiError)
   })
 

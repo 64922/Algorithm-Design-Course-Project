@@ -126,6 +126,7 @@ def test_registry_marks_only_delivered_capabilities_available_and_never_fakes_su
             "estimate_fee",
             "prepare_booking",
             "prepare_refund",
+            "prepare_change",
         ):
             spec = registry.spec(name)
             assert spec is not None
@@ -135,17 +136,8 @@ def test_registry_marks_only_delivered_capabilities_available_and_never_fakes_su
 
         assert registry.spec("prepare_booking").mode is ToolMode.WRITE
         assert registry.spec("prepare_refund").mode is ToolMode.WRITE
+        assert registry.spec("prepare_change").mode is ToolMode.WRITE
         assert registry.spec("estimate_fee").mode is ToolMode.READ
-
-        for name in (
-            "prepare_change",
-        ):
-            spec = registry.spec(name)
-            assert spec is not None
-            assert spec.available is False
-            assert spec.handler is None
-            assert spec.unavailable_reason
-            assert any("\u4e00" <= char <= "\u9fff" for char in spec.unavailable_reason)
 
         knowledge = registry.spec("search_railway_knowledge")
         source = registry.spec("get_knowledge_source")
@@ -252,7 +244,7 @@ def test_graph_validation_rejects_unknown_fields_tools_unavailable_duplicates_de
                 registry,
                 context,
             )
-        assert exc.value.code == "TOOL_NOT_AVAILABLE"
+        assert exc.value.code == "INVALID_PARAMS"
 
         with pytest.raises(TaskGraphError) as exc:
             validate_task_graph(

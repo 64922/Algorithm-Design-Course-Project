@@ -143,10 +143,19 @@ const ITEM_KEYS = [
   'destination_station_name', 'departure_at', 'seat_type', 'source', 'price_fen',
   'refund_amount_fen', 'reason_code', 'message',
 ] as const
+const CHANGE_OPTIONAL_ITEM_KEYS = [
+  'new_price_fen', 'price_difference_fen', 'settlement_fen', 'new_candidate_id',
+  'new_train_number', 'new_train_type', 'new_origin_station_name',
+  'new_destination_station_name', 'new_departure_at', 'new_arrival_at',
+  'new_seat_type', 'new_source',
+] as const
 
 function parseItem(value: unknown): RefundFeeItem {
   const raw = obj(value, '退票试算明细')
-  exact(raw, ITEM_KEYS, '退票试算明细')
+  keys(raw, [...ITEM_KEYS, ...CHANGE_OPTIONAL_ITEM_KEYS], '退票试算明细')
+  for (const key of ITEM_KEYS) {
+    if (!(key in raw)) throw fail(`退票试算明细字段 ${key} `)
+  }
   const nOptionalInt = (key: string, min: number, max = Infinity) => {
     const parsed = nint(raw[key], key, min)
     if (parsed !== null && parsed > max) throw fail(key)
@@ -248,10 +257,17 @@ const ESTIMATE_KEYS = [
   'order_id', 'action', 'items', 'total_fee_fen', 'total_refund_fen',
   'fee_rule_version', 'fee_rule_source', 'segments', 'impact', 'reason_code', 'message',
 ] as const
+const CHANGE_OPTIONAL_ESTIMATE_KEYS = [
+  'total_price_difference_fen', 'total_settlement_fen', 'settlement_direction',
+  'change_segments', 'change_impact',
+] as const
 
 export function parseRefundEstimate(value: unknown): RefundEstimate {
   const raw = obj(value, '退票试算')
-  exact(raw, ESTIMATE_KEYS, '退票试算')
+  keys(raw, [...ESTIMATE_KEYS, ...CHANGE_OPTIONAL_ESTIMATE_KEYS], '退票试算')
+  for (const key of ESTIMATE_KEYS) {
+    if (!(key in raw)) throw fail(`退票试算字段 ${key} `)
+  }
   const action = oneOf(raw.action, ['REFUND'] as const, 'action')
   return {
     orderId: str(raw.order_id, 'order_id'),

@@ -212,9 +212,22 @@ export function parseOrderDetail(value: unknown): OrderDetail {
   const summary = parseSummaryFields(raw, '订单详情')
   const tickets = arr(raw.tickets, 'tickets').map(parseOrderTicket)
   const history = arr(raw.history, 'history').map(parseOrderEvent)
-  if (tickets.length !== summary.ticketCount) throw fail('票据数量')
+  const activeTickets = tickets.filter(ticket => ticket.status !== 'CHANGED')
+  if (activeTickets.length !== summary.ticketCount) throw fail('票据数量')
+  const byId = new Map(tickets.map(ticket => [ticket.ticketId, ticket]))
+  const replacedOldIds = new Set<string>()
   for (const ticket of tickets) {
     if (ticket.orderId !== summary.orderId) throw fail('票据订单归属')
+    if (ticket.replacesTicketId !== null) {
+      const old = byId.get(ticket.replacesTicketId)
+      if (!old || old.status !== 'CHANGED' || replacedOldIds.has(old.ticketId)) {
+        throw fail('票据替换关系')
+      }
+      if (old.passengerId !== ticket.passengerId || old.orderId !== ticket.orderId) {
+        throw fail('票据替换关系')
+      }
+      replacedOldIds.add(old.ticketId)
+    }
   }
   return {...summary, tickets, history}
 }
