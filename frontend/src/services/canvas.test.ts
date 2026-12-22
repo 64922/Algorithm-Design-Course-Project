@@ -4,6 +4,7 @@ import {
   getConversationCanvas,
   getTrip,
   modifyTrip,
+  modifyTripSelection,
   parseCanvasData,
   sourceLabel,
   tryParseCanvasUpdatedPayload,
@@ -191,6 +192,47 @@ describe('正式画布 REST 与草稿映射', () => {
       latestTripId: 'trip-1',
       retryable: true,
     } satisfies Partial<ApiError>)
+  })
+
+  it('对比采用通过服务层构造 selection 协议字段', async () => {
+    const calls: {input: string; init?: RequestInit}[] = []
+    const fetchImpl: FetchLike = async (input, init) => {
+      calls.push({input, init})
+      return jsonResponse({
+        revision: 2,
+        changes: {selection: {result_set_id: 'set-1', segment_option_ids: ['opt-1', 'opt-2']}},
+        affected_segments: [1, 2],
+        canvas: sampleCanvasRaw({revision: 2}),
+      })
+    }
+    const combined = await modifyTripSelection(
+      'trip-1',
+      {
+        expectedRevision: 1,
+        resultSetId: 'set-1',
+        selection: {segmentOptionIds: ['opt-1', 'opt-2']},
+      },
+      fetchImpl,
+    )
+    expect(combined.revision).toBe(2)
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      expected_revision: 1,
+      changes: {
+        selection: {
+          result_set_id: 'set-1',
+          segment_option_ids: ['opt-1', 'opt-2'],
+        },
+      },
+    })
+    await modifyTripSelection(
+      'trip-1',
+      {expectedRevision: 2, resultSetId: 'set-2', selection: {optionId: 'opt-3'}},
+      fetchImpl,
+    )
+    expect(JSON.parse(String(calls[1].init?.body))).toEqual({
+      expected_revision: 2,
+      changes: {selection: {result_set_id: 'set-2', option_id: 'opt-3'}},
+    })
   })
 
   it('GET /trips 与会话 state.last_canvas 恢复解析，非法画布安全忽略', async () => {

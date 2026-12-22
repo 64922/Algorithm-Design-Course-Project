@@ -97,6 +97,32 @@ export async function modifyTrip(
   }
 }
 
+export type ComparisonSelection =
+  | {optionId: string}
+  | {segmentOptionIds: string[]}
+
+export async function modifyTripSelection(
+  tripId: string,
+  input: {
+    expectedRevision: number
+    resultSetId: string
+    selection: ComparisonSelection
+  },
+  fetchImpl?: FetchLike,
+): Promise<CanvasModifyResult> {
+  const selection = 'optionId' in input.selection
+    ? {option_id: input.selection.optionId}
+    : {segment_option_ids: input.selection.segmentOptionIds}
+  return modifyTrip(
+    tripId,
+    {
+      expectedRevision: input.expectedRevision,
+      changes: {selection: {result_set_id: input.resultSetId, ...selection}},
+    },
+    fetchImpl,
+  )
+}
+
 export type ConversationCanvasState = {
   canvas: CanvasData | null
   activePlan: {tripId: string; revision: number} | null

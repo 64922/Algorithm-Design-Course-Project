@@ -5,7 +5,8 @@ import {
 } from 'lucide-react'
 import {ApiError} from '../services/conversations'
 import {
-  formatYuan, modifyTrip, type CanvasData, type ComparisonOption,
+  formatYuan, modifyTripSelection, type CanvasData,
+  type ComparisonOption, type ComparisonSelection,
 } from '../services/canvas'
 import type {ServerCompareView} from './serverCompareState'
 import {
@@ -71,14 +72,15 @@ export function ServerCompare({
   const maxTotal = Math.max(...rows.map(option => option.totalPriceFen ?? 0), 0)
   const firstLeg = orderedSegments[0]?.legs[0]
 
-  async function submitSelection(selection: {option_id?: string; segment_option_ids?: string[]}) {
+  async function submitSelection(selection: ComparisonSelection) {
     if (!comparison || pending) return
     setPending(true)
     setSubmitError('')
     try {
-      const result = await modifyTrip(canvas.planId, {
+      const result = await modifyTripSelection(canvas.planId, {
         expectedRevision: canvas.revision,
-        changes: {selection: {result_set_id: comparison.resultSetId, ...selection}},
+        resultSetId: comparison.resultSetId,
+        selection,
       })
       if (!result.canvas) {
         setSubmitError('服务未返回最新画布，请稍后重试')
@@ -121,7 +123,7 @@ export function ServerCompare({
       notice('需要替换的行程段已锁定，请先解锁。')
       return
     }
-    void submitSelection({option_id: option.optionId})
+    void submitSelection({optionId: option.optionId})
   }
 
   function adoptCombo(mix: number[] = current) {
@@ -139,7 +141,7 @@ export function ServerCompare({
       notice(measured?.problem || '请先指定要组合的行程段。')
       return
     }
-    void submitSelection({segment_option_ids: mix.map(index => rows[index].optionId)})
+    void submitSelection({segmentOptionIds: mix.map(index => rows[index].optionId)})
   }
 
   function selectSegment(segmentIndex: number, optionIndex: number) {
@@ -187,7 +189,7 @@ export function ServerCompare({
     locks: view.locks, mix: view.mix, current, custom,
     setScore: view.setScore, clearSelection: view.clearSelection, setMix: view.setMix,
     setLocks: view.setLocks, clearSubmitError: () => setSubmitError(''), notice, onRetry,
-    adoptOption: (option: ComparisonOption) => { void submitSelection({option_id: option.optionId}) },
+    adoptOption: (option: ComparisonOption) => { void submitSelection({optionId: option.optionId}) },
     adoptCombo: () => { void adoptCombo() },
     compose,
   }
