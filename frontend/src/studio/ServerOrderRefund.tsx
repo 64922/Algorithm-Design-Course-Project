@@ -158,7 +158,7 @@ export function ServerOrderRefund({detail, onRefunded}: Props) {
   return <section className="sxBox sxRefundBox">
     <h3><Undo2/>模拟退票 <small>仅对所选已出票票据办理，其他票保持不变</small></h3>
     {!groups.length
-      ? <p>当前没有可退的已出票票据。改签等后续能力尚未开放。</p>
+      ? <p>当前没有可退的已出票票据。</p>
       : <>
         {groups.map(group => {
           const allSelected = group.selectableIds.every(id => selectedIds.includes(id))

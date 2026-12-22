@@ -62,9 +62,9 @@ def test_ticketing_tool_handlers_prepare_authorization_validation_and_cancel(
         refund_spec = registry.spec("prepare_refund")
         assert refund_spec is not None and refund_spec.available
         assert refund_spec.handler is not None and refund_spec.mode is ToolMode.WRITE
-        for name in ("prepare_change",):
-            spec = registry.spec(name)
-            assert spec is not None and not spec.available and spec.handler is None
+        change_spec = registry.spec("prepare_change")
+        assert change_spec is not None and change_spec.available
+        assert change_spec.handler is not None and change_spec.mode is ToolMode.WRITE
         assert not {
             "book_ticket",
             "submit_order",

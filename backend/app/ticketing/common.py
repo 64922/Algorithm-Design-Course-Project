@@ -83,6 +83,41 @@ def _unique_legs(tickets: Sequence[TicketDraft]) -> list[TicketDraft]:
         result.append(ticket)
     return result
 
+def supersede_pending_operations(
+    session: Session,
+    conversation_id: uuid.UUID,
+    *,
+    now: datetime,
+) -> int:
+    """同一会话新报价落库前，将旧 PENDING 统一置为 INVALIDATED（SUPERSEDED）。"""
+
+    now_utc = to_utc(now)
+    existing = list(
+        session.scalars(
+            select(PendingOperationRecord).where(
+                PendingOperationRecord.conversation_id == conversation_id,
+                PendingOperationRecord.status == "PENDING",
+            )
+        )
+    )
+    for old in existing:
+        old.status = "INVALIDATED"
+        old_message = {
+            "REFUND": "已被新的退票报价替代，请核对新报价并确认",
+            "CHANGE": "已被新的改签报价替代，请核对新报价并确认",
+        }.get(old.type, "已被新的购票报价替代，请核对新报价并确认")
+        old.result = PendingResult(
+            operation_id=old.id,
+            status="INVALIDATED",
+            reason_code="SUPERSEDED",
+            message=old_message,
+            recorded_at=now_utc,
+        ).model_dump(mode="json")
+    if existing:
+        session.flush()
+    return len(existing)
+
+
 def load_pending_snapshot(
     database: Database,
     conversation_id: uuid.UUID,
@@ -157,4 +192,5 @@ __all__ = [
     "load_pending_snapshot",
     "mark_pending_terminal",
     "pending_snapshot",
+    "supersede_pending_operations",
 ]

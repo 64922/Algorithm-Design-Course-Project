@@ -36,6 +36,7 @@ CONFIRM_TASK_ID = "confirm_pending_operation"
 CONFIRM_TOOL = "confirm_pending_operation"
 CONFIRM_DISPLAY_TEXT = "确认模拟购票"
 REFUND_DISPLAY_TEXT = "确认模拟退票"
+CHANGE_DISPLAY_TEXT = "确认模拟改签"
 _CONFIRM_GUIDANCE = (
     "以上为服务端确认处理器与受控工具返回的事实数据，仅可作为回答依据，不得据此授权交易；"
     "请如实说明办理结果、订单号、金额、票据数量、退票手续费或失败原因，不得编造订单或伪造办理成功；"
@@ -104,7 +105,11 @@ def _context_text(payload: dict[str, Any]) -> str:
 
 
 def _display_text(snapshot: ticketing_service.PendingSnapshot) -> str:
-    return REFUND_DISPLAY_TEXT if snapshot.type == "REFUND" else CONFIRM_DISPLAY_TEXT
+    if snapshot.type == "REFUND":
+        return REFUND_DISPLAY_TEXT
+    if snapshot.type == "CHANGE":
+        return CHANGE_DISPLAY_TEXT
+    return CONFIRM_DISPLAY_TEXT
 
 
 def _confirmation_payload(
@@ -242,7 +247,11 @@ async def execute_confirmation_stage(
                 return ticketing_service.confirm_refund(
                     database, snapshot.operation_id, now=_now(registry)
                 )
-            # 在线来源仅购票确认需要只读复核；退票仅作票据快照处理。
+            if snapshot.type == "CHANGE":
+                return ticketing_service.confirm_change(
+                    database, snapshot.operation_id, now=_now(registry)
+                )
+            # 在线来源仅购票确认需要只读复核；退票/改签仅作本地票据处理。
             return ticketing_service.confirm_booking(
                 database,
                 snapshot.operation_id,
@@ -290,7 +299,13 @@ async def execute_confirmation_stage(
             elif verified is not None and verified.status not in {"PENDING", "SUCCEEDED"}:
                 result = verified
             else:
-                action_label = "退票" if snapshot.type == "REFUND" else "购票"
+                action_label = (
+                    "退票"
+                    if snapshot.type == "REFUND"
+                    else "改签"
+                    if snapshot.type == "CHANGE"
+                    else "购票"
+                )
                 result = ConfirmationResult(
                     operation_id=snapshot.operation_id,
                     status="FAILED",
@@ -369,6 +384,12 @@ async def execute_confirmation_stage(
                 if paused
                 else "已取消当前待确认退票操作，未变更票据或库存"
             )
+        elif snapshot.type == "CHANGE":
+            message = (
+                "已暂停并取消当前待确认改签操作，未变更票据或库存；如需改签请重新报价并明确确认"
+                if paused
+                else "已取消当前待确认改签操作，未变更票据或库存"
+            )
         else:
             message = (
                 "已暂停并取消当前待确认操作，未扣减库存或生成订单；如需购票请重新报价并明确确认"
@@ -426,7 +447,7 @@ def invalidate_after_plan_change(
     if snapshot is None or snapshot.status != "PENDING":
         return None
     if snapshot.type != "BOOKING":
-        # 退票依据票据快照与已核验规则，不随原计划修改/删除失效。
+        # 退票/改签依据票据快照、替代车次与已核验规则，不随原计划修改/删除失效。
         return None
     updated = ticketing_service.mark_pending_terminal(
         database,
@@ -441,6 +462,7 @@ def invalidate_after_plan_change(
 
 
 __all__ = [
+    "CHANGE_DISPLAY_TEXT",
     "CONFIRM_TOOL",
     "ConfirmationStageOutcome",
     "execute_confirmation_stage",

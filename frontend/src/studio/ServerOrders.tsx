@@ -22,6 +22,7 @@ import {
   ticketStatusLabel,
   type OrderFilter,
 } from './ordersModel'
+import {ServerOrderChange} from './ServerOrderChange'
 import {ServerOrderRefund} from './ServerOrderRefund'
 import './studio.css'
 
@@ -51,8 +52,11 @@ function TicketRow({ticket}: {ticket: OrderTicket}) {
 }
 
 function HistoryLine({event}: {event: OrderEvent}) {
+  const count = event.eventType === 'CHANGE_SUCCEEDED'
+    ? Math.ceil(event.ticketIds.length / 2)
+    : event.ticketIds.length
   return <p>
-    <TrainFront/> {eventLabel(event.eventType)} · {event.ticketIds.length} 张
+    <TrainFront/> {eventLabel(event.eventType)} · {count} 张
     {event.amountFen !== null ? ` · ${formatYuan(event.amountFen)}` : ''}
     {' '}· {localDate(event.createdAt)} {localClock(event.createdAt)}
   </p>
@@ -91,9 +95,10 @@ function OrderDetailView({detail, loading, error, onRetry, onRefunded}: {
     <section className="sxBox">
       <h3><Tickets/>乘车明细 <small>{detail.ticketCount} 张票 · 按乘车人与乘车区间展示</small></h3>
       {byLeg.map(ticket => <TicketRow key={ticket.ticketId} ticket={ticket}/>)}
-      <p>模拟购票与订单查阅已开放；退票仅支持对已出票票据逐张选择、试算并文字确认，改签等后续能力尚未开放。</p>
+      <p>模拟购票与订单查阅已开放；退票与改签支持对已出票票据逐张选择、只读试算并文字确认，不提供绕过对话的直接写交易接口。</p>
     </section>
     <ServerOrderRefund key={detail.orderId} detail={detail} onRefunded={onRefunded}/>
+    <ServerOrderChange key={`change-${detail.orderId}`} detail={detail} onChanged={onRefunded}/>
     <section className="sxBox">
       <h3><History/>操作记录</h3>
       {detail.history.length

@@ -21,6 +21,22 @@ from app.ticketing.schemas import (
 )
 
 
+def targets_match(raw_targets: Any, expected_ids: list[uuid.UUID]) -> bool:
+    """校验待办 targets 为字符串 UUID 列表，且与预期目标票集顺序一致、无重复。"""
+
+    if not isinstance(raw_targets, list) or len(raw_targets) != len(expected_ids):
+        return False
+    parsed: list[uuid.UUID] = []
+    for item in raw_targets:
+        if not isinstance(item, str):
+            return False
+        try:
+            parsed.append(uuid.UUID(item))
+        except ValueError:
+            return False
+    return parsed == expected_ids and len(set(parsed)) == len(parsed)
+
+
 def parse_result(row: PendingOperationRecord) -> PendingResult | None:
     if not isinstance(row.result, dict):
         return None
@@ -172,5 +188,6 @@ __all__ = [
     "order_detail",
     "parse_result",
     "success_result",
+    "targets_match",
     "terminal_outcome",
 ]

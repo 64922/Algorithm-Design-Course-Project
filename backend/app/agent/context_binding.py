@@ -8,7 +8,7 @@ from collections.abc import Callable
 from app.agent.context_scopes import canvas_scopes
 from app.agent.primitives import parse_uuid
 from app.agent.state_stage import ConversationBinding
-from app.agent.ticketing_context import TicketScopeItem
+from app.agent.ticketing_context import ChangeCandidateItem, TicketScopeItem
 from app.agent.tool_registry import AgentContext
 from app.rag.qa_contracts import KnowledgeQueryResolution
 from app.trips.seed import passenger_id_for
@@ -28,6 +28,8 @@ def build_agent_context(
     order_references: dict[str, uuid.UUID] | None = None,
     ticket_ids: frozenset[uuid.UUID] | None = None,
     ticket_scope: tuple[TicketScopeItem, ...] = (),
+    change_candidate_ids: frozenset[uuid.UUID] | None = None,
+    change_candidates: tuple[ChangeCandidateItem, ...] = (),
 ) -> AgentContext:
     allowed: dict[str, set[uuid.UUID]] = {
         "trip": set(),
@@ -95,6 +97,8 @@ def build_agent_context(
         allowed["order"].update(order_ids)
     if ticket_ids:
         allowed["ticket"].update(ticket_ids)
+    if change_candidate_ids:
+        allowed["candidate"].update(change_candidate_ids)
     draft_trip_id = uuid.uuid4()
     allowed["trip"].add(draft_trip_id)
     trip_revisions[draft_trip_id] = 1
@@ -115,6 +119,7 @@ def build_agent_context(
         trip_revisions=trip_revisions,
         order_references=dict(order_references or {}),
         ticket_scope=ticket_scope,
+        change_candidates=change_candidates,
         allow_write_tools=allow_write_tools,
         knowledge_resolution=knowledge_resolution,
         draft_trip_id=draft_trip_id,

@@ -13,6 +13,10 @@ from typing import Protocol
 from pydantic import BaseModel, ValidationError
 
 from app.agent.booking_intent import build_booking_task
+from app.agent.change_intent import (
+    build_change_estimate_task,
+    build_prepare_change_task,
+)
 from app.agent.comparison_planning import (
     build_adoption_task,
     build_compare_trips_task,
@@ -290,7 +294,15 @@ class DeterministicToolPlanner:
             )
             estimate_task = (
                 build_estimate_fee_task(parse_result, fields, context, registry, binding)
+                or build_change_estimate_task(
+                    parse_result, fields, context, registry, binding
+                )
                 if "ESTIMATE_FEE" in intents
+                else None
+            )
+            change_task = (
+                build_prepare_change_task(parse_result, fields, context, registry, binding)
+                if "CHANGE_TICKET" in intents
                 else None
             )
             refund_task = (
@@ -314,6 +326,8 @@ class DeterministicToolPlanner:
                 tasks.append(booking_task)
             elif estimate_task is not None:
                 tasks.append(estimate_task)
+            elif change_task is not None:
+                tasks.append(change_task)
             elif refund_task is not None:
                 tasks.append(refund_task)
             elif order_task is not None:

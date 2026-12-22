@@ -121,10 +121,10 @@ def _route_and_title(
 def _summary(order: Order, tickets: Sequence[OrderTicketSnapshot]) -> OrderSummary:
     ordered = _sort_tickets(tickets)
     active = [item for item in ordered if item.status != "CHANGED"] or ordered
-    status = compute_order_status([item.status for item in ordered])
-    route_cities, title = _route_and_title(ordered)
+    status = compute_order_status([item.status for item in active])
+    route_cities, title = _route_and_title(active)
     departure_dates = [
-        item.departure_at.astimezone(SHANGHAI_TZ).date() for item in ordered
+        item.departure_at.astimezone(SHANGHAI_TZ).date() for item in active
     ]
     passengers_by_id: dict[uuid.UUID, tuple[int, str]] = {}
     for item in active:

@@ -36,6 +36,8 @@ const itemRaw = {
   refund_amount_fen: 9000,
   reason_code: null,
   message: null,
+  change_fee_fen: null,
+  difference_refund_fee_fen: null,
 }
 const segmentRaw = {
   segment_position: 2,
@@ -81,6 +83,10 @@ const estimateRaw = {
   impact: impactRaw,
   reason_code: null,
   message: null,
+  total_change_fee_fen: null,
+  total_difference_refund_fee_fen: null,
+  difference_fee_rule_version: null,
+  difference_fee_rule_source: null,
 }
 const pendingRaw = {
   operation_id: 'op1',

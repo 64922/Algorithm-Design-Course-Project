@@ -63,7 +63,8 @@ def test_registry_enables_refund_tools_without_commit_tools(settings: Settings) 
         assert refund is not None and refund.available and refund.handler is not None
         assert refund.mode is ToolMode.WRITE
         change = registry.spec("prepare_change")
-        assert change is not None and not change.available and change.handler is None
+        assert change is not None and change.available and change.handler is not None
+        assert change.mode is ToolMode.WRITE
         booking = registry.spec("prepare_booking")
         assert booking is not None and booking.mode is ToolMode.WRITE
         assert not {
@@ -124,8 +125,7 @@ def test_estimate_and_prepare_refund_handlers_validation_and_authorization(
             },
             context,
         )
-        assert changed.status is ToolStatus.FAILED
-        assert changed.error.code == "TOOL_NOT_AVAILABLE"
+        assert changed.status is ToolStatus.NO_RESULT and changed.data is None
         assert table_counts(env.database) == before_counts
         assert inventory_snapshot(env.database) == before_inventory
 
@@ -280,7 +280,7 @@ def test_write_guard_blocks_prepare_refund_but_allows_readonly_estimate(
                 registry,
                 guarded,
             )
-        assert unavailable.value.code == "TOOL_NOT_AVAILABLE"
+        assert unavailable.value.code == "WRITE_REPLAY_FORBIDDEN"
         # 写保护拒绝发生在派发前，不写待办/票据/库存。
         assert table_counts(env.database)["pending_operations"] == 1
     finally:

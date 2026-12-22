@@ -1,4 +1,4 @@
-"""费用试算领域用例：退票只读试算；改签未交付不返回确定金额。"""
+"""费用试算领域用例：退票与改签只读试算；改签须指定替代对象。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from app.ticketing.errors import TicketingError
+from app.ticketing.change_evaluation import estimate_change
 from app.ticketing.refund_evaluation import estimate_refund
 from app.ticketing.refund_schemas import EstimateFeeData, EstimateFeeInput
 
@@ -17,11 +17,15 @@ def estimate_fee(
     *,
     now: datetime,
 ) -> EstimateFeeData:
-    if request.action != "REFUND":
-        raise TicketingError(
-            "TOOL_NOT_AVAILABLE",
-            "改签费用试算尚未交付，未查询或修改任何数据，不报确定金额",
-            retryable=False,
+    if request.action == "CHANGE":
+        return estimate_change(
+            session,
+            order_id=request.order_id,
+            ticket_ids=list(request.ticket_ids),
+            replacement_id=request.replacement_id,
+            replacement_seat_type=request.replacement_seat_type,
+            replacements=request.replacements,
+            now=now,
         )
     return estimate_refund(
         session,

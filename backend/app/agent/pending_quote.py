@@ -48,12 +48,17 @@ def _summary(
     order_number: Any,
     fee_rule_version: Any,
     fee_rule_source: Any,
+    difference_fen: Any = None,
+    change_fee_fen: Any = None,
+    difference_refund_fee_fen: Any = None,
+    difference_fee_rule_version: Any = None,
+    difference_fee_rule_source: Any = None,
 ) -> dict[str, Any]:
-    return {
+    summary = {
         "quote_type": quote_type,
         "fee_fen": fee_fen,
         "total_amount_fen": total_amount_fen,
-        "difference_fen": None,
+        "difference_fen": difference_fen,
         "status": status,
         "plan_id": plan_id,
         "revision": revision,
@@ -68,6 +73,16 @@ def _summary(
         "fee_rule_version": fee_rule_version,
         "fee_rule_source": fee_rule_source,
     }
+    if quote_type == "CHANGE":
+        summary.update(
+            {
+                "change_fee_fen": change_fee_fen,
+                "difference_refund_fee_fen": difference_refund_fee_fen,
+                "difference_fee_rule_version": difference_fee_rule_version,
+                "difference_fee_rule_source": difference_fee_rule_source,
+            }
+        )
+    return summary
 
 
 def pending_summary_from_quote_data(quote: QuoteData) -> dict[str, Any]:
@@ -79,9 +94,13 @@ def pending_summary_from_quote_data(quote: QuoteData) -> dict[str, Any]:
         else _ticket_segment_positions(tickets)
     )
     impact_summary = quote.impact.summary if quote.impact is not None else None
-    if quote.quote_type == "REFUND":
+    if quote.quote_type in {"REFUND", "CHANGE"}:
+        change_impact = (
+            quote.change_impact.summary if quote.change_impact is not None else None
+        )
+        is_change = quote.quote_type == "CHANGE"
         return _summary(
-            quote_type="REFUND",
+            quote_type=quote.quote_type,
             status=quote.status,
             fee_fen=quote.fee_fen,
             total_amount_fen=quote.total_amount_fen,
@@ -92,11 +111,22 @@ def pending_summary_from_quote_data(quote: QuoteData) -> dict[str, Any]:
             passenger_count=len(quote.passengers),
             sources=sources,
             segment_positions=segment_positions,
-            impact_summary=impact_summary,
+            impact_summary=change_impact or impact_summary,
             order_id=str(quote.order_id) if quote.order_id is not None else None,
             order_number=quote.order_number,
             fee_rule_version=quote.fee_rule_version,
             fee_rule_source=quote.fee_rule_source,
+            difference_fen=quote.difference_fen,
+            change_fee_fen=quote.change_fee_fen if is_change else None,
+            difference_refund_fee_fen=(
+                quote.difference_refund_fee_fen if is_change else None
+            ),
+            difference_fee_rule_version=(
+                quote.difference_fee_rule_version if is_change else None
+            ),
+            difference_fee_rule_source=(
+                quote.difference_fee_rule_source if is_change else None
+            ),
         )
     return _summary(
         quote_type=quote.quote_type,
@@ -136,7 +166,7 @@ def pending_summary_from_snapshot(snapshot: PendingSnapshot) -> dict[str, Any]:
         ]
     else:
         derived_positions = _ticket_segment_positions(tickets)
-        if snapshot.type == "REFUND" and isinstance(impact, dict):
+        if snapshot.type in {"REFUND", "CHANGE"} and isinstance(impact, dict):
             impact_positions = impact.get("segment_positions")
             segment_positions = (
                 [item for item in impact_positions if isinstance(item, int)]
@@ -167,6 +197,36 @@ def pending_summary_from_snapshot(snapshot: PendingSnapshot) -> dict[str, Any]:
             fee_rule_version=quote.get("rule_version"),
             fee_rule_source=quote.get("rule_source"),
         )
+    if snapshot.type == "CHANGE":
+        settlement_raw = quote.get("total_settlement_fen")
+        settlement = (
+            settlement_raw
+            if isinstance(settlement_raw, int) and not isinstance(settlement_raw, bool)
+            else None
+        )
+        return _summary(
+            quote_type="CHANGE",
+            status=snapshot.status,
+            fee_fen=quote.get("total_fee_fen"),
+            total_amount_fen=abs(settlement) if settlement is not None else None,
+            plan_id=None,
+            revision=None,
+            option_id=None,
+            ticket_count=ticket_count,
+            passenger_count=passenger_count,
+            sources=source_list or _ticket_sources(tickets),
+            segment_positions=segment_positions,
+            impact_summary=impact_summary,
+            order_id=quote.get("order_id"),
+            order_number=quote.get("order_number"),
+            fee_rule_version=quote.get("rule_version"),
+            fee_rule_source=quote.get("rule_source"),
+            difference_fen=settlement,
+            change_fee_fen=quote.get("total_change_fee_fen"),
+            difference_refund_fee_fen=quote.get("total_difference_refund_fee_fen"),
+            difference_fee_rule_version=quote.get("difference_fee_rule_version"),
+            difference_fee_rule_source=quote.get("difference_fee_rule_source"),
+        )
     return _summary(
         quote_type=snapshot.type,
         status=snapshot.status,
@@ -184,6 +244,7 @@ def pending_summary_from_snapshot(snapshot: PendingSnapshot) -> dict[str, Any]:
         order_number=quote.get("order_number"),
         fee_rule_version=quote.get("fee_rule_version"),
         fee_rule_source=quote.get("fee_rule_source"),
+        difference_fen=quote.get("difference_fen"),
     )
 
 

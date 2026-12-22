@@ -22,6 +22,7 @@ from app.ticketing.booking_review import (
 from app.ticketing.common import TerminalStatus
 from app.ticketing.confirmation_common import non_pending_result as _non_pending_result
 from app.ticketing.confirmation_common import success_result as _success_result
+from app.ticketing.confirmation_common import targets_match
 from app.ticketing.confirmation_common import terminal_outcome as _terminal_outcome
 from app.ticketing.errors import OrderDataError, QuoteConditionError
 from app.ticketing.models import Order, OrderEvent, PendingOperationRecord, Ticket
@@ -42,21 +43,6 @@ from app.ticketing.refund_support import (
 from app.ticketing.schemas import ConfirmationResult, PendingResult
 
 logger = logging.getLogger("railmind")
-
-
-def _targets_match(raw_targets: Any, quote: RefundQuote) -> bool:
-    if not isinstance(raw_targets, list) or len(raw_targets) != len(quote.tickets):
-        return False
-    parsed: list[uuid.UUID] = []
-    for item in raw_targets:
-        if not isinstance(item, str):
-            return False
-        try:
-            parsed.append(uuid.UUID(item))
-        except ValueError:
-            return False
-    expected = [item.ticket_id for item in quote.tickets]
-    return parsed == expected and len(set(parsed)) == len(parsed)
 
 
 def _snapshot_matches(row: Ticket, snapshot: Any, quoted: RefundQuoteTicket) -> bool:
@@ -179,7 +165,7 @@ def review_refund_before_write(
             return ("FAILED", "QUOTE_CORRUPT", "退票报价数据损坏，无法执行，请重新报价")
         if row.order_id is not None and row.order_id != quote.order_id:
             return ("FAILED", "QUOTE_CORRUPT", "退票报价订单归属不一致，无法执行")
-        if not _targets_match(row.targets, quote):
+        if not targets_match(row.targets, [item.ticket_id for item in quote.tickets]):
             return ("FAILED", "QUOTE_CORRUPT", "退票报价目标票与待办不一致，无法执行")
         try:
             _validate_refund_conditions(session, quote, now)
@@ -310,7 +296,7 @@ def _execute_refund_short_transaction(
             raise ConfirmationFailure("QUOTE_CORRUPT", "退票报价数据损坏，无法执行") from error
         if row.order_id is not None and row.order_id != quote.order_id:
             raise ConfirmationFailure("QUOTE_CORRUPT", "退票报价订单归属不一致，无法执行")
-        if not _targets_match(row.targets, quote):
+        if not targets_match(row.targets, [item.ticket_id for item in quote.tickets]):
             raise ConfirmationFailure("QUOTE_CORRUPT", "退票报价目标票与待办不一致，无法执行")
         claim = session.execute(
             update(PendingOperationRecord)
