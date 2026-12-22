@@ -3,11 +3,14 @@ import type {OrderDetail, OrderTicket} from '../services/orders'
 import type {PendingChange} from '../services/changeProtocol'
 import type {ChangeEstimate} from '../services/changeProtocol'
 import {
+  buildChangeReplacements,
   changeEstimateCanSubmit,
   changeEstimateBadge,
+  changeFeeBreakdownText,
   changeSucceeded,
   changeTicketGroups,
   confirmChangeGate,
+  differenceFeeRuleText,
   differenceText,
   pendingChangeStatusLabel,
   selectableChangeTickets,
@@ -60,8 +63,10 @@ const detail = {
 } as OrderDetail
 const estimate = {
   orderId: 'o1', action: 'CHANGE', items: [], totalFeeFen: 0,
+  totalChangeFeeFen: 0, totalDifferenceRefundFeeFen: 0,
   totalPriceDifferenceFen: 2000, totalSettlementFen: 2000,
   settlementDirection: 'PAY', feeRuleVersion: 'v1', feeRuleSource: 's',
+  differenceFeeRuleVersion: null, differenceFeeRuleSource: null,
   changeSegments: [], reasonCode: null, message: null,
   changeImpact: {
     ticketIds: ['tk1'], ticketCount: 1, passengerCount: 1, segmentPositions: [1],
@@ -74,8 +79,10 @@ const estimate = {
 const pending = {
   conversationId: 'c1', operationId: 'op1', status: 'PENDING', targets: ['tk1'],
   confirmed: false, expiresAt: null, orderId: 'o1', orderNumber: 'RM-ABC',
-  feeFen: 0, totalAmountFen: 2000, differenceFen: 2000, ticketCount: 1,
-  passengerCount: 1, ruleVersion: 'v1', ruleSource: 's', impactSummary: '影响',
+  feeFen: 0, totalAmountFen: 2000, differenceFen: 2000,
+  changeFeeFen: 0, differenceRefundFeeFen: 0, ticketCount: 1,
+  passengerCount: 1, ruleVersion: 'v1', ruleSource: 's', differenceFeeRuleVersion: null,
+  differenceFeeRuleSource: null, impactSummary: '影响',
   sources: [], segmentPositions: [1],
 } as PendingChange
 
@@ -110,5 +117,54 @@ describe('正式订单中心改签纯逻辑', () => {
     expect(changeSucceeded({...pending, status: 'SUCCEEDED', confirmed: false})).toBe(false)
     expect(pendingChangeStatusLabel('PENDING')).toContain('待文字确认')
     expect(pendingChangeStatusLabel('INVALIDATED')).toContain('重新试算')
+    expect(changeFeeBreakdownText(200, 300)).toContain('改签手续费 ¥2')
+    expect(changeFeeBreakdownText(200, 300)).toContain('差额退票费 ¥3')
+    expect(changeFeeBreakdownText(null, 300)).toContain('待核实')
+    expect(differenceFeeRuleText(null, null)).toContain('未使用')
+    expect(differenceFeeRuleText('12306-window-refund@2026-12-20#qa-5', '售票窗口退票'))
+      .toContain('12306-window-refund@2026-12-20#qa-5')
+  })
+
+  it('逐票独立选择替代车次：每张票按自己的选择构造，缺任一票返回空', () => {
+    const candidates = {
+      tk1: [{
+        candidateId: 'cand-a', trainNumber: 'G1', trainType: 'G',
+        originStation: station,
+        destinationStation: {id: 's2', stationCode: 'AOH', name: '上海虹桥', city: '上海'},
+        departureAt: '2026-12-26T00:00:00Z', arrivalAt: '2026-12-26T04:00:00Z',
+        durationMinutes: 240, seatType: 'SECOND_CLASS', priceFen: 10000,
+        remaining: 5, source: 'LOCAL_SIMULATED', queriedAt: '2026-12-20T02:00:00Z',
+      }],
+      tk2: [{
+        candidateId: 'cand-b', trainNumber: 'G2', trainType: 'G',
+        originStation: station,
+        destinationStation: {id: 's2', stationCode: 'AOH', name: '上海虹桥', city: '上海'},
+        departureAt: '2026-12-26T05:00:00Z', arrivalAt: '2026-12-26T09:00:00Z',
+        durationMinutes: 240, seatType: 'FIRST_CLASS', priceFen: 16000,
+        remaining: 2, source: 'LOCAL_SIMULATED', queriedAt: '2026-12-20T02:00:00Z',
+      }],
+    }
+    const chosen = {
+      tk1: 'cand-a|SECOND_CLASS',
+      tk2: 'cand-b|FIRST_CLASS',
+    }
+    expect(buildChangeReplacements(['tk1', 'tk2'], chosen, candidates)).toEqual({
+      replacements: [
+        {ticketId: 'tk1', candidateId: 'cand-a', seatType: 'SECOND_CLASS'},
+        {ticketId: 'tk2', candidateId: 'cand-b', seatType: 'FIRST_CLASS'},
+      ],
+      missingTicketIds: [],
+    })
+    expect(buildChangeReplacements(['tk1', 'tk2'], {tk1: 'cand-a|SECOND_CLASS'}, candidates))
+      .toEqual({replacements: null, missingTicketIds: ['tk2']})
+    expect(buildChangeReplacements(
+      ['tk2'],
+      {tk2: 'cand-a|SECOND_CLASS'},
+      candidates,
+    )).toEqual({replacements: null, missingTicketIds: ['tk2']})
+    expect(buildChangeReplacements([], {}, {})).toEqual({
+      replacements: null,
+      missingTicketIds: [],
+    })
   })
 })

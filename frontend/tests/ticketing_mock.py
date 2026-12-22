@@ -24,6 +24,25 @@ def _money(fen: object) -> str:
     return f"¥{fen / 100:.2f}"
 
 
+def _change_fee_breakdown(change_fee: object, difference_fee: object) -> str:
+    if (
+        not isinstance(change_fee, (int, float))
+        or isinstance(change_fee, bool)
+        or not isinstance(difference_fee, (int, float))
+        or isinstance(difference_fee, bool)
+    ):
+        return "改签手续费 待核实 + 差额退票费 待核实"
+    return f"改签手续费 {_money(change_fee)} + 差额退票费 {_money(difference_fee)}"
+
+
+def _change_difference_rule_text(version: object, source: object) -> str:
+    if not isinstance(version, str) or not version:
+        return "差额退票费规则未使用"
+    if isinstance(source, str) and source:
+        return f"差额退票费规则版本 {version}（{source}）"
+    return f"差额退票费规则版本 {version}"
+
+
 def _change_settlement_text(fen: object) -> str:
     if not isinstance(fen, (int, float)) or isinstance(fen, bool):
         return "待核实"

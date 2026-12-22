@@ -181,7 +181,7 @@ def main() -> None:
                         expect(loc(".sxTicket")).to_have_count(4)
                         expect(loc(".sxChangeBox")).to_be_visible()
                         label("选择改签 小王 第2段 区间1").check()
-                        select = loc(".sxChangeBox select[aria-label='选择替代车次']")
+                        select = label("选择替代车次 小王 第2段 区间1")
                         expect(select).to_be_enabled()
                         select.select_option(f"{candidate['candidate_id']}|{candidate['seat_type']}")
                         with page.expect_response(
@@ -197,6 +197,9 @@ def main() -> None:
                         expect(estimate_box).to_contain_text("原票")
                         expect(estimate_box).to_contain_text("新票")
                         expect(estimate_box).to_contain_text("手续费")
+                        expect(estimate_box).to_contain_text("改签手续费")
+                        expect(estimate_box).to_contain_text("差额退票费")
+                        expect(estimate_box).to_contain_text("差额退票费规则")
                         expect(estimate_box).to_contain_text("价差")
                         expect(estimate_box).to_contain_text("结算")
                         expect(estimate_box).to_contain_text("确认改签")
@@ -209,6 +212,9 @@ def main() -> None:
                         expect(pending_box).to_be_visible()
                         expect(pending_box).to_contain_text("待确认改签报价")
                         expect(pending_box).to_contain_text("手续费")
+                        expect(pending_box).to_contain_text("改签手续费")
+                        expect(pending_box).to_contain_text("差额退票费")
+                        expect(pending_box).to_contain_text("差额退票费规则")
                         expect(pending_box).to_contain_text("结算")
                         expect(pending_box).to_contain_text("确认改签")
                         conversations = api.get("/api/conversations").json()["items"]
@@ -308,8 +314,9 @@ def main() -> None:
 
                         assert not errors, errors
                         print(
-                            "OK: formal order-center change real backend read-only candidates and "
-                            "estimate, exact alternative train binding, conversation prepare PENDING, "
+                            "OK: formal order-center change real backend per-ticket read-only candidates "
+                            "and estimate, fee breakdown with diff refund rule, exact alternative train "
+                            "binding, conversation prepare PENDING, "
                             "exact-text confirmation guard, confirm processor old CHANGED + linked new "
                             "ISSUED ticket, other tickets unchanged, inventory net delta, history/refresh consistent"
                         )

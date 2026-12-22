@@ -269,3 +269,125 @@ def test_order_detail_exposes_changed_and_replacement_ticket_trace_after_rest_re
             assert events["items"][-1]["event_type"] == "CHANGE_SUCCEEDED"
     finally:
         env.close()
+
+
+def test_order_summary_and_departure_date_filter_exclude_changed_old_ticket_dates(
+    settings: Settings,
+) -> None:
+    from sqlalchemy import select
+    from w10_ticketing_support import create_conversation
+    from w12_change_support import set_candidate_price, ticket_snapshot
+
+    from app.core.time import SHANGHAI_TZ, to_utc
+    from app.railway.enums import SeatType
+    from app.railway.models import SimulatedInventory, SimulatedService, Station
+    from app.ticketing import service as ticketing_service
+    from app.ticketing.change_schemas import PrepareChangeInput, TicketReplacement
+
+    env = build_change_env(settings, mode="one_way", passenger_count=1)
+    try:
+        old_ticket = env.order.tickets[0].ticket_id
+        old_snapshot = ticket_snapshot(env.database, old_ticket)
+        old_date = old_snapshot.departure_at.astimezone(SHANGHAI_TZ).date()
+        with env.database.session() as session:
+            origin = session.scalar(
+                select(Station).where(
+                    Station.station_code == old_snapshot.origin_station.station_code
+                )
+            )
+            destination = session.scalar(
+                select(Station).where(
+                    Station.station_code
+                    == old_snapshot.destination_station.station_code
+                )
+            )
+            assert origin is not None and destination is not None
+            services = list(
+                session.scalars(
+                    select(SimulatedService)
+                    .where(
+                        SimulatedService.origin_station_id == origin.id,
+                        SimulatedService.destination_station_id == destination.id,
+                        SimulatedService.departure_at > to_utc(NOW),
+                    )
+                    .order_by(SimulatedService.departure_at.asc())
+                )
+            )
+            chosen: tuple[uuid.UUID, SeatType, int] | None = None
+            for service in services:
+                new_date = to_utc(service.departure_at).astimezone(SHANGHAI_TZ).date()
+                if new_date == old_date:
+                    continue
+                inventory = session.scalar(
+                    select(SimulatedInventory).where(
+                        SimulatedInventory.service_id == service.id,
+                        SimulatedInventory.remaining.is_not(None),
+                        SimulatedInventory.remaining > 0,
+                        SimulatedInventory.price_fen.is_not(None),
+                    )
+                )
+                if inventory is None:
+                    continue
+                chosen = (
+                    service.id,
+                    SeatType(inventory.seat_type),
+                    int(inventory.price_fen),
+                )
+                break
+        assert chosen is not None
+        new_candidate_id, new_seat_type, _price = chosen
+        set_candidate_price(
+            env.database, new_candidate_id, new_seat_type.value, old_snapshot.price_fen
+        )
+        with env.database.session() as session:
+            quote = ticketing_service.prepare_change(
+                session,
+                PrepareChangeInput(
+                    order_id=env.order.order_id,
+                    ticket_ids=[old_ticket],
+                    replacements=[
+                        TicketReplacement(
+                            ticket_id=old_ticket,
+                            candidate_id=new_candidate_id,
+                            seat_type=new_seat_type,
+                        )
+                    ],
+                ),
+                conversation_id=create_conversation(env.database),
+                now=NOW,
+            )
+        result = ticketing_service.confirm_change(
+            env.database, quote.operation_id, now=NOW
+        )
+        assert result.succeeded and result.order is not None
+        new_ticket = next(
+            item
+            for item in result.order.tickets
+            if item.replaces_ticket_id == old_ticket
+        )
+        new_date = new_ticket.departure_at.astimezone(SHANGHAI_TZ).date()
+        assert new_date != old_date
+        app = _app(env, settings)
+        with TestClient(app) as client:
+            items = client.get("/api/orders").json()["items"]
+            assert len(items) == 1
+            summary = items[0]
+            assert summary["departure_date"] == new_date.isoformat()
+            assert summary["end_date"] == new_date.isoformat()
+            assert summary["status"] == "ISSUED"
+            assert summary["ticket_count"] == 1
+            assert summary["total_amount_fen"] == old_snapshot.price_fen
+            old_filtered = client.get(
+                "/api/orders",
+                params={"departure_date": old_date.isoformat()},
+            ).json()["items"]
+            assert old_filtered == []
+            new_filtered = client.get(
+                "/api/orders",
+                params={"departure_date": new_date.isoformat()},
+            ).json()["items"]
+            assert [item["order_id"] for item in new_filtered] == [
+                str(env.order.order_id)
+            ]
+    finally:
+        env.close()

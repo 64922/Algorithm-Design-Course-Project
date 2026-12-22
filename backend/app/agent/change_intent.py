@@ -9,14 +9,14 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.agent.refund_intent import (
-    _INVALID,
-    _current_fields,
-    _order_reference,
-    _resolve_selection,
-)
 from app.agent.state_stage import ConversationBinding
 from app.agent.task_graph import TaskDefinition
+from app.agent.ticket_target_selection import (
+    INVALID,
+    current_fields,
+    order_reference,
+    resolve_selection,
+)
 from app.agent.ticketing_context import ChangeCandidateItem, TicketScopeItem
 from app.agent.tool_registry import AgentContext
 from app.agent.tool_schemas import (
@@ -81,7 +81,7 @@ def _parse_explicit(
             candidate_id = uuid.UUID(match.group("cand"))
             seat_type = SeatType(match.group("seat"))
         except ValueError:
-            return _INVALID
+            return INVALID
         pairs.append((ticket_id, candidate_id, seat_type))
     return pairs
 
@@ -102,8 +102,8 @@ def _explicit_selection(
     if len(order_ids) != 1:
         return None
     order_id = next(iter(order_ids))
-    explicit_ref = _order_reference(fields, context)
-    if explicit_ref is _INVALID:
+    explicit_ref = order_reference(fields, context)
+    if explicit_ref is INVALID:
         return None
     if isinstance(explicit_ref, uuid.UUID) and explicit_ref != order_id:
         return None
@@ -157,23 +157,23 @@ def _requested_seat(
         try:
             return SeatType(raw)
         except ValueError:
-            return _INVALID
+            return INVALID
     raw_list = fields.get("seat_types")
     if isinstance(raw_list, list) and raw_list:
         values = []
         for item in raw_list:
             if not isinstance(item, str):
-                return _INVALID
+                return INVALID
             try:
                 values.append(SeatType(item))
             except ValueError:
-                return _INVALID
+                return INVALID
         if len(set(values)) != 1:
-            return _INVALID
+            return INVALID
         return values[0]
     found = {seat for label, seat in _SEAT_LABELS.items() if label in raw_text}
     if len(found) > 1:
-        return _INVALID
+        return INVALID
     if found:
         return next(iter(found))
     return None
@@ -202,8 +202,8 @@ def _requested_date(fields: dict[str, object]) -> date | None | object:
         try:
             return date.fromisoformat(raw)
         except ValueError:
-            return _INVALID
-    return _INVALID
+            return INVALID
+    return INVALID
 
 
 def _natural_replacements(
@@ -217,10 +217,10 @@ def _natural_replacements(
         return None
     train_number = numbers[0]
     requested_seat = _requested_seat(parse_result.raw_text, fields)
-    if requested_seat is _INVALID:
+    if requested_seat is INVALID:
         return None
     requested_date = _requested_date(fields)
-    if requested_date is _INVALID:
+    if requested_date is INVALID:
         return None
     now = _session_time(parse_result)
     scope = _scope_map(context)
@@ -278,7 +278,7 @@ def _resolve_replacements(
     context: AgentContext,
 ) -> list[TicketReplacement] | None:
     explicit = _parse_explicit(parse_result.raw_text)
-    if explicit is _INVALID:
+    if explicit is INVALID:
         return None
     if isinstance(explicit, list):
         return _explicit_replacements(selected_ids, explicit, context)
@@ -294,11 +294,11 @@ def _selection(
     if not context.ticket_scope:
         return None
     explicit = _parse_explicit(parse_result.raw_text)
-    if explicit is _INVALID:
+    if explicit is INVALID:
         return None
     if isinstance(explicit, list):
         return _explicit_selection(parse_result, fields, context, explicit)
-    return _resolve_selection(parse_result, context, binding)
+    return resolve_selection(parse_result, context, binding)
 
 
 def _build_task(
@@ -311,7 +311,7 @@ def _build_task(
 ) -> TaskDefinition | None:
     if not registry.is_available(tool):
         return None
-    fields = _current_fields(parse_result)
+    fields = current_fields(parse_result)
     selection = _selection(parse_result, fields, context, binding)
     if selection is None:
         return None
@@ -357,7 +357,7 @@ def build_change_estimate_task(
     registry: Any,
     binding: ConversationBinding | None = None,
 ) -> TaskDefinition | None:
-    fields = _current_fields(parse_result)
+    fields = current_fields(parse_result)
     action = fields.get("fee_action")
     if action is not None and str(action).upper() != "CHANGE":
         return None

@@ -58,12 +58,14 @@
 已在 `docs/api.md`、`docs/tools.md`、`docs/database.md` 末尾追加“W12 #30 实现补充（待用户知悉）”，要点：
 
 1. **无迁移 0008**：复用迁移 0007 的既有表与 CHECK（`pending_operations.type="CHANGE"`、`tickets.status="CHANGED"`、`order_events.event_type="CHANGE_SUCCEEDED"`、`tickets.replaces_ticket_id` 可空唯一自引用均已被既有约束允许）；不新增表/列/枚举。
-2. **已核验结构化改签费规则与结算口径**：使用 `change_rules.py` 绑定《改签》版本 `2026-12-20` 问答 9 片段哈希，实现官方 48 小时/24 小时/开车后阶梯；尾数与退票规则相同按 5 角取整。**待用户知悉**：本系统“应补或应退差额”定义为 `new_price - old_price + change_fee`（正=应补、负=应退、0=无需补退）；未单独实现官方问答 6 中“新票低于原票时对差额另按退票费标准核收”的细分条款；不支持变更到站（替代车次起终站须与原票一致）与已改签车票再次改签（每票一次）。
+2. **已核验结构化改签费与差额退票费规则（QA9/QA5/QA6）**：使用 `change_rules.py` 绑定《改签》版本 `2026-12-20` 问答 9 片段哈希，实现官方 48 小时/24 小时/开车后阶梯；尾数与退票规则相同按 5 角取整。**新票低于原票时**同时校验已核验退票规则 `12306-window-refund@2026-12-20#qa-5`，按《售票窗口退票》问答 5/问答 6 对差额部分核收退票费：差额基数=原票价−新票价；原票已过发站开车时刻按“开车后改签产生差额退还按开车前不足 24 小时标准”20% 计；未开车按退票档位（≥8 天免费、≥48h 5%、≥24h 不足 48h 10%、不足 24h 20%），收费档 5 角尾数取整、最低 2 元且封顶不超过差额基数，免费档 0。`fee_fen = change_fee_fen + difference_refund_fee_fen`，`settlement_fen = price_difference_fen + fee_fen`（正=应补、负=应退、0=无需补退）。**待用户知悉**：需要差额退票费而退票规则不可用/未核验/失效/内容变化时该票 `fee_fen=null`、差额为空、`REFUND_RULE_UNAVAILABLE`，不报确定金额，准备拒绝、确认前复核置 `INVALIDATED`；不支持变更到站（替代车次起终站须与原票一致）与已改签车票再次改签（每票一次）。
 3. **工具启用与写保护**：`prepare_change` 启用（`ToolMode.WRITE`，仅写本地待确认改签报价）；`estimate_fee` 启用 `CHANGE` 只读试算并支持统一替代对象（`replacement_id`+可选 `replacement_seat_type`）或逐票 `replacements`；候选纳入任务图归属校验；白名单仍 22 项且无提交交易工具；`prepare_change` 在分支 EDIT/REGENERATE/RETRY 与 `write_guard=true` 下 `WRITE_REPLAY_FORBIDDEN` 且不消耗待办，`estimate_fee` 只读允许。
 4. **改签报价与确认协议**：`prepare_change` 生成 10 分钟有效、固定 `expected_revision=1` 的 `PENDING` `CHANGE` 待办，严格 `ChangeQuote` JSON；`QuoteData` 扩展 `change_items`/`change_impact`，`EstimateFeeData` 扩展改签字段；确认处理器按待办类型分派 `confirm_change`，显示文案 `确认模拟改签`；短写事务条件 `PENDING→CONFIRMED`、旧票条件 `ISSUED→CHANGED`、同单同人新建 `ISSUED` 新票且 `replaces_ticket_id` 关联旧票、库存按净额条件更新（旧本地票返还 + 新本地票扣减，单条 `remaining + delta` 校验）、恰好一条 `CHANGE_SUCCEEDED` 事件（`ticket_ids` 旧票+新票、`amount_fen=abs(settlement)`）、待办结果与幂等/过期/取消/带修改/条件变化/并发/回滚语义；修改或删除原计划不失效改签待办、不抹去改签历史。
 5. **只读 REST 扩展**：新增 `GET /api/orders/{order_id}/change-candidates?ticket_id=` 与 `POST /api/orders/{order_id}/change-estimate`（只读，不写待办/票据/库存/事件），仍无任何直接交易写接口。
 6. **确定性意图与替代车次绑定**：订单中心使用显式逐票消息格式（示例见 `docs/api.md`/`docs/tools.md` W12 补充）；自然表达要求车次号唯一匹配同区间候选（可带席别/日期），未指定/歧义/未知/跨单/未授权均不派发；新增“确认改签/确认模拟改签”确认短语，“确认改签，不过换成周一”置确认失效；订单查询语境保持 `QUERY_ORDER`。
-7. **正式订单中心入口**：新增改签区选择票据、只读候选车次下拉、只读试算、经独立会话标准消息路径生成待确认改签报价、精确“确认改签”文字确认门控与取消；复用既有 `.sx*` 样式不改 `studio.css` 与离线基准；订单详情严格解析支持旧票 `CHANGED` + 新票 `ISSUED` 替换关系与活跃票数。
+7. **正式订单中心入口**：新增改签区选择票据、**逐票独立只读加载候选车次与独立下拉框**（逐票保存 `${candidateId}|${seatType}`，换乘段两区间可分别选择合法衔接车次；加载/空候选/错误/未选时禁用试算与提交并明确提示）、只读试算、经独立会话标准消息路径生成待确认改签报价、精确“确认改签”文字确认门控与取消；复用既有 `.sx*` 样式不改 `studio.css` 与离线基准；订单详情严格解析支持旧票 `CHANGED` + 新票 `ISSUED` 替换关系与活跃票数。
+8. **手续费构成协议扩展（待用户知悉）**：`FeeItem`/`ChangeQuoteTicket` 新增 `change_fee_fen`/`difference_refund_fee_fen`（非负，校验 `fee_fen` 等于两者之和）；`EstimateFeeData` 新增 `total_change_fee_fen`/`total_difference_refund_fee_fen`/`difference_fee_rule_version`/`difference_fee_rule_source`；`ChangeQuote` 新增 `total_change_fee_fen`/`total_difference_refund_fee_fen` 与可选 `difference_fee_rule_version`/`difference_fee_rule_source`（逐票差额退票费 >0 时与已核验退票规则版本/来源一致，未收取时为 `null`）；`QuoteData` 新增 `change_fee_fen`/`difference_refund_fee_fen`/`difference_fee_rule_version`/`difference_fee_rule_source`；改签待确认摘要新增 `change_fee_fen`/`difference_refund_fee_fen`/`difference_fee_rule_version`/`difference_fee_rule_source`（退票/购票摘要键集不变）；确认结果 `message` 解释改签手续费+差额退票费构成及规则版本/来源。
+9. **订单摘要聚合与过滤**：订单列表/详情摘要 `title`/`route_cities`/`departure_date`/`end_date`/`passenger_names`/`ticket_count`/`total_amount_fen`/`status` 全部排除 `CHANGED` 旧票（无活跃票才回退全部票据防御），改签后摘要日期与 `GET /api/orders?departure_date=` 过滤按新票计算，旧票日期不匹配。
 
 ## 3. 逐条验收与自动化证据
 
@@ -117,7 +119,7 @@
 ## 6. 未测项与风险
 
 - **真实外部服务**：未调用真实 DeepSeek 或在线极速数据 API；E2E 使用本地 mock OpenAI、本地模拟车次与固定知识快照；在线旧票改签仅在领域单测中验证不触碰任何库存，未构造真实在线列车 E2E。
-- **官方问答 6 差额退票费细分条款**：本实现按已核验改签费问答 9 计手续费并定义结算=价差+手续费；未单独对“新票低于原票时差额另按退票费标准核收”做二次精算（已在 docs 与待确认项标明，需用户决定是否按问答 6 收紧应退金额）。
+- **官方问答 6 差额退票费细分条款**：已在集成审查修复中按官方问答 5/问答 6 核验口径实现（新票低于原票时对差额按退票规则核收、5 角取整、最低 2 元、封顶差额基数；开车后 20%），并校验退票规则启用/已核验/有效/内容哈希一致；见第 8 节。
 - **变更到站与同城异站**：当前替代候选限定与原票同出发/到达站（同站码），未支持官方“变更到站”（启动前 48 小时以上且影响行李等）及同城异站换站改签；已改签车票不允许再次改签（每票一次）；若用户要求放宽，需要新协议决策与测试。
 - **多进程并发**：并发确认使用同进程 4 线程 + 独立 SQLite 事务验证唯一赢家与幂等；未做多进程 SQLite 高并发/锁超时压测；不同待办并发争同一票的测试覆盖先成功后 `INVALIDATED`（同事务条件更新）。
 - **视觉基准**：未新增正式订单中心改签区固定截图基准；改签区复用既有 `.sx*` 样式，以 Playwright 功能/布局断言覆盖；离线 `Studio-2/3/4.html` 基准未改且 `studio.py` 通过；其他未涉及 E2E 脚本（语音、知识问答等）未在本票重跑。
@@ -126,8 +128,75 @@
 
 ## 7. 待用户确认项（新增协议/实现补充）
 
-1. **已核验结构化改签费规则绑定与结算口径**：新增 `change_rules.py` 绑定《改签》版本 `2026-12-20` 问答 9 片段哈希，实现官方阶梯；结算定义为 `new_price - old_price + fee`，未单独实现问答 6 低于原票差额另扣退票费条款；如用户要求严格按问答 6 或独立规则表，请确认。
+1. **已核验结构化改签费/差额退票费规则绑定与结算口径**：`change_rules.py` 绑定《改签》版本 `2026-12-20` 问答 9 片段哈希，实现官方阶梯；`refund_rules.py` 绑定退票问答 5 片段哈希，新票低于原票时按问答 5/问答 6 对差额核收退票费；结算定义为 `new_price - old_price + (改签手续费 + 差额退票费)`；如用户要求独立规则表，请确认。
 2. **只读 REST 扩展**：新增 `GET /api/orders/{order_id}/change-candidates?ticket_id=` 与 `POST /api/orders/{order_id}/change-estimate`（只读，不写待办/票据/库存/事件），仍无直接交易写接口。
-3. **协议字段扩展**：`EstimateFeeInput` 新增 `replacement_seat_type`/`replacements`；`EstimateFeeData` 新增 `total_price_difference_fen`/`total_settlement_fen`/`settlement_direction`/`change_segments`/`change_impact`；`FeeItem` 新增 `new_*`/`price_difference_fen`/`settlement_fen`；`QuoteData` 新增 `change_items`/`change_impact`；待办摘要 `difference_fen` 对改签承载带符号结算；`order_events.CHANGE_SUCCEEDED.ticket_ids` 同时包含旧票与新票 ID、`amount_fen=abs(settlement)`。
-4. **确定性意图/消息格式与前端入口**：显式逐票改签消息格式“申请改签 订单号 … 车票 <票> 替代 <候选> 席别 <席别> …”；自然表达要求唯一车次号匹配；新增“确认改签/确认模拟改签”确认短语；正式订单中心改签区选择候选车次、只读试算、经标准会话路径准备/精确确认/取消；订单详情支持旧票 `CHANGED` + 新票 `ISSUED` 与替换关系严格解析。
+3. **协议字段扩展**：`EstimateFeeInput` 新增 `replacement_seat_type`/`replacements`；`EstimateFeeData` 新增 `total_price_difference_fen`/`total_settlement_fen`/`settlement_direction`/`change_segments`/`change_impact`/`total_change_fee_fen`/`total_difference_refund_fee_fen`/`difference_fee_rule_version`/`difference_fee_rule_source`；`FeeItem` 新增 `new_*`/`change_fee_fen`/`difference_refund_fee_fen`/`price_difference_fen`/`settlement_fen`；`ChangeQuote`/`ChangeQuoteTicket` 新增费用构成与可选差额退票费规则字段；`QuoteData` 新增 `change_items`/`change_impact`/`change_fee_fen`/`difference_refund_fee_fen`/`difference_fee_rule_version`/`difference_fee_rule_source`；待办摘要 `difference_fen` 对改签承载带符号结算并新增四项改签手续费构成/规则键；`order_events.CHANGE_SUCCEEDED.ticket_ids` 同时包含旧票与新票 ID、`amount_fen=abs(settlement)`。
+4. **确定性意图/消息格式与前端入口**：显式逐票改签消息格式“申请改签 订单号 … 车票 <票> 替代 <候选> 席别 <席别> …”；自然表达要求唯一车次号匹配；新增“确认改签/确认模拟改签”确认短语；正式订单中心改签区为每张已选票分别加载候选并独立下拉选择（换乘段可分别选择合法衔接车次）、只读试算展示手续费构成与规则来源、经标准会话路径准备/精确确认/取消；订单详情支持旧票 `CHANGED` + 新票 `ISSUED` 与替换关系严格解析。
 5. **改签范围约束**：当前仅支持同出发/到达站替代车次、每票改签一次、不支持已改签新票再次改签；请确认是否满足课程验收范围。
+
+## 8. 集成审查修复记录（`codex/w12-review-fixes`，基于集成分支 HEAD `e53f111`）
+
+本节记录 W12 #30 合入后集成代码审查修复工作的范围、口径与真实验证结果；原文第 1～7 节保留为首次交付记录，其中已过时的“未实现 QA6”表述由本节与第 2/6/7 节同步更新覆盖。
+
+### 8.1 修复内容
+
+1. **订单聚合全部排除 `CHANGED` 旧票**：`orders.py::_summary` 的 `title`、`route_cities`、`departure_date`、`end_date`、`passenger_names`、`ticket_count`、`total_amount_fen`、`status` 全部基于非 `CHANGED` 活跃票（无活跃票时才回退全部票据防御）。新增 REST/领域测试验证改签后旧票日期不同时，订单摘要 `departure_date`/`end_date` 与 `GET /api/orders?departure_date=` 过滤按新票计算，旧票日期不匹配。
+2. **实现官方改签差额退票费条款（QA6）**：新票票价低于原票时，保留已核验改签费规则 `12306-window-endorse@2026-12-20#qa-9`（QA9），并对差额按《售票窗口退票》问答 5/问答 6 已核验规则 `12306-window-refund@2026-12-20#qa-5` 核收退票费（同时校验退票规则启用/已核验/生效/失效状态与问答 5 片段 SHA-256）。差额基数=原票价−新票价；改签办理时原票已过发站开车时刻按官方“开车后办理改签产生票价差额需退还，按开车前不足 24 小时标准”即 20%；未开车按退票规则档位（开车前 ≥8 天免费、≥48h 5%、≥24h 不足 48h 10%、不足 24h 20%），收费档 5 角尾数取整、最低 2 元、封顶不超过差额基数（避免应退为负），免费档 0。`fee_fen = change_fee_fen + difference_refund_fee_fen`，`settlement_fen = price_difference_fen + fee_fen`（正=应补、负=应退、0=无需补退）。需要差额退票费但退票规则不可用/未核验/失效/内容篡改时该票返回 `fee_fen=null`、差额为空、`reason_code="REFUND_RULE_UNAVAILABLE"`，不报确定金额；`prepare_change` 拒绝准备（`QuoteConditionError` 同码），确认前复核变化置 `INVALIDATED`（同码）；过期/取消/条件变化既有语义保持通过。
+3. **手续费构成与规则来源协议扩展（向后兼容，待用户知悉）**：
+   - `FeeItem`、`ChangeQuoteTicket` 新增 `change_fee_fen`、`difference_refund_fee_fen`（非负整数）并校验 `fee_fen == change_fee_fen + difference_refund_fee_fen`；
+   - `EstimateFeeData` 新增 `total_change_fee_fen`、`total_difference_refund_fee_fen`、`difference_fee_rule_version`、`difference_fee_rule_source`（未收取差额退票费时为 `null`，收取时为已核验退票规则版本/来源）；`change_segments`/`change_impact` 保持既有字段，摘要文案补充改签手续费+差额退票费构成及规则版本/来源；
+   - `ChangeQuote` 新增 `total_change_fee_fen`、`total_difference_refund_fee_fen` 及可选 `difference_fee_rule_version`/`difference_fee_rule_source`，校验逐票差额退票费 >0 时与已核验退票规则版本/来源一致、未收取时为 `null`；
+   - `QuoteData` 新增 `change_fee_fen`、`difference_refund_fee_fen`、`difference_fee_rule_version`、`difference_fee_rule_source`；改签待确认摘要（`pending_quote.py` 与持久化报价）新增 `change_fee_fen`、`difference_refund_fee_fen`、`difference_fee_rule_version`、`difference_fee_rule_source`（退票/购票摘要键集保持不变）；确认结果 `message` 解释手续费构成与改签/差额退票费规则版本/来源；
+   - 前端 `changeProtocol.ts`（新增 `changePendingProtocol.ts` 拆分待确认摘要解析，保持文件物理行数 ≤500）严格校验手续费构成、费用总额与规则字段；`changes.ts`/`changeModel.ts`/`ServerOrderChange.tsx` 展示改签手续费+差额退票费构成与规则来源；`refundProtocol.ts` 兼容允许新可选字段；`ticketing_mock.py` 同步中文答复口径。
+4. **去重与模块边界**：
+   - 新增 `fee_rounding.py` 统一 5 角尾数取整，`refund_rules.py`/`change_rules.py` 共用并删除重复实现；
+   - 新增 `rule_document.py` 共享已核验知识片段校验（参数化来源/标题/版本/片段位置/章节前缀/SHA-256/主题名称），保持原有错误码与中文语义，W11 退票规则测试通过；
+   - `station_snapshot` 公开于 `change_support.py` 并由 `change_conditions.py` 复用；
+   - `confirmation_common.py` 提供 `targets_match(raw_targets, expected_ids)`，退票/改签确认共用；
+   - `common.py` 提供 `supersede_pending_operations`，`refund_prepare.py`/`change_prepare.py` 共用旧 `PENDING→INVALIDATED(SUPERSEDED)` 逻辑并按旧待办类型生成购票/退票/改签中文消息；
+   - `change_schemas.py` 提供 `ensure_replacements_match`，`PrepareChangeInput`、`EstimateFeeInput` 与 `api/orders.py` 的 `ChangeEstimateRequest` 复用，422 语义不变；
+   - 新增 `agent/ticket_target_selection.py` 共享票务目标选择辅助（`INVALID`、`current_fields`、`order_reference`、`explicit_tickets`、`resolve_selection` 等公开命名），`refund_intent.py`/`change_intent.py` 共同导入，消除跨模块私有下划线导入；
+   - `settlement_direction` 保留 `change_rules.py` 单一实现，`change_schemas.py` 复用；
+   - 前端 `changeProtocol.ts`/`changePendingProtocol.ts`/`changes.ts`/`changeModel.ts`/`ServerOrderChange.tsx` 顶部注释说明暂不与已验收退票流程共用解析/编排/交互层的独立演进原因，避免回归退票入口；确认流程脚手架与前端结构暂保持独立并记录原因。
+5. **订单中心逐票选择替代车次**：`ServerOrderChange.tsx` 改为逐票只读加载 `listChangeCandidates(orderId, ticketId)`，每张已选票独立下拉框（`aria-label` 如 `选择替代车次 小王 第2段 区间1`），逐票保存 `${candidateId}|${seatType}`；`changeModel.ts` 新增纯逻辑 `buildChangeReplacements` 按每张票自己的选择构造 `replacements`，缺任一票/候选加载中/错误/空候选时禁用试算与提交并明确提示；加载中/空候选/错误/部分加载按票展示；换乘段两区间可分别选择合法衔接车次并由后端 `change-estimate`/`prepare_change` 逐票映射复核。更新 `frontend/tests/w12_change.py` 选择器与展示断言，新增 Vitest 双票/换乘区间独立选择纯逻辑测试。
+
+### 8.2 真实验证命令与结果
+
+环境：后端命令在 `backend` 目录使用 `C:\Users\33755\anaconda3\envs\railmind\python.exe`；前端命令在 `frontend` 目录；Playwright 在仓库根（修复工作树根）执行（Edge、1440×900、reduce motion）。默认不触网、不调用真实 DeepSeek/在线铁路 API。以下为本次修复分支实际运行结果：
+
+| 工作目录 | 命令 | 真实结果 |
+| --- | --- | --- |
+| `backend` | `python -m ruff check app tests` | `All checks passed!` |
+| `backend` | `python -m mypy app` | `Success: no issues found in 260 source files` |
+| `backend` | `python -m pytest -q`（定向 W12/W11 回归 19 个文件） | `63 passed in 68.40s (0:01:08)`（含新增 QA6/差额退票费规则、订单聚合日期、逐票选择纯逻辑与规则不可用/篡改用例） |
+| `backend` | `python -m pytest -q`（全量） | `771 passed in 604.63s (0:10:04)`（退出码 0；含 #30 新增 4 项审查修复用例与既有 W01～W11 全部回归） |
+| `frontend` | `npm run lint` | 通过（无错误输出） |
+| `frontend` | `npx tsc --noEmit` | 通过（无错误输出） |
+| `frontend` | `npm test -- --run` | `Test Files 25 passed (25)`、`Tests 115 passed (115)`（新增逐票选择/费用构成/规则文案纯逻辑与协议解析用例） |
+| `frontend` | `npm run build` | 通过（既有依赖 `"use client"` 忽略警告；`dist/index.html` 约 7,585.66 kB） |
+| 仓库根 | `python frontend/tests/w12_change.py` | 通过（`OK: formal order-center change real backend per-ticket read-only candidates and estimate, fee breakdown with diff refund rule, exact alternative train binding, conversation prepare PENDING, exact-text confirmation guard, confirm processor old CHANGED + linked new ISSUED ticket, other tickets unchanged, inventory net delta, history/refresh consistent`） |
+| 仓库根 | `python frontend/tests/w11_refund.py` | 通过（退票回归；读/试算/确认/库存恢复/历史刷新一致） |
+| 仓库根 | `python frontend/tests/w10_orders.py` | 通过（订单中心/摘要/关联订单/快照回归） |
+| 仓库根 | `python frontend/tests/w10_trips.py` | 通过（行程管理回归） |
+| 仓库根 | `python frontend/tests/studio.py` | `studio OK`（离线 Studio-2/3/4 截图基准通过） |
+| 仓库根 | `python frontend/tests/planner.py` | 通过（`OK: approved C, 7 scenes, 6 sizes, transfers, edits, dialogue, alternatives, saved plan`） |
+| 仓库根 | `python frontend/tests/preview.py` | 通过（`OK: offline, 12 photos, 5 sizes, 2 scales, approved homepage, 6 routes, planner, comparison, history, search`；首次与 `trips.py` 并行运行时首页截图与基准字节不一致，串行重跑通过，未更新基准） |
+| 仓库根 | `python frontend/tests/trips.py` | `Trips OK`（首次并行运行截图基准字节不一致，串行重跑通过，未更新基准） |
+| 仓库根 | 文件物理行数检查（修改/新增代码与文档，排除 `node_modules`/`dist`；拆分后） | 全部 ≤500；`backend/tests/test_w12_change_confirm.py` 459、`test_w12_change_rules_domain.py` 376、新增 `test_w12_review_change_fixes.py` 268；`backend/app/ticketing/change_schemas.py` 490、`frontend/src/services/changeProtocol.ts` 448、`frontend/src/studio/ServerOrderChange.tsx` 381；新增 `fee_rounding.py` 35、`rule_document.py` 89、`ticket_target_selection.py` 291、`changePendingProtocol.ts` 144 |
+
+### 8.3 失败与修复记录（本次审查修复）
+
+- **差额退票费引入后的既有断言更新**：新票低于原票时按 QA5/QA6 核收差额退票费，原规则/确认测试中负价差期望值（如 `-2000`→`-1800`、`-800`→`-400`、`-900`→`-700`）与事件金额按新口径更新，并新增规则档位/取整/最低 2 元/封顶/开车后 20%/退票规则不可用与内容篡改的独立测试；未放宽断言。
+- **待确认摘要键集兼容**：初版在退票/购票摘要也加入改签手续费构成四字段，触发 W11 待确认摘要键集精确断言失败；改为仅对 `quote_type="CHANGE"` 追加四字段（退票/购票键集不变），前端改签摘要解析拆出 `changePendingProtocol.ts` 并保持严格校验与文件 ≤500 行。
+- **脚本批量替换导致中文字面量损坏**：修复过程中部分批量替换因控制台编码使个别中文提示变为 `?` 或匹配失败（如 `change_schemas.py`、`refund_schemas.py`、`ticketing_mock.py`、部分前端测试与摘要文案）；均改用 UTF-8 精确编辑逐项恢复，并由 ruff/mypy/测试与字符检查确认无损坏中文。
+- **测试文件行数超限**：新增用例使 `test_w12_change_confirm.py` 与 `test_w12_change_rules_domain.py` 超过 500 行；将审查新增的规则/差额退票费/确认篡改用例拆分至 `backend/tests/test_w12_review_change_fixes.py`，原文件保持 <500 行且全部通过。
+- **E2E 首次失败**：`preview.py`、`trips.py` 与其它 Playwright 并行运行时截图字节与基准差 1～8 字节；串行重跑均通过，未修改任何离线源码或基准文件；记录为并行资源竞争导致的偶发视觉基准波动（未放宽断言）。
+- **并行编辑竞态**：一次把 `edit` 与 `ruff --fix` 并行执行导致新建测试文件刚引用的导入被移除、随后补回；最终 ruff/mypy/pytest 全绿。
+- **全量 pytest 首次后台运行超时**：首次在并行运行 E2E 时启动的全量 pytest 在 600 秒超时被终止（进度约 93%）；改为串行重新运行后完整通过（`771 passed in 604.63s`），未放宽任何测试。
+
+### 8.4 本次未测项与风险
+
+- 真实外部服务仍未调用（与第 6 节一致）：DeepSeek/在线极速 API 未触网；E2E 使用本地受控 mock OpenAI、本地模拟车次与固定知识快照；在线旧票改签仍仅领域单测验证不触碰库存。
+- 多票/换乘段逐票下拉选择未新增完整 Playwright 多票/换乘 E2E，已有覆盖为：Vitest `buildChangeReplacements` 双票/双区间独立选择、后端换乘衔接/时间顺序/逐票替代测试、以及 `w12_change.py` 单票正式订单中心逐票下拉 E2E；完整换乘双选 UI 交互仍属未测项，建议后续补充。
+- 差额退票费仅通过领域规则与 `set_candidate_price` 构造的正/负/零价差及规则不可用/篡改测试验证，未在真实浏览器 E2E 中构造新票低于原票场景；前端展示已对 `差额退票费`/差额规则文本做断言。
+- 并发/多进程、多屏幕尺寸与性能压测沿用原第 6 节未测项；未新增视觉基准，未触碰 `studio.css`、`Orders.tsx`、`Studio-2/3/4.html`。

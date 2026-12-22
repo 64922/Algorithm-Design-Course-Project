@@ -222,17 +222,28 @@ def test_change_negative_zero_difference_and_full_refund_after_change_interactio
         )
         set_candidate_price(env.database, low_id, low_seat.value, snap2.price_fen - 900)
         low_quote, _ = _prepare_change_env(env, target2, low_id, low_seat)
-        assert low_quote.difference_fen == -900
+        # 价差 -900；退票规则 GE_48H 5% 计 45 分，5 角取整与最低 2 元后为 200 分
+        assert low_quote.difference_fen == -700
+        assert low_quote.fee_fen == 200
+        assert low_quote.change_fee_fen == 0
+        assert low_quote.difference_refund_fee_fen == 200
+        assert low_quote.difference_fee_rule_version == (
+            "12306-window-refund@2026-12-20#qa-5"
+        )
+        assert low_quote.difference_fee_rule_source
         low_result = confirm_change(env.database, low_quote.operation_id, now=CONFIRM_NOW)
         assert low_result.succeeded and low_result.order is not None
         assert "应退" in low_result.message
+        assert "改签手续费" in low_result.message
+        assert "差额退票费" in low_result.message
+        assert "12306-window-refund@2026-12-20#qa-5" in low_result.message
         low_event = next(
             item
             for item in low_result.order.history
             if item.event_type == "CHANGE_SUCCEEDED"
             and str(target2) in [str(ticket_id_value) for ticket_id_value in item.ticket_ids]
         )
-        assert low_event.amount_fen == 900
+        assert low_event.amount_fen == 700
         # 改签后的新票按既有退票规则属于条件不完整（不报确定金额）
         with env.database.session() as session:
             from app.ticketing.refund_schemas import EstimateFeeInput
@@ -332,6 +343,7 @@ def test_change_condition_changes_expiry_and_cancel_do_not_replay(
         assert inventory_snapshot(env.database) == before_inventory_final
     finally:
         env.close()
+
 
 
 def test_change_concurrent_confirm_single_winner_and_two_pending_race(

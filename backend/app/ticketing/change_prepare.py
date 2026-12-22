@@ -5,17 +5,15 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.time import to_utc
 from app.railway.enums import DataSource
 from app.ticketing.change_quote import build_change_quote
 from app.ticketing.change_schemas import PrepareChangeInput
-from app.ticketing.common import QUOTE_TTL
+from app.ticketing.common import QUOTE_TTL, supersede_pending_operations
 from app.ticketing.models import PendingOperationRecord
 from app.ticketing.schemas import (
-    PendingResult,
     QuoteData,
     QuotePassenger,
     QuoteTicket,
@@ -37,29 +35,7 @@ def prepare_change(
         replacements=list(request.replacements),
         now=now_utc,
     )
-    existing = list(
-        session.scalars(
-            select(PendingOperationRecord).where(
-                PendingOperationRecord.conversation_id == conversation_id,
-                PendingOperationRecord.status == "PENDING",
-            )
-        )
-    )
-    for old in existing:
-        old.status = "INVALIDATED"
-        old_message = {
-            "REFUND": "已被新的退票报价替代，请核对新报价并确认",
-            "CHANGE": "已被新的改签报价替代，请核对新报价并确认",
-        }.get(old.type, "已被新的购票报价替代，请核对新报价并确认")
-        old.result = PendingResult(
-            operation_id=old.id,
-            status="INVALIDATED",
-            reason_code="SUPERSEDED",
-            message=old_message,
-            recorded_at=now_utc,
-        ).model_dump(mode="json")
-    if existing:
-        session.flush()
+    supersede_pending_operations(session, conversation_id, now=now_utc)
     operation_id = uuid.uuid4()
     expires_at = now_utc + QUOTE_TTL
     row = PendingOperationRecord(
@@ -133,6 +109,10 @@ def prepare_change(
         fee_rule_source=change_quote.rule_source,
         change_items=list(change_quote.tickets),
         change_impact=change_quote.impact,
+        change_fee_fen=change_quote.total_change_fee_fen,
+        difference_refund_fee_fen=change_quote.total_difference_refund_fee_fen,
+        difference_fee_rule_version=change_quote.difference_fee_rule_version,
+        difference_fee_rule_source=change_quote.difference_fee_rule_source,
     )
 
 

@@ -5,18 +5,16 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.time import to_utc
 from app.railway.enums import DataSource
-from app.ticketing.common import QUOTE_TTL
+from app.ticketing.common import QUOTE_TTL, supersede_pending_operations
 from app.ticketing.models import PendingOperationRecord
 from app.ticketing.refund_evaluation import build_refund_quote
 from app.ticketing.refund_schemas import FeeItem, PrepareRefundInput
 from app.ticketing.schemas import (
     BookingImpact,
-    PendingResult,
     QuoteData,
     QuotePassenger,
     QuoteTicket,
@@ -37,30 +35,7 @@ def prepare_refund(
         ticket_ids=list(request.ticket_ids),
         now=now_utc,
     )
-    existing = list(
-        session.scalars(
-            select(PendingOperationRecord).where(
-                PendingOperationRecord.conversation_id == conversation_id,
-                PendingOperationRecord.status == "PENDING",
-            )
-        )
-    )
-    for old in existing:
-        old.status = "INVALIDATED"
-        old_message = (
-            "已被新的退票报价替代，请核对新报价并确认"
-            if old.type == "REFUND"
-            else "已被新的购票报价替代，请核对新报价并确认"
-        )
-        old.result = PendingResult(
-            operation_id=old.id,
-            status="INVALIDATED",
-            reason_code="SUPERSEDED",
-            message=old_message,
-            recorded_at=now_utc,
-        ).model_dump(mode="json")
-    if existing:
-        session.flush()
+    supersede_pending_operations(session, conversation_id, now=now_utc)
     operation_id = uuid.uuid4()
     expires_at = now_utc + QUOTE_TTL
     row = PendingOperationRecord(

@@ -9,9 +9,16 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.railway.enums import DataSource, SeatType, TrainType
+from app.ticketing.change_rules import settlement_direction
 from app.ticketing.inventory_schemas import (
     ChangeInventoryDeduction,
     InventoryRestoration,
+)
+from app.ticketing.refund_rules import (
+    RULE_SOURCE_LABEL as REFUND_RULE_SOURCE_LABEL,
+)
+from app.ticketing.refund_rules import (
+    RULE_VERSION as REFUND_RULE_VERSION,
 )
 from app.trips.schemas import StationSnapshot
 
@@ -31,6 +38,18 @@ class TicketReplacement(BaseModel):
     ticket_id: uuid.UUID
     candidate_id: uuid.UUID
     seat_type: SeatType
+
+
+def ensure_replacements_match(
+    ticket_ids: list[uuid.UUID], replacements: list[TicketReplacement]
+) -> None:
+    """校验逐票替换对象与目标票集一一对应且不重复。"""
+
+    replaced = [item.ticket_id for item in replacements]
+    if len(set(replaced)) != len(replaced):
+        raise ValueError("逐票替换对象不能重复")
+    if set(replaced) != set(ticket_ids) or len(replaced) != len(ticket_ids):
+        raise ValueError("逐票替换对象必须与目标票集一一对应")
 
 
 class PrepareChangeInput(BaseModel):
@@ -145,6 +164,8 @@ class ChangeQuoteTicket(BaseModel):
     new_price_fen: int = Field(ge=0)
     new_queried_at: datetime
     fee_fen: int = Field(ge=0)
+    change_fee_fen: int = Field(ge=0)
+    difference_refund_fee_fen: int = Field(ge=0)
     price_difference_fen: int
     settlement_fen: int
     rule_version: str = Field(min_length=1)
@@ -187,11 +208,15 @@ class ChangeQuote(BaseModel):
     total_old_price_fen: int = Field(ge=0)
     total_new_price_fen: int = Field(ge=0)
     total_fee_fen: int = Field(ge=0)
+    total_change_fee_fen: int = Field(ge=0)
+    total_difference_refund_fee_fen: int = Field(ge=0)
     total_price_difference_fen: int
     total_settlement_fen: int
     settlement_direction: SettlementDirection
     rule_version: str = Field(min_length=1)
     rule_source: str = Field(min_length=1)
+    difference_fee_rule_version: str | None = Field(default=None, min_length=1)
+    difference_fee_rule_source: str | None = Field(default=None, min_length=1)
     segments: list[ChangeSegmentImpact] = Field(min_length=1)
     impact: ChangeImpact
     evaluated_at: datetime
@@ -214,21 +239,41 @@ class ChangeQuote(BaseModel):
             raise ValueError("改签报价新票合计不一致")
         if self.total_fee_fen != sum(item.fee_fen for item in self.tickets):
             raise ValueError("改签报价手续费合计不一致")
+        if self.total_change_fee_fen != sum(
+            item.change_fee_fen for item in self.tickets
+        ):
+            raise ValueError("改签报价改签手续费合计不一致")
+        if self.total_difference_refund_fee_fen != sum(
+            item.difference_refund_fee_fen for item in self.tickets
+        ):
+            raise ValueError("改签报价差额退票费合计不一致")
+        if self.total_fee_fen != (
+            self.total_change_fee_fen + self.total_difference_refund_fee_fen
+        ):
+            raise ValueError("改签报价手续费合计不等于改签手续费与差额退票费之和")
         if self.total_price_difference_fen != sum(
             item.price_difference_fen for item in self.tickets
         ):
             raise ValueError("改签报价价差合计不一致")
         if self.total_settlement_fen != sum(item.settlement_fen for item in self.tickets):
             raise ValueError("改签报价应补应退合计不一致")
-        expected_direction: SettlementDirection = (
-            "PAY"
-            if self.total_settlement_fen > 0
-            else "REFUND"
-            if self.total_settlement_fen < 0
-            else "EVEN"
-        )
+        expected_direction = settlement_direction(self.total_settlement_fen)
         if self.settlement_direction != expected_direction:
             raise ValueError("改签报价结算方向与合计不一致")
+        charged_difference = any(
+            item.difference_refund_fee_fen > 0 for item in self.tickets
+        )
+        if charged_difference:
+            if (
+                self.difference_fee_rule_version != REFUND_RULE_VERSION
+                or self.difference_fee_rule_source != REFUND_RULE_SOURCE_LABEL
+            ):
+                raise ValueError("改签差额退票费规则版本或来源与已核验退票规则不一致")
+        elif (
+            self.difference_fee_rule_version is not None
+            or self.difference_fee_rule_source is not None
+        ):
+            raise ValueError("未收取差额退票费时不应携带差额退票费规则版本或来源")
 
         passenger_ids = [item.passenger_id for item in self.passengers]
         if len(set(passenger_ids)) != len(passenger_ids):
@@ -441,4 +486,5 @@ __all__ = [
     "PrepareChangeInput",
     "SettlementDirection",
     "TicketReplacement",
+    "ensure_replacements_match",
 ]

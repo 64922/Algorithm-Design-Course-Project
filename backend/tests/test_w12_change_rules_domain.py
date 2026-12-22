@@ -19,6 +19,16 @@ from app.ticketing.change_rules import (
     load_verified_change_rule,
 )
 from app.ticketing.change_schemas import PrepareChangeInput, TicketReplacement
+from app.ticketing.refund_rules import (
+    RULE_SOURCE_LABEL as REFUND_RULE_SOURCE_LABEL,
+)
+from app.ticketing.refund_rules import (
+    RULE_VERSION as REFUND_RULE_VERSION,
+)
+from app.ticketing.refund_rules import (
+    RefundFeeRule,
+    load_verified_refund_rule,
+)
 from app.ticketing.refund_schemas import (
     EstimateFeeInput,
     PrepareRefundInput,
@@ -32,12 +42,23 @@ def _snapshot_rule(database):  # type: ignore[no-untyped-def]
     return resolution.rule
 
 
+def _snapshot_refund_rule(database):  # type: ignore[no-untyped-def]
+    with database.session() as session:
+        resolution = load_verified_refund_rule(session, NOW)
+    assert resolution.rule is not None
+    return resolution.rule
+
+
 def test_verified_change_rule_binding_tiers_rounding_and_boundaries(
     settings: Settings,
 ) -> None:
     env = build_change_env(settings)
     try:
         rule = _snapshot_rule(env.database)
+        refund_rule: RefundFeeRule = _snapshot_refund_rule(env.database)
+        assert refund_rule.version == REFUND_RULE_VERSION == (
+            "12306-window-refund@2026-12-20#qa-5"
+        )
         assert rule.version == RULE_VERSION == "12306-window-endorse@2026-12-20#qa-9"
         assert "改签" in rule.source_label and "问答 9" in rule.source_label
         now = datetime(2026, 12, 20, 2, 0, tzinfo=UTC)
@@ -57,6 +78,7 @@ def test_verified_change_rule_binding_tiers_rounding_and_boundaries(
                 new_departure_at=new_dep,
                 now=now,
                 rule=rule,
+                refund_rule=refund_rule,
             )
 
         # >=48h 免费（无论新车票日期）
@@ -67,10 +89,13 @@ def test_verified_change_rule_binding_tiers_rounding_and_boundaries(
             new_departure_at=now + timedelta(hours=80),
             now=now,
             rule=rule,
+            refund_rule=refund_rule,
         )
         assert far.eligible and far.fee_fen == 0 and far.price_difference_fen == 2000
+        assert far.change_fee_fen == 0 and far.difference_refund_fee_fen == 0
+        assert far.difference_fee_rule_version is None
         assert far.settlement_fen == 2000 and far.tier_key == "GE_48H"
-        # <48h 改到原乘车日期及以前免费
+        # <48h 改到原乘车日期及以前改签费免费；新票更低，差额按退票规则 30h 档 10% 收费
         earlier = assess_change_fee(
             original_price_fen=old_price,
             new_price_fen=8000,
@@ -78,10 +103,15 @@ def test_verified_change_rule_binding_tiers_rounding_and_boundaries(
             new_departure_at=now + timedelta(hours=10),
             now=now,
             rule=rule,
+            refund_rule=refund_rule,
         )
-        assert earlier.eligible and earlier.fee_fen == 0
+        assert earlier.eligible and earlier.change_fee_fen == 0
+        assert earlier.fee_fen == 200
+        assert earlier.difference_refund_fee_fen == 200
+        assert earlier.difference_fee_rule_version == REFUND_RULE_VERSION
+        assert earlier.difference_fee_rule_source == REFUND_RULE_SOURCE_LABEL
         assert earlier.price_difference_fen == -2000
-        assert earlier.settlement_fen == -2000
+        assert earlier.settlement_fen == -1800
         assert earlier.tier_key == "LT_48H_SAME_OR_EARLIER_DATE"
         # 24~48h 改到之后按低票价 5%
         mid = assess_change_fee(
@@ -91,11 +121,13 @@ def test_verified_change_rule_binding_tiers_rounding_and_boundaries(
             new_departure_at=now + timedelta(days=2),
             now=now,
             rule=rule,
+            refund_rule=refund_rule,
         )
         assert mid.eligible and mid.fee_fen == 500 and mid.price_difference_fen == 2000
+        assert mid.change_fee_fen == 500 and mid.difference_refund_fee_fen == 0
         assert mid.settlement_fen == 2500
         assert mid.tier_key == "GE_24H_LT_48H_NEXT_DATE"
-        # <24h 改到之后按低票价 15%
+        # <24h 改到之后按低票价 15%；新票更低时差额另按退票不足 24h 20% 收费
         near = assess_change_fee(
             original_price_fen=10000,
             new_price_fen=8000,
@@ -103,11 +135,17 @@ def test_verified_change_rule_binding_tiers_rounding_and_boundaries(
             new_departure_at=now + timedelta(days=2),
             now=now,
             rule=rule,
+            refund_rule=refund_rule,
         )
-        assert near.eligible and near.fee_fen == 1200
+        assert near.eligible
+        assert near.change_fee_fen == 1200 and near.difference_refund_fee_fen == 400
+        assert near.fee_fen == 1600
         assert near.price_difference_fen == -2000
-        assert near.settlement_fen == -800
+        assert near.settlement_fen == -400
         assert near.tier_key == "LT_24H_NEXT_DATE"
+        # 走 10h 分支：assess() 生成 alternate datetime，确认差额费用为 400
+        near_shorter = assess(8000, 10, 2)
+        assert near_shorter.eligible and near_shorter.difference_refund_fee_fen == 400
         # 尾数以 5 角为单位取整（与已核验退票规则同一实现口径）
         rounding_cases = [
             (10010, 1500),  # 1501.5 -> 1500
@@ -123,6 +161,7 @@ def test_verified_change_rule_binding_tiers_rounding_and_boundaries(
                 new_departure_at=now + timedelta(days=2),
                 now=now,
                 rule=rule,
+                refund_rule=refund_rule,
             )
             assert assessed.fee_fen == expected_fee, (price, assessed)
         # 开车后当日改签当日其他列车免费；次日及以后 40%
@@ -134,6 +173,7 @@ def test_verified_change_rule_binding_tiers_rounding_and_boundaries(
             new_departure_at=now + timedelta(hours=3),
             now=now,
             rule=rule,
+            refund_rule=refund_rule,
         )
         assert same_day.eligible and same_day.fee_fen == 0
         assert same_day.tier_key == "AFTER_DEPARTURE_SAME_DAY"
@@ -144,10 +184,27 @@ def test_verified_change_rule_binding_tiers_rounding_and_boundaries(
             new_departure_at=now + timedelta(days=1),
             now=now,
             rule=rule,
+            refund_rule=refund_rule,
         )
         assert next_day.eligible and next_day.fee_fen == 4000
         assert next_day.settlement_fen == 6000
         assert next_day.tier_key == "AFTER_DEPARTURE_NEXT_DAY"
+        # 开车后新票更低：差额按官方问答 5 开车后 20% 计费
+        departed_lower = assess_change_fee(
+            original_price_fen=10000,
+            new_price_fen=8000,
+            original_departure_at=departed,
+            new_departure_at=now + timedelta(hours=3),
+            now=now,
+            rule=rule,
+            refund_rule=refund_rule,
+        )
+        assert departed_lower.eligible
+        assert departed_lower.change_fee_fen == 0
+        assert departed_lower.difference_refund_fee_fen == 400
+        assert departed_lower.fee_fen == 400
+        assert departed_lower.settlement_fen == -1600
+        assert departed_lower.tier_key == "AFTER_DEPARTURE_SAME_DAY"
         # 已过乘车日期不再办理确定金额；替代车次已开车不报确定金额
         ended = assess_change_fee(
             original_price_fen=10000,
@@ -156,6 +213,7 @@ def test_verified_change_rule_binding_tiers_rounding_and_boundaries(
             new_departure_at=now + timedelta(hours=1),
             now=now,
             rule=rule,
+            refund_rule=refund_rule,
         )
         assert not ended.eligible and ended.fee_fen is None
         assert ended.reason_code == "AFTER_DEPARTURE_DAY_END"
@@ -166,11 +224,13 @@ def test_verified_change_rule_binding_tiers_rounding_and_boundaries(
             new_departure_at=now - timedelta(minutes=1),
             now=now,
             rule=rule,
+            refund_rule=refund_rule,
         )
         assert not departed_repl.eligible
         assert departed_repl.reason_code == "REPLACEMENT_DEPARTED"
     finally:
         env.close()
+
 
 
 def test_change_rule_unavailable_when_missing_disabled_unverified_or_content_changed(
@@ -271,7 +331,43 @@ def test_change_schema_validation_and_quote_consistency(
             )
         with pytest.raises(ValueError):
             PrepareRefundInput(order_id=env.order.order_id, ticket_ids=[])
+        from app.ticketing.refund_schemas import EstimateFeeData, FeeItem
+
+        with pytest.raises(ValueError):
+            FeeItem(
+                ticket_id=target,
+                fee_fen=100,
+                change_fee_fen=40,
+                difference_refund_fee_fen=50,
+            )
+        with pytest.raises(ValueError):
+            FeeItem(
+                ticket_id=target,
+                fee_fen=None,
+                change_fee_fen=40,
+                difference_refund_fee_fen=0,
+            )
+        valid_fee = FeeItem(
+            ticket_id=target,
+            fee_fen=100,
+            change_fee_fen=40,
+            difference_refund_fee_fen=60,
+        )
+        assert valid_fee.change_fee_fen == 40
+        assert valid_fee.difference_refund_fee_fen == 60
+        with pytest.raises(ValueError):
+            EstimateFeeData(
+                order_id=env.order.order_id,
+                action="CHANGE",
+                total_fee_fen=100,
+                total_change_fee_fen=40,
+                total_difference_refund_fee_fen=50,
+            )
+        with pytest.raises(ValueError):
+            EstimateFeeData(
+                order_id=env.order.order_id,
+                action="REFUND",
+                total_change_fee_fen=0,
+            )
     finally:
         env.close()
-
-
