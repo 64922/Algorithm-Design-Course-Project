@@ -1,6 +1,6 @@
 # GitHub Issues
 
-任务和需求规格均记录在 `64922/Algorithm-Design-Course-Project`。
+任务和需求规格均记录在 `64922/RailMind`。
 每次会话首次创建前，运行 `gh repo view --json nameWithOwner` 核对目标。
 如仓库不符，先向用户确认。
 
