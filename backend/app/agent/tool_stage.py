@@ -9,6 +9,7 @@ import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from pydantic import ValidationError
@@ -35,7 +36,11 @@ from app.agent.repository import RunContext
 from app.agent.state import RunGone
 from app.agent.state_stage import load_conversation_binding
 from app.agent.task_graph import TaskDefinition, TaskGraph, TaskGraphError
-from app.agent.ticketing_context import load_order_scope, load_ticket_scope
+from app.agent.ticketing_context import (
+    load_change_candidate_scope,
+    load_order_scope,
+    load_ticket_scope,
+)
 from app.agent.tool_context import build_rejected_plan_context, build_tool_context_text
 from app.agent.tool_outcome import TaskExecutionOutcome
 from app.agent.tool_planner import DeterministicToolPlanner, TaskPlanner
@@ -275,6 +280,11 @@ async def execute_tool_stage(
             return ToolStageOutcome(context_text=confirmation.blocked_plan_context)
         order_ids, order_references = load_order_scope(database)
         ticket_ids, ticket_scope = load_ticket_scope(database)
+        clock_source = getattr(registry, "clock", None)
+        scope_now = clock_source() if callable(clock_source) else None
+        change_candidate_ids, change_candidates = load_change_candidate_scope(
+            database, now=scope_now if isinstance(scope_now, datetime) else None,
+        )
         agent_context = build_agent_context(
             run_id,
             context.conversation_id,
@@ -288,6 +298,8 @@ async def execute_tool_stage(
             order_references=order_references,
             ticket_ids=ticket_ids,
             ticket_scope=ticket_scope,
+            change_candidate_ids=change_candidate_ids,
+            change_candidates=change_candidates,
         )
         planned = None
         if parse_result is not None:

@@ -424,7 +424,7 @@ def test_knowledge_ask_malicious_document_is_isolated_and_never_authorizes_write
         assert "售票窗口退票" in system
         assert _db_counts(database) == before
         change = registry.spec("prepare_change")
-        assert change is not None and change.handler is None and change.available is False
+        assert change is not None and change.handler is not None and change.available is True
         refund = registry.spec("prepare_refund")
         assert refund is not None and refund.handler is not None and refund.available is True
         booking = registry.spec("prepare_booking")

@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.agent.comparison_tool_schemas import (
     CompareTripsData,
@@ -30,7 +30,6 @@ from app.rag.tool_schemas import (
 )
 from app.rag.tool_schemas import SearchRailwayKnowledgeInput as SearchKnowledgeInput
 from app.rag.tool_schemas import SearchRailwayKnowledgeOutput as SearchKnowledgeOutput
-from app.railway.enums import SeatType
 from app.railway.schemas import (  # noqa: F401  # 复用已交付铁路工具契约
     CheckAvailabilityInput,
     CheckAvailabilityOutput,
@@ -41,6 +40,10 @@ from app.railway.schemas import (  # noqa: F401  # 复用已交付铁路工具�
     SearchTrainsInput,
     SearchTrainsOutput,
     ToolResult,
+)
+from app.ticketing.change_schemas import (  # noqa: F401  # 票务工具契约复用领域严格类型
+    PrepareChangeInput,
+    TicketReplacement,
 )
 from app.ticketing.refund_schemas import (  # noqa: F401  # 票务工具契约复用领域严格类型
     EstimateFeeData,
@@ -243,34 +246,6 @@ class DeleteTripOutput(ToolResult[DeleteTripData]):
 
 
 # ---- 订单与票务（只读与准备报价契约由票务领域定义） ----
-
-
-class TicketReplacement(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    ticket_id: uuid.UUID
-    candidate_id: uuid.UUID
-    seat_type: SeatType
-
-
-class PrepareChangeInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    order_id: uuid.UUID
-    ticket_ids: list[uuid.UUID] = Field(min_length=1)
-    replacements: list[TicketReplacement] = Field(min_length=1)
-
-    @field_validator("ticket_ids")
-    @classmethod
-    def _unique_tickets(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
-        return _unique_ids(value)
-
-    @model_validator(mode="after")
-    def _match_replacements(self) -> PrepareChangeInput:
-        replaced = {item.ticket_id for item in self.replacements}
-        if replaced != set(self.ticket_ids) or len(self.replacements) != len(self.ticket_ids):
-            raise ValueError("逐票替换对象必须与目标票集一一对应")
-        return self
 
 
 class PrepareChangeOutput(ToolResult[QuoteData]):

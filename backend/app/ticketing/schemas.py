@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.railway.enums import DataSource, SeatType, TrainType
+from app.ticketing.change_schemas import ChangeImpact, ChangeQuoteTicket
 from app.ticketing.refund_schemas import (
     EstimateFeeData,
     EstimateFeeInput,
@@ -132,6 +133,8 @@ class QuoteData(BaseModel):
     refund_items: list[FeeItem] = Field(default_factory=list)
     refund_segments: list[RefundSegmentImpact] = Field(default_factory=list)
     refund_impact: RefundImpact | None = None
+    change_items: list[ChangeQuoteTicket] = Field(default_factory=list)
+    change_impact: ChangeImpact | None = None
 
     @field_validator("expires_at")
     @classmethod

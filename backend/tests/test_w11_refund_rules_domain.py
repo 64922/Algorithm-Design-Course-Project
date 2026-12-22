@@ -25,7 +25,6 @@ from app.rag.models import KnowledgeChunk, KnowledgeDocument
 from app.ticketing.errors import (
     OrderNotFoundError,
     QuoteConditionError,
-    TicketingError,
     TicketValidationError,
 )
 from app.ticketing.models import PendingOperationRecord, Ticket
@@ -207,18 +206,19 @@ def test_estimate_fee_validation_status_change_and_unknown_rule(
                     now=NOW,
                 )
             assert cross.value.code == "TICKET_NOT_IN_ORDER"
-            with pytest.raises(TicketingError) as change:
-                estimate_fee(
-                    session,
-                    EstimateFeeInput(
-                        order_id=env.order.order_id,
-                        ticket_ids=[one_ticket],
-                        action="CHANGE",
-                        replacement_id=uuid.uuid4(),
-                    ),
-                    now=NOW,
-                )
-            assert change.value.code == "TOOL_NOT_AVAILABLE"
+            change_estimate = estimate_fee(
+                session,
+                EstimateFeeInput(
+                    order_id=env.order.order_id,
+                    ticket_ids=[one_ticket],
+                    action="CHANGE",
+                    replacement_id=uuid.uuid4(),
+                ),
+                now=NOW,
+            )
+            assert change_estimate.action == "CHANGE"
+            assert change_estimate.items[0].reason_code == "REPLACEMENT_NOT_FOUND"
+            assert change_estimate.total_fee_fen is None
 
         with env.database.session() as session:
             row = session.get(Ticket, one_ticket)

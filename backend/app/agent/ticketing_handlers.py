@@ -23,12 +23,15 @@ from app.agent.tool_schemas import (
     ListOrdersOutput,
     PrepareBookingInput,
     PrepareBookingOutput,
+    PrepareChangeInput,
+    PrepareChangeOutput,
     PrepareRefundInput,
     PrepareRefundOutput,
 )
 from app.conversation.models import ConversationState
 from app.core.time import to_utc, utc_now
 from app.planning.result_sets import combine_result_sets, result_set_collection
+from app.railway.models import SimulatedService
 from app.ticketing import service as ticketing_service
 from app.ticketing.errors import (
     BookingNotFoundError,
@@ -125,6 +128,39 @@ def build_ticketing_handlers(
             "目标订单不属于当前会话或执行上下文",
             False,
         )
+
+    def candidate_exists(candidate_id: uuid.UUID) -> bool:
+        try:
+            with database.session() as session:
+                return session.get(SimulatedService, candidate_id) is not None
+        except SQLAlchemyError:
+            return True
+
+    def candidate_access_error(
+        output_model: type[BaseModel],
+        candidate_ids: list[uuid.UUID],
+        context: AgentContext,
+    ) -> BaseModel | None:
+        for candidate_id in dict.fromkeys(candidate_ids):
+            if candidate_id in context.allowed_candidate_ids:
+                continue
+            if not candidate_exists(candidate_id):
+                return not_found_output(output_model)
+            return error_result(
+                output_model,
+                ToolStatus.CONFLICT,
+                "UNAUTHORIZED_OBJECT",
+                "替代车次不属于当前会话或执行上下文",
+                False,
+            )
+        return None
+
+    def estimate_candidate_ids(request: EstimateFeeInput) -> list[uuid.UUID]:
+        if request.action != "CHANGE":
+            return []
+        if request.replacements is not None:
+            return [item.candidate_id for item in request.replacements]
+        return [request.replacement_id] if request.replacement_id is not None else []
 
     def latest_revision(trip_id: uuid.UUID) -> int | None:
         try:
@@ -231,6 +267,11 @@ def build_ticketing_handlers(
         denied = order_access_error(EstimateFeeOutput, request.order_id, context)
         if denied is not None:
             return denied
+        denied_candidate = candidate_access_error(
+            EstimateFeeOutput, estimate_candidate_ids(request), context
+        )
+        if denied_candidate is not None:
+            return denied_candidate
         try:
             with database.session() as session:
                 data = ticketing_service.estimate_fee(
@@ -324,6 +365,69 @@ def build_ticketing_handlers(
             degraded=False,
         )
 
+    def prepare_change_handler(payload: Any, context: AgentContext) -> BaseModel:
+        try:
+            request = PrepareChangeInput.model_validate(payload)
+        except ValidationError:
+            return invalid_output(PrepareChangeOutput, "改签报价参数不合法，请检查后重试")
+        denied = order_access_error(PrepareChangeOutput, request.order_id, context)
+        if denied is not None:
+            return denied
+        denied_candidate = candidate_access_error(
+            PrepareChangeOutput,
+            [item.candidate_id for item in request.replacements],
+            context,
+        )
+        if denied_candidate is not None:
+            return denied_candidate
+        if cancelled(context):
+            return error_result(
+                PrepareChangeOutput,
+                ToolStatus.FAILED,
+                "TOOL_CANCELLED",
+                "执行已停止，未保存改签报价",
+                False,
+            )
+        try:
+            with database.session() as session:
+                quote = ticketing_service.prepare_change(
+                    session,
+                    request,
+                    conversation_id=context.conversation_id,
+                    now=now_value(),
+                )
+        except OrderNotFoundError:
+            return not_found_output(PrepareChangeOutput)
+        except (TicketValidationError, OrderDataError) as error:
+            return error_result(
+                PrepareChangeOutput, ToolStatus.FAILED, error.code, error.message, False
+            )
+        except QuoteConditionError as error:
+            return error_result(
+                PrepareChangeOutput,
+                ToolStatus.CONFLICT,
+                error.code,
+                error.message,
+                error.retryable,
+            )
+        except TicketingError as error:
+            return error_result(
+                PrepareChangeOutput,
+                ToolStatus.FAILED,
+                error.code,
+                error.message,
+                error.retryable,
+            )
+        except SQLAlchemyError:
+            return unavailable_output(PrepareChangeOutput)
+        return PrepareChangeOutput(
+            status=ToolStatus.SUCCESS,
+            data=quote,
+            error=None,
+            missing_fields=[],
+            degraded=False,
+        )
+
     def list_orders_handler(payload: Any, _context: AgentContext) -> BaseModel:
         try:
             request = ListOrdersInput.model_validate(payload)
@@ -382,6 +486,7 @@ def build_ticketing_handlers(
     return {
         "prepare_booking": prepare_booking_handler,
         "prepare_refund": prepare_refund_handler,
+        "prepare_change": prepare_change_handler,
         "estimate_fee": estimate_fee_handler,
         "list_orders": list_orders_handler,
         "get_order_details": get_order_details_handler,
