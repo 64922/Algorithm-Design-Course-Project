@@ -4,11 +4,15 @@ import sqlite3
 import sys
 import tempfile
 import time
-from datetime import date
+import uuid
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as datetime_time
 from pathlib import Path
 
 import httpx
 from playwright.sync_api import expect, sync_playwright
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
 from streaming_mock import _mock_openai, _running_service
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,16 +22,70 @@ for path in (BACKEND, BACKEND / "tests"):
         sys.path.insert(0, str(path))
 
 from app.core.config import Settings  # noqa: E402
+from app.core.time import SHANGHAI_TZ  # noqa: E402
 from app.database.migrate import upgrade_database  # noqa: E402
 from app.database.session import Database  # noqa: E402
 from app.rag.build_index import build_knowledge_index  # noqa: E402
 from app.rag.importer import DEFAULT_SOURCE_DIR, import_knowledge  # noqa: E402
+from app.railway.models import (  # noqa: E402
+    SimulatedInventory,
+    SimulatedService,
+    Station,
+)
 from app.railway.seed import seed_simulated_railway  # noqa: E402
 from rag_retrieval_support import HashingEncoder  # noqa: E402
 
 PLAN_TEXT = (
     "帮我规划两个人从武汉到上海往返，2027-01-08出发，2027-01-09返程，总预算1500元"
 )
+
+
+def _install_fixed_services(session: Session) -> None:
+    """以受控固定票面替换本地种子车次：336／281／369 元，2 人往返 1344／1124／1476 元。"""
+
+    session.execute(delete(SimulatedInventory))
+    session.execute(delete(SimulatedService))
+    origin = session.scalar(select(Station).where(Station.station_code == "WHN"))
+    destination = session.scalar(select(Station).where(Station.station_code == "AOH"))
+    assert origin is not None and destination is not None
+    specs = (
+        ("G1336", 33600, 3),
+        ("G1281", 28100, 6),
+        ("G1369", 36900, 2),
+    )
+    for day in (date(2027, 1, 8), date(2027, 1, 9), date(2027, 1, 10)):
+        departure = datetime.combine(
+            day, datetime_time(8, 0), tzinfo=SHANGHAI_TZ
+        ).astimezone(UTC)
+        for start, end in ((origin, destination), (destination, origin)):
+            for train_number, price_fen, hours in specs:
+                service_id = uuid.uuid5(
+                    uuid.NAMESPACE_URL,
+                    f"railmind:w14-fixed:{day}:{train_number}:"
+                    f"{start.station_code}:{end.station_code}",
+                )
+                service = SimulatedService(
+                    id=service_id,
+                    train_number=train_number,
+                    origin_station_id=start.id,
+                    destination_station_id=end.id,
+                    departure_at=departure,
+                    arrival_at=departure + timedelta(hours=hours),
+                    stops=None,
+                )
+                service.inventory_rows = [
+                    SimulatedInventory(
+                        id=uuid.uuid5(
+                            uuid.NAMESPACE_URL,
+                            f"railmind:w14-fixed-inventory:{service_id}",
+                        ),
+                        seat_type="SECOND_CLASS",
+                        capacity=20,
+                        remaining=20,
+                        price_fen=price_fen,
+                    )
+                ]
+                session.add(service)
 
 
 def _seed(database_url: str, index_dir: Path) -> None:
@@ -42,6 +100,7 @@ def _seed(database_url: str, index_dir: Path) -> None:
                 start_date=date(2027, 1, 8),
                 end_date=date(2027, 1, 10),
             )
+            _install_fixed_services(session)
         build_knowledge_index(database, index_dir, HashingEncoder())
     finally:
         database.dispose()
@@ -154,12 +213,19 @@ def main() -> None:
                         plan_id = state1["focus"]["active_plan"]["trip_id"]
                         assert state1["focus"]["active_plan"]["revision"] == 1
                         canvas1 = state1["focus"]["last_canvas"]
-                        assert canvas1["total_price_fen"] <= 150000
+                        assert canvas1["total_price_fen"] == 134400
                         assert len(canvas1["comparison"]["options"]) == 3
                         options = canvas1["comparison"]["options"]
+                        assert {item["total_price_fen"] for item in options} == {
+                            134400,
+                            112400,
+                            147600,
+                        }
+                        expect(loc(".prDock b")).to_have_text("¥1344")
                         assert api.get("/api/orders").json()["items"] == []
 
-                        # 2. 方案对比中组合第一套去程与第二套返程并采用。
+                        # 2. 方案对比中组合第一套去程与第二套返程并采用：
+                        #    ¥1344 去程 + ¥1124 返程 = ¥1234。
                         combo_total = 0
                         for position, option in ((0, options[0]), (1, options[1])):
                             segment = next(
@@ -170,16 +236,18 @@ def main() -> None:
                             combo_total += (
                                 sum(leg["price_fen"] for leg in segment["legs"]) * 2
                             )
+                        assert combo_total == 123400
                         loc(".prDock button[title='对比方案']").click()
                         cp = loc("aside.cp.cpC")
                         expect(cp).to_be_visible()
                         expect(cp.locator(".cpCols").first.locator("article")).to_have_count(3)
+                        expect(cp).to_contain_text("¥1344")
+                        expect(cp).to_contain_text("¥1124")
+                        expect(cp).to_contain_text("¥1476")
                         composer.fill("第一套去程和第二套返程组合")
                         label("发送消息").click()
                         expect(cp.locator(".cpDock")).to_be_visible()
-                        expect(cp.locator(".cpDock")).to_contain_text(
-                            f"¥{combo_total // 100}"
-                        )
+                        expect(cp.locator(".cpDock")).to_contain_text("¥1234")
                         with page.expect_request(
                             lambda req: req.method == "PATCH"
                             and f"/api/trips/{plan_id}" in req.url
@@ -187,6 +255,7 @@ def main() -> None:
                             cp.locator(".cpDock button.primary").click()
                         expect(planner).to_be_visible()
                         expect(planner).to_contain_text("版本 2")
+                        expect(loc(".prDock b")).to_have_text("¥1234")
                         state2 = latest_conversation()[1]
                         canvas2 = state2["focus"]["last_canvas"]
                         assert state2["focus"]["active_plan"]["revision"] == 2

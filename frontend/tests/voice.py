@@ -310,7 +310,17 @@ def main() -> None:
                     levels_a = loc(".wave.live i").evaluate_all(
                         "els => els.map(el => el.getAttribute('data-level'))"
                     )
-                    page.wait_for_timeout(180)
+                    page.wait_for_function(
+                        """previous => {
+                          const current = Array.from(
+                            document.querySelectorAll('.wave.live i')
+                          ).map(el => el.getAttribute('data-level'));
+                          return current.length === previous.length &&
+                            current.some((value, index) => value !== previous[index]);
+                        }""",
+                        arg=levels_a,
+                        timeout=4000,
+                    )
                     levels_b = loc(".wave.live i").evaluate_all(
                         "els => els.map(el => el.getAttribute('data-level'))"
                     )

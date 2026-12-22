@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,8 +20,12 @@ def test_unified_check_covers_every_formal_playwright_script() -> None:
     script = (ROOT / "scripts" / "check.ps1").read_text(encoding="utf-8")
     scripts = _formal_e2e_scripts()
     assert scripts, "frontend/tests 下应存在正式端到端脚本"
-    missing = [name for name in scripts if name not in script]
+    missing = [
+        name
+        for name in scripts
+        if not re.search(
+            rf"Script\s*=\s*'frontend/tests/{re.escape(name)}'", script
+        )
+    ]
     assert missing == [], f"scripts/check.ps1 遗漏端到端脚本：{missing}"
     assert "w14_journey.py" in scripts
-    assert "frontend/tests/w14/journey.py" not in script
-    assert "frontend/tests/w14_journey.py" in script

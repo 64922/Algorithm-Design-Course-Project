@@ -88,7 +88,7 @@ def _trains(plan: Any) -> list[list[str]]:
     ]
 
 
-def test_fixed_fare_sample_1344_1124_1476_combo_1234_and_return_change(
+def test_fixed_fare_sample_and_return_change(
     settings: Settings,
 ) -> None:
     prepare_database(settings)
@@ -193,5 +193,28 @@ def test_fixed_fare_sample_1344_1124_1476_combo_1234_and_return_change(
         assert changed.plan.revision == 3
         assert changed.canvas.total_price_fen == 141000
         assert _trains(changed.plan) == [["G1336"], ["G1369"]]
+        with database.session() as session:
+            tight = fake_plan(
+                session,
+                trip_type=TripType.ROUND_TRIP,
+                segments=[
+                    ("武汉", "上海", date(2026, 12, 25)),
+                    ("上海", "武汉", date(2026, 12, 26)),
+                ],
+                passenger_count=2,
+            ).model_copy(
+                update={
+                    "hard_budget": BudgetSpec(
+                        amount_fen=90000, scope=BudgetScope.TRIP_TOTAL
+                    )
+                }
+            )
+            no_solution = service.plan_trip(tight)
+        assert no_solution.feasible == []
+        assert no_solution.recommendation is not None
+        relaxation = no_solution.recommendation.relaxation
+        assert relaxation is not None
+        assert relaxation.minimum_budget_increment_fen == 22400
+        assert any("224.00" in suggestion.message for suggestion in relaxation.suggestions)
     finally:
         database.dispose()

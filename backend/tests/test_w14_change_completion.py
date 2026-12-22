@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from run_support import ControlledModel
 from w10_ticketing_support import NOW, create_conversation, table_counts
@@ -14,10 +15,12 @@ from app.database.session import Database
 from app.main import create_app
 from app.nlp.service import SemanticService
 from app.ticketing.change_schemas import PrepareChangeInput, TicketReplacement
-from app.ticketing.refund_schemas import PrepareRefundInput
+from app.ticketing.errors import TicketValidationError
+from app.ticketing.refund_schemas import EstimateFeeInput, PrepareRefundInput
 from app.ticketing.service import (
     confirm_change,
     confirm_refund,
+    estimate_fee,
     get_order_details,
     prepare_change,
     prepare_refund,
@@ -111,6 +114,30 @@ def test_change_then_refund_then_completion_and_footprint_intervals(
             "BOOKING_ISSUED",
             "CHANGE_SUCCEEDED",
         ]
+        old_rejected_conversation = create_conversation(env.database)
+        with env.database.session() as session:
+            with pytest.raises(TicketValidationError) as rejected:
+                prepare_refund(
+                    session,
+                    PrepareRefundInput(
+                        order_id=order_id, ticket_ids=[change_target]
+                    ),
+                    conversation_id=old_rejected_conversation,
+                    now=NOW + timedelta(minutes=1),
+                )
+            assert rejected.value.code == "TICKET_NOT_REFUNDABLE"
+        with env.database.session() as session:
+            changed_estimate = estimate_fee(
+                session,
+                EstimateFeeInput(
+                    order_id=order_id,
+                    ticket_ids=[replacement.ticket_id],
+                    action="REFUND",
+                ),
+                now=NOW + timedelta(minutes=1),
+            )
+        assert changed_estimate.total_fee_fen is None
+        assert changed_estimate.items[0].reason_code == "CONDITIONS_INCOMPLETE"
 
         refund_target = order_ticket(
             env.order, passenger_name="小王", segment_position=1

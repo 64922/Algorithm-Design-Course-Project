@@ -239,8 +239,12 @@ def test_full_formal_journey_plan_combo_policy_resume_book_refund(
         ] == ["2026-12-25", "2026-12-27"]
 
         inventory_before = _inventory(database)
-        piece = _send(client, resumed_id, "按这个方案买往返车票", "w14-prepare-book")
-        assert "prepare_booking" in _tools(read_all_events(client, piece["run_id"]))
+        prepare_post = _send(
+            client, resumed_id, "按这个方案买往返车票", "w14-prepare-book"
+        )
+        assert "prepare_booking" in _tools(
+            read_all_events(client, prepare_post["run_id"])
+        )
         pending_state = _state(client, resumed_id)
         pending = parse_working_memory(pending_state["focus"]).pending_operation
         assert pending is not None and pending.status == "PENDING"

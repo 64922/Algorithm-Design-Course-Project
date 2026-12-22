@@ -5,20 +5,20 @@ from logging.config import fileConfig
 from pathlib import Path
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.agent import models as _agent_models  # noqa: E402,F401
-from app.core.config import Settings  # noqa: E402
 from app.conversation import models as _models  # noqa: E402,F401
+from app.core.config import Settings  # noqa: E402
+from app.database.base import Base  # noqa: E402
+from app.database.session import create_database_engine  # noqa: E402
 from app.rag import models as _rag_models  # noqa: E402,F401
 from app.railway import models as _railway_models  # noqa: E402,F401
 from app.ticketing import models as _ticketing_models  # noqa: E402,F401
 from app.trips import models as _trips_models  # noqa: E402,F401
-from app.database.base import Base  # noqa: E402
 
 config = context.config
 
@@ -48,17 +48,16 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    section = config.get_section(config.config_ini_section) or {}
-    section["sqlalchemy.url"] = _database_url()
-    connectable = engine_from_config(
-        section,
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
+    connectable = create_database_engine(
+        Settings(_env_file=None, database_url=_database_url())
     )
-    with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
-        with context.begin_transaction():
-            context.run_migrations()
+    try:
+        with connectable.connect() as connection:
+            context.configure(connection=connection, target_metadata=target_metadata)
+            with context.begin_transaction():
+                context.run_migrations()
+    finally:
+        connectable.dispose()
 
 
 if context.is_offline_mode():

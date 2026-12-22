@@ -154,6 +154,7 @@ if ($SkipE2E) {
     foreach ($check in $visualChecks) {
         Add-SkippedCheck -Name $check.Name -Reason '-SkipE2E'
     }
+    $script:CheckFailed = $true
 }
 elseif (-not $python) {
     foreach ($check in $visualChecks) {
@@ -182,7 +183,7 @@ foreach ($item in $script:CheckSkipped) {
 }
 
 if ($script:CheckFailed) {
-    Write-Host '检查结果：存在失败项' -ForegroundColor Red
+    Write-Host '检查结果：存在失败或未完成的必需项' -ForegroundColor Red
     exit 1
 }
 Write-Host '检查结果：全部已执行检查通过'
