@@ -1,5 +1,8 @@
-// 正式订单中心改签交互纯逻辑：可选票、分组、候选展示、结算文案与确认门控。
+// 正式订单中心改签交互纯逻辑：可选票、逐票候选选择、费用构成、结算文案与确认门控。
+// 暂不与已验收退票模型（refundModel.ts）共用：改签需逐票独立选择替代车次与差额退票费，
+// 保持独立演进以避免回归既有退票入口。
 import type {OrderDetail, OrderTicket} from '../services/orders'
+import type {ChangeReplacement} from '../services/changes'
 import {hasUnknownChangeFee, isConfirmChangeText} from '../services/changes'
 import type {
   ChangeCandidate,
@@ -76,6 +79,55 @@ export function candidateLabel(candidate: ChangeCandidate): string {
 
 export function changeAmountText(amountFen: number | null): string {
   return amountFen === null ? '待核实' : formatYuan(amountFen)
+}
+
+export function changeFeeBreakdownText(
+  changeFeeFen: number | null | undefined,
+  differenceRefundFeeFen: number | null | undefined,
+): string {
+  if (
+    changeFeeFen === null
+    || changeFeeFen === undefined
+    || differenceRefundFeeFen === null
+    || differenceRefundFeeFen === undefined
+  ) {
+    return '改签手续费 待核实 + 差额退票费 待核实'
+  }
+  return `改签手续费 ${formatYuan(changeFeeFen)} + 差额退票费 ${formatYuan(differenceRefundFeeFen)}`
+}
+
+export function differenceFeeRuleText(
+  version: string | null | undefined,
+  source: string | null | undefined,
+): string {
+  if (!version) return '差额退票费规则：未使用（无新票低于原票差额或适用免费档）'
+  return `差额退票费规则：${version}${source ? ` · ${source}` : ''}`
+}
+
+export function buildChangeReplacements(
+  selectedIds: string[],
+  chosenByTicket: Record<string, string>,
+  candidatesByTicket: Record<string, ChangeCandidate[] | undefined>,
+): {replacements: ChangeReplacement[] | null; missingTicketIds: string[]} {
+  if (!selectedIds.length) return {replacements: null, missingTicketIds: []}
+  const replacements: ChangeReplacement[] = []
+  const missingTicketIds: string[] = []
+  for (const ticketId of selectedIds) {
+    const chosenKey = chosenByTicket[ticketId] ?? ''
+    const candidates = candidatesByTicket[ticketId] ?? []
+    const chosen = candidates.find(item => candidateKey(item) === chosenKey)
+    if (!chosenKey || !chosen) {
+      missingTicketIds.push(ticketId)
+      continue
+    }
+    replacements.push({
+      ticketId,
+      candidateId: chosen.candidateId,
+      seatType: chosen.seatType,
+    })
+  }
+  if (missingTicketIds.length) return {replacements: null, missingTicketIds}
+  return {replacements, missingTicketIds: []}
 }
 
 export function settlementText(settlementFen: number | null): string {

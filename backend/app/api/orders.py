@@ -15,6 +15,7 @@ from app.ticketing import service as ticketing_service
 from app.ticketing.change_schemas import (
     ChangeCandidateListData,
     TicketReplacement,
+    ensure_replacements_match,
 )
 from app.ticketing.errors import (
     OrderDataError,
@@ -69,13 +70,7 @@ class ChangeEstimateRequest(BaseModel):
 
     @model_validator(mode="after")
     def _match_replacements(self) -> ChangeEstimateRequest:
-        replaced = [item.ticket_id for item in self.replacements]
-        if (
-            len(set(replaced)) != len(replaced)
-            or set(replaced) != set(self.ticket_ids)
-            or len(replaced) != len(self.ticket_ids)
-        ):
-            raise ValueError("逐票替换对象必须与目标票集一一对应")
+        ensure_replacements_match(self.ticket_ids, self.replacements)
         return self
 
 

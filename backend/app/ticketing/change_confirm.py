@@ -29,6 +29,7 @@ from app.ticketing.change_view import settlement_text
 from app.ticketing.common import TerminalStatus
 from app.ticketing.confirmation_common import non_pending_result as _non_pending_result
 from app.ticketing.confirmation_common import success_result as _success_result
+from app.ticketing.confirmation_common import targets_match
 from app.ticketing.confirmation_common import terminal_outcome as _terminal_outcome
 from app.ticketing.inventory_schemas import (
     ChangeInventoryDeduction,
@@ -43,21 +44,6 @@ from app.ticketing.refund_support import (
 from app.ticketing.schemas import ConfirmationResult, PendingResult
 
 logger = logging.getLogger("railmind")
-
-
-def _targets_match(raw_targets: Any, quote: ChangeQuote) -> bool:
-    if not isinstance(raw_targets, list) or len(raw_targets) != len(quote.tickets):
-        return False
-    parsed: list[uuid.UUID] = []
-    for item in raw_targets:
-        if not isinstance(item, str):
-            return False
-        try:
-            parsed.append(uuid.UUID(item))
-        except ValueError:
-            return False
-    expected = [item.ticket_id for item in quote.tickets]
-    return parsed == expected and len(set(parsed)) == len(parsed)
 
 
 def review_change_before_write(
@@ -83,7 +69,7 @@ def review_change_before_write(
             return ("FAILED", "QUOTE_CORRUPT", "改签报价数据损坏，无法执行，请重新报价")
         if row.order_id is not None and row.order_id != quote.order_id:
             return ("FAILED", "QUOTE_CORRUPT", "改签报价订单归属不一致，无法执行")
-        if not _targets_match(row.targets, quote):
+        if not targets_match(row.targets, [item.ticket_id for item in quote.tickets]):
             return ("FAILED", "QUOTE_CORRUPT", "改签报价目标票与待办不一致，无法执行")
         try:
             validate_change_conditions(session, quote, now)
@@ -241,7 +227,7 @@ def _execute_change_short_transaction(
             raise ConfirmationFailure("QUOTE_CORRUPT", "改签报价数据损坏，无法执行") from error
         if row.order_id is not None and row.order_id != quote.order_id:
             raise ConfirmationFailure("QUOTE_CORRUPT", "改签报价订单归属不一致，无法执行")
-        if not _targets_match(row.targets, quote):
+        if not targets_match(row.targets, [item.ticket_id for item in quote.tickets]):
             raise ConfirmationFailure("QUOTE_CORRUPT", "改签报价目标票与待办不一致，无法执行")
         claim = session.execute(
             update(PendingOperationRecord)
@@ -278,11 +264,27 @@ def _execute_change_short_transaction(
             amount_fen=abs(quote.total_settlement_fen),
             now=now,
         )
+        fee_breakdown = (
+            f"手续费 {money_text(quote.total_fee_fen)}"
+            f"（改签手续费 {money_text(quote.total_change_fee_fen)}"
+            f" + 差额退票费 {money_text(quote.total_difference_refund_fee_fen)}）"
+        )
+        rule_text = f"改签费规则版本 {quote.rule_version}"
+        if quote.difference_fee_rule_version is not None:
+            rule_text += (
+                f"，差额退票费规则版本 {quote.difference_fee_rule_version}"
+                + (
+                    f"（{quote.difference_fee_rule_source}）"
+                    if quote.difference_fee_rule_source
+                    else ""
+                )
+            )
         message = (
             f"模拟改签成功：订单 {order.order_number}，已改签 {len(new_ids)} 张模拟车票，"
-            f"手续费 {money_text(quote.total_fee_fen)}，价差 "
+            f"{fee_breakdown}，价差 "
             f"{money_text(quote.total_price_difference_fen)}，"
             f"结算 {settlement_text(quote.total_settlement_fen)}，"
+            f"{rule_text}，"
             f"订单状态：{order_status_label(order_after)}。未产生真实支付。"
         )
         row = session.get(PendingOperationRecord, operation_id, populate_existing=True)

@@ -54,6 +54,8 @@ const itemRaw = {
   reason_code: null,
   message: null,
   new_price_fen: 12000,
+  change_fee_fen: 0,
+  difference_refund_fee_fen: 0,
   price_difference_fen: 2000,
   settlement_fen: 2000,
   new_candidate_id: 'cand1',
@@ -121,6 +123,10 @@ const estimateRaw = {
   impact: null,
   reason_code: null,
   message: null,
+  total_change_fee_fen: 0,
+  total_difference_refund_fee_fen: 0,
+  difference_fee_rule_version: null,
+  difference_fee_rule_source: null,
   total_price_difference_fen: 2000,
   total_settlement_fen: 2000,
   settlement_direction: 'PAY',
@@ -137,6 +143,10 @@ const pendingRaw = {
     fee_fen: 0,
     total_amount_fen: 2000,
     difference_fen: 2000,
+    change_fee_fen: 0,
+    difference_refund_fee_fen: 0,
+    difference_fee_rule_version: null,
+    difference_fee_rule_source: null,
     status: 'PENDING',
     order_id: 'o1',
     order_number: 'RM-ABC',
@@ -200,12 +210,18 @@ describe('正式改签协议解析', () => {
     const unknown = parseChangeEstimate({
       ...estimateRaw,
       total_fee_fen: null,
+      total_change_fee_fen: null,
+      total_difference_refund_fee_fen: null,
       total_price_difference_fen: null,
       total_settlement_fen: null,
       settlement_direction: null,
+      difference_fee_rule_version: null,
+      difference_fee_rule_source: null,
       items: [{
         ...itemRaw,
         fee_fen: null,
+        change_fee_fen: null,
+        difference_refund_fee_fen: null,
         price_difference_fen: null,
         settlement_fen: null,
         new_price_fen: null,
@@ -221,6 +237,8 @@ describe('正式改签协议解析', () => {
       {...estimateRaw, action: 'REFUND'},
       {...estimateRaw, items: [{...itemRaw, extra: 1}]},
       {...estimateRaw, items: [{...itemRaw, fee_fen: -1}]},
+      {...estimateRaw, items: [{...itemRaw, change_fee_fen: 1}]},
+      {...estimateRaw, total_change_fee_fen: 1},
       {...estimateRaw, settlement_direction: 'BOGUS'},
       {...estimateRaw, change_impact: {...impactRaw, modifies_online_inventory: 'no'}},
       {...estimateRaw, change_impact: {...impactRaw, local_inventory_deductions: [{...deductionRaw, passenger_count: 0}]}},
@@ -233,6 +251,53 @@ describe('正式改签协议解析', () => {
     expect(pending?.feeFen).toBe(0)
     expect(pending?.differenceFen).toBe(2000)
     expect(pending?.totalAmountFen).toBe(2000)
+    expect(pending?.changeFeeFen).toBe(0)
+    expect(pending?.differenceRefundFeeFen).toBe(0)
+    const composed = parseConversationPendingChange({
+      ...conversationDetail,
+      state: {
+        focus: {
+          working_memory: {
+            pending_operation: {
+              ...pendingRaw,
+              quote: {
+                ...pendingRaw.quote,
+                fee_fen: 400,
+                change_fee_fen: 200,
+                difference_refund_fee_fen: 200,
+                difference_fee_rule_version: '12306-window-refund@2026-12-20#qa-5',
+                difference_fee_rule_source: '售票窗口退票',
+              },
+            },
+          },
+        },
+      },
+    }, 'c1')
+    expect(composed?.feeFen).toBe(400)
+    expect(composed?.changeFeeFen).toBe(200)
+    expect(composed?.differenceRefundFeeFen).toBe(200)
+    expect(composed?.differenceFeeRuleVersion).toBe(
+      '12306-window-refund@2026-12-20#qa-5',
+    )
+    expect(() => parseChangeEstimate({
+      ...estimateRaw,
+      items: [{...itemRaw, change_fee_fen: 100, difference_refund_fee_fen: 100,
+        fee_fen: 100}],
+    })).toThrow()
+    expect(() => parseConversationPendingChange({
+      ...conversationDetail,
+      state: {
+        focus: {
+          working_memory: {
+            pending_operation: {
+              ...pendingRaw,
+              quote: {...pendingRaw.quote, fee_fen: 100, change_fee_fen: 0,
+                difference_refund_fee_fen: 0},
+            },
+          },
+        },
+      },
+    }, 'c1')).toThrow()
     expect(parseConversationPendingChange({
       ...conversationDetail,
       state: {focus: {working_memory: {pending_operation: {...pendingRaw, operation_type: 'REFUND'}}}},

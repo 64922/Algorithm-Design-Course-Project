@@ -1,4 +1,6 @@
 // 正式改签服务：只读候选/试算 REST + 会话标准路径（准备/确认/取消），无直接写交易接口。
+// 暂不与已验收退票服务（refunds.ts）共用编排层：改签包含逐票替代与差额退票费，
+// 独立演进可避免改动回归既有退票入口；仅复用稳定的通用请求/票据批次辅助。
 import {
   ApiError,
   createConversation,
@@ -245,11 +247,15 @@ export function changeErrorMessage(error: unknown, fallback = '改签操作失�
 
 export function hasUnknownChangeFee(estimate: ChangeEstimate): boolean {
   return estimate.totalFeeFen === null
+    || estimate.totalChangeFeeFen === null
+    || estimate.totalDifferenceRefundFeeFen === null
     || estimate.totalPriceDifferenceFen === null
     || estimate.totalSettlementFen === null
     || estimate.changeImpact === null
     || estimate.items.some(item =>
       item.feeFen === null
+      || item.changeFeeFen === null
+      || item.differenceRefundFeeFen === null
       || item.newPriceFen === null
       || item.priceDifferenceFen === null
       || item.settlementFen === null,

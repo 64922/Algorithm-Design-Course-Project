@@ -57,6 +57,8 @@ def change_fee_item(
     resolved: ResolvedReplacement,
     *,
     fee_fen: int | None,
+    change_fee_fen: int | None,
+    difference_refund_fee_fen: int | None,
     price_difference_fen: int | None,
     settlement_fen: int | None,
     rule_version: str | None,
@@ -73,6 +75,8 @@ def change_fee_item(
     ).model_copy(
         update={
             "new_price_fen": resolved.new_price_fen,
+            "change_fee_fen": change_fee_fen,
+            "difference_refund_fee_fen": difference_refund_fee_fen,
             "price_difference_fen": price_difference_fen,
             "settlement_fen": settlement_fen,
             "new_candidate_id": resolved.service.id,
@@ -123,17 +127,25 @@ def build_change_segments(
         total_old = sum(item.snapshot.price_fen for item in tickets)
         prices_new = [item_by_id[item.row.id].new_price_fen for item in tickets]
         fees = [item_by_id[item.row.id].fee_fen for item in tickets]
+        change_fees = [item_by_id[item.row.id].change_fee_fen for item in tickets]
+        difference_fees = [
+            item_by_id[item.row.id].difference_refund_fee_fen for item in tickets
+        ]
         diffs = [item_by_id[item.row.id].price_difference_fen for item in tickets]
         settlements = [item_by_id[item.row.id].settlement_fen for item in tickets]
         total_new = sum_optional(prices_new)
         total_fee = sum_optional(fees)
+        total_change_fee = sum_optional(change_fees)
+        total_difference_fee = sum_optional(difference_fees)
         total_diff = sum_optional(diffs)
         total_settlement = sum_optional(settlements)
         summary = (
             f"第 {position} 段（区间 {'、'.join(str(v) for v in leg_positions)}）："
             f"改签 {len(tickets)} 张票（{'、'.join(passenger_names)}），"
             f"原票合计 {money_text(total_old)}，新票合计 {money_text(total_new)}，"
-            f"手续费 {money_text(total_fee)}，价差 {money_text(total_diff)}，"
+            f"手续费 {money_text(total_fee)}（改签手续费 {money_text(total_change_fee)}"
+            f" + 差额退票费 {money_text(total_difference_fee)}），"
+            f"价差 {money_text(total_diff)}，"
             f"结算 {settlement_text(total_settlement)}；"
             "确认后原票转为已改签并生成关联新票，其他票保持不变"
         )
@@ -166,6 +178,10 @@ def build_change_impact(
     total_fee: int | None,
     total_diff: int | None,
     total_settlement: int | None,
+    total_change_fee: int | None = None,
+    total_difference_refund_fee: int | None = None,
+    difference_fee_rule_version: str | None = None,
+    difference_fee_rule_source: str | None = None,
 ) -> ChangeImpact:
     passenger_ids = {item.snapshot.passenger_id for item in resolved}
     parts = [
@@ -178,9 +194,21 @@ def build_change_impact(
         and total_settlement is not None
     ):
         parts.append(
-            f"改签手续费合计 {money_text(total_fee)}，价差 {money_text(total_diff)}，"
+            f"手续费合计 {money_text(total_fee)}"
+            f"（改签手续费 {money_text(total_change_fee)}"
+            f" + 差额退票费 {money_text(total_difference_refund_fee)}），"
+            f"价差 {money_text(total_diff)}，"
             f"结算 {settlement_text(total_settlement)}"
         )
+        if difference_fee_rule_version is not None:
+            parts.append(
+                f"差额退票费规则版本 {difference_fee_rule_version}"
+                + (
+                    f"（{difference_fee_rule_source}）"
+                    if difference_fee_rule_source
+                    else ""
+                )
+            )
     else:
         parts.append("改签费用或差额待核实，不报确定金额")
     if restorations:

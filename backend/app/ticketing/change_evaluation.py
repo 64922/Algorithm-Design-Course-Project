@@ -36,6 +36,7 @@ from app.ticketing.change_view import (
 )
 from app.ticketing.errors import QuoteConditionError
 from app.ticketing.orders import compute_order_status
+from app.ticketing.refund_rules import load_verified_refund_rule
 from app.ticketing.refund_schemas import EstimateFeeData, FeeItem
 from app.ticketing.refund_support import _all_order_ticket_statuses
 
@@ -71,6 +72,7 @@ def estimate_change(
     )
     rule_resolution: ChangeRuleResolution = load_verified_change_rule(session, now_utc)
     rule = rule_resolution.rule
+    refund_resolution = load_verified_refund_rule(session, now_utc)
     statuses = _all_order_ticket_statuses(session, order.id)
     order_before = compute_order_status([status for _, status in statuses])
     items_by_id: dict[uuid.UUID, FeeItem] = {}
@@ -143,23 +145,34 @@ def estimate_change(
             new_departure_at=to_utc(item.service.departure_at),
             now=now_utc,
             rule=rule,
+            refund_rule=refund_resolution.rule,
         )
         if (
             not assessed.eligible
             or assessed.fee_fen is None
+            or assessed.change_fee_fen is None
+            or assessed.difference_refund_fee_fen is None
             or assessed.price_difference_fen is None
             or assessed.settlement_fen is None
         ):
+            error_message = assessed.message or "改签条件不完整，不报确定金额"
+            if (
+                assessed.reason_code == "REFUND_RULE_UNAVAILABLE"
+                and refund_resolution.message
+            ):
+                error_message = refund_resolution.message
             items_by_id[ticket.row.id] = change_error_item(
                 ticket,
                 rule_version=assessed.rule_version,
                 reason_code=assessed.reason_code or "CHANGE_FEE_UNKNOWN",
-                message=assessed.message or "改签条件不完整，不报确定金额",
+                message=error_message,
             )
             continue
         items_by_id[ticket.row.id] = change_fee_item(
             item,
             fee_fen=assessed.fee_fen,
+            change_fee_fen=assessed.change_fee_fen,
+            difference_refund_fee_fen=assessed.difference_refund_fee_fen,
             price_difference_fen=assessed.price_difference_fen,
             settlement_fen=assessed.settlement_fen,
             rule_version=assessed.rule_version,
@@ -167,12 +180,24 @@ def estimate_change(
     final_items = [items_by_id[ticket.row.id] for ticket in resolved]
     all_known = all(
         item.fee_fen is not None
+        and item.change_fee_fen is not None
+        and item.difference_refund_fee_fen is not None
         and item.price_difference_fen is not None
         and item.settlement_fen is not None
         and item.new_price_fen is not None
         for item in final_items
     )
     total_fee = sum(item.fee_fen or 0 for item in final_items) if all_known else None
+    total_change_fee = (
+        sum(item.change_fee_fen or 0 for item in final_items)
+        if all_known
+        else None
+    )
+    total_difference_fee = (
+        sum(item.difference_refund_fee_fen or 0 for item in final_items)
+        if all_known
+        else None
+    )
     total_diff = (
         sum(item.price_difference_fen or 0 for item in final_items)
         if all_known
@@ -181,6 +206,13 @@ def estimate_change(
     total_settlement = (
         sum(item.settlement_fen or 0 for item in final_items) if all_known else None
     )
+    difference_fee_rule_version: str | None = None
+    difference_fee_rule_source: str | None = None
+    if refund_resolution.rule is not None and any(
+        (item.difference_refund_fee_fen or 0) > 0 for item in final_items
+    ):
+        difference_fee_rule_version = refund_resolution.rule.version
+        difference_fee_rule_source = refund_resolution.rule.source_label
     segments = build_change_segments(resolved, final_items)
     impact: ChangeImpact | None = None
     impact_reason: tuple[str, str] | None = None
@@ -208,6 +240,10 @@ def estimate_change(
                 total_fee=total_fee,
                 total_diff=total_diff,
                 total_settlement=total_settlement,
+                total_change_fee=total_change_fee,
+                total_difference_refund_fee=total_difference_fee,
+                difference_fee_rule_version=difference_fee_rule_version,
+                difference_fee_rule_source=difference_fee_rule_source,
             )
     reason_code: str | None = None
     message: str | None = None
@@ -234,6 +270,10 @@ def estimate_change(
         settlement_direction=_direction(total_settlement),
         change_segments=segments,
         change_impact=impact,
+        total_change_fee_fen=total_change_fee,
+        total_difference_refund_fee_fen=total_difference_fee,
+        difference_fee_rule_version=difference_fee_rule_version,
+        difference_fee_rule_source=difference_fee_rule_source,
     )
 
 

@@ -1,6 +1,12 @@
 // 改签协议严格解析：只读试算响应、候选车次与会话待确认改签报价。
+// 暂不与已验收退票流程（refundProtocol.ts/refunds.ts）共用解析层：改签含逐票替代、
+// 差额退票费与结算方向等独立演进字段，保持独立可避免改动回归既有退票入口。
 import {arr, bool, int, keys, nint, nstr, obj, oneOf, str} from './canvasJson'
 import {ApiError} from './conversations'
+import type {PendingChange} from './changePendingProtocol'
+
+export {parseConversationPendingChange} from './changePendingProtocol'
+export type {PendingChange} from './changePendingProtocol'
 
 export const CHANGE_CONFIRM_TEXT = '确认改签'
 const ORDER_STATUSES = ['ISSUED', 'PARTIALLY_REFUNDED', 'REFUNDED', 'COMPLETED'] as const
@@ -11,9 +17,6 @@ const SEAT_TYPES = [
   'HARD_SLEEPER', 'HARD_SEAT', 'NO_SEAT',
 ] as const
 const SOURCES = ['LOCAL_SIMULATED', 'ONLINE_JISU'] as const
-const PENDING_STATUSES = [
-  'PENDING', 'PAUSED', 'CANCELLED', 'EXPIRED', 'CONFIRMED', 'SUCCEEDED', 'FAILED', 'INVALIDATED',
-] as const
 
 export type ChangeStation = {id: string; stationCode: string; name: string; city: string}
 
@@ -55,6 +58,8 @@ export type ChangeFeeItem = {
   source: string | null
   priceFen: number | null
   newPriceFen: number | null
+  changeFeeFen: number | null
+  differenceRefundFeeFen: number | null
   priceDifferenceFen: number | null
   settlementFen: number | null
   newCandidateId: string | null
@@ -122,36 +127,19 @@ export type ChangeEstimate = {
   action: 'CHANGE'
   items: ChangeFeeItem[]
   totalFeeFen: number | null
+  totalChangeFeeFen: number | null
+  totalDifferenceRefundFeeFen: number | null
   totalPriceDifferenceFen: number | null
   totalSettlementFen: number | null
   settlementDirection: 'PAY' | 'REFUND' | 'EVEN' | null
   feeRuleVersion: string | null
   feeRuleSource: string | null
+  differenceFeeRuleVersion: string | null
+  differenceFeeRuleSource: string | null
   changeSegments: ChangeSegment[]
   changeImpact: ChangeImpact | null
   reasonCode: string | null
   message: string | null
-}
-
-export type PendingChange = {
-  conversationId: string
-  operationId: string
-  status: string
-  targets: string[]
-  confirmed: boolean
-  expiresAt: string | null
-  orderId: string | null
-  orderNumber: string | null
-  feeFen: number | null
-  totalAmountFen: number | null
-  differenceFen: number | null
-  ticketCount: number | null
-  passengerCount: number | null
-  ruleVersion: string | null
-  ruleSource: string | null
-  impactSummary: string | null
-  sources: string[]
-  segmentPositions: number[]
 }
 
 export type ChangeRunResult = {
@@ -231,6 +219,7 @@ const ITEM_KEYS = [
   'segment_position', 'leg_position', 'train_number', 'origin_station_name',
   'destination_station_name', 'departure_at', 'seat_type', 'source', 'price_fen',
   'refund_amount_fen', 'reason_code', 'message', 'new_price_fen',
+  'change_fee_fen', 'difference_refund_fee_fen',
   'price_difference_fen', 'settlement_fen', 'new_candidate_id', 'new_train_number',
   'new_train_type', 'new_origin_station_name', 'new_destination_station_name',
   'new_departure_at', 'new_arrival_at', 'new_seat_type', 'new_source',
@@ -249,9 +238,24 @@ function parseItem(value: unknown): ChangeFeeItem {
     if (parsed !== null && parsed > max) throw fail(key)
     return parsed
   }
+  const feeFen = nint(raw.fee_fen, 'fee_fen', 0)
+  const changeFeeFen = nint(raw.change_fee_fen, 'change_fee_fen', 0)
+  const differenceRefundFeeFen = nint(
+    raw.difference_refund_fee_fen, 'difference_refund_fee_fen', 0,
+  )
+  if (feeFen !== null) {
+    if (changeFeeFen === null || differenceRefundFeeFen === null) {
+      throw fail('改签手续费构成')
+    }
+    if (feeFen !== changeFeeFen + differenceRefundFeeFen) {
+      throw fail('fee_fen')
+    }
+  } else if (changeFeeFen !== null || differenceRefundFeeFen !== null) {
+    throw fail('change_fee_fen')
+  }
   return {
     ticketId: str(raw.ticket_id, 'ticket_id'),
-    feeFen: nint(raw.fee_fen, 'fee_fen', 0),
+    feeFen,
     ruleVersion: nstr(raw.rule_version, 'rule_version'),
     passengerName: nstr(raw.passenger_name, 'passenger_name'),
     passengerPosition: optionalInt('passenger_position', 1, 5),
@@ -265,6 +269,8 @@ function parseItem(value: unknown): ChangeFeeItem {
     source: optionalEnum('source', SOURCES, 'source'),
     priceFen: nint(raw.price_fen, 'price_fen', 0),
     newPriceFen: nint(raw.new_price_fen, 'new_price_fen', 0),
+    changeFeeFen,
+    differenceRefundFeeFen,
     priceDifferenceFen: nint(raw.price_difference_fen, 'price_difference_fen'),
     settlementFen: nint(raw.settlement_fen, 'settlement_fen'),
     newCandidateId: nstr(raw.new_candidate_id, 'new_candidate_id'),
@@ -385,6 +391,8 @@ const ESTIMATE_KEYS = [
   'fee_rule_version', 'fee_rule_source', 'segments', 'impact', 'reason_code', 'message',
   'total_price_difference_fen', 'total_settlement_fen', 'settlement_direction',
   'change_segments', 'change_impact',
+  'total_change_fee_fen', 'total_difference_refund_fee_fen',
+  'difference_fee_rule_version', 'difference_fee_rule_source',
 ] as const
 
 export function parseChangeEstimate(value: unknown): ChangeEstimate {
@@ -397,11 +405,28 @@ export function parseChangeEstimate(value: unknown): ChangeEstimate {
   }
   if (raw.impact !== null) throw fail('impact')
   if (arr(raw.segments, 'segments').length !== 0) throw fail('segments')
+  const totalFeeFen = nint(raw.total_fee_fen, 'total_fee_fen', 0)
+  const totalChangeFeeFen = nint(raw.total_change_fee_fen, 'total_change_fee_fen', 0)
+  const totalDifferenceRefundFeeFen = nint(
+    raw.total_difference_refund_fee_fen, 'total_difference_refund_fee_fen', 0,
+  )
+  if (totalFeeFen !== null) {
+    if (totalChangeFeeFen === null || totalDifferenceRefundFeeFen === null) {
+      throw fail('改签手续费构成合计')
+    }
+    if (totalFeeFen !== totalChangeFeeFen + totalDifferenceRefundFeeFen) {
+      throw fail('total_fee_fen')
+    }
+  } else if (totalChangeFeeFen !== null || totalDifferenceRefundFeeFen !== null) {
+    throw fail('total_change_fee_fen')
+  }
   return {
     orderId: str(raw.order_id, 'order_id'),
     action,
     items: arr(raw.items, 'items').map(parseItem),
-    totalFeeFen: nint(raw.total_fee_fen, 'total_fee_fen', 0),
+    totalFeeFen,
+    totalChangeFeeFen,
+    totalDifferenceRefundFeeFen,
     totalPriceDifferenceFen: nint(raw.total_price_difference_fen, 'total_price_difference_fen'),
     totalSettlementFen: nint(raw.total_settlement_fen, 'total_settlement_fen'),
     settlementDirection: raw.settlement_direction === null
@@ -409,76 +434,15 @@ export function parseChangeEstimate(value: unknown): ChangeEstimate {
       : oneOf(raw.settlement_direction, SETTLEMENT_DIRECTIONS, 'settlement_direction'),
     feeRuleVersion: nstr(raw.fee_rule_version, 'fee_rule_version'),
     feeRuleSource: nstr(raw.fee_rule_source, 'fee_rule_source'),
+    differenceFeeRuleVersion: nstr(
+      raw.difference_fee_rule_version, 'difference_fee_rule_version',
+    ),
+    differenceFeeRuleSource: nstr(
+      raw.difference_fee_rule_source, 'difference_fee_rule_source',
+    ),
     changeSegments: arr(raw.change_segments, 'change_segments').map(parseSegment),
     changeImpact: raw.change_impact === null ? null : parseImpact(raw.change_impact),
     reasonCode: nstr(raw.reason_code, 'reason_code'),
     message: nstr(raw.message, 'message'),
   }
-}
-
-const PENDING_KEYS = [
-  'operation_id', 'operation_type', 'status', 'targets', 'quote', 'expected_revision',
-  'expires_at', 'confirmed',
-] as const
-const PENDING_QUOTE_REQUIRED_KEYS = [
-  'quote_type', 'fee_fen', 'total_amount_fen', 'difference_fen', 'status', 'order_id',
-  'order_number', 'fee_rule_version', 'fee_rule_source', 'ticket_count', 'passenger_count',
-  'sources', 'segment_positions', 'impact_summary',
-] as const
-const PENDING_QUOTE_KEYS = [
-  ...PENDING_QUOTE_REQUIRED_KEYS, 'plan_id', 'revision', 'option_id',
-] as const
-
-function parsePendingOperation(value: unknown, conversationId: string): PendingChange | null {
-  const raw = obj(value, '待确认操作')
-  exact(raw, PENDING_KEYS, '待确认操作')
-  const operationType = str(raw.operation_type, 'operation_type')
-  if (operationType !== 'CHANGE') return null
-  const quote = obj(raw.quote, '待确认改签报价')
-  keys(quote, PENDING_QUOTE_KEYS, '待确认改签报价')
-  for (const key of PENDING_QUOTE_REQUIRED_KEYS) {
-    if (!(key in quote)) throw fail(`待确认改签报价字段 ${key} `)
-  }
-  if (oneOf(quote.quote_type, ['CHANGE'] as const, 'quote_type') !== 'CHANGE') return null
-  if ('plan_id' in quote) nstr(quote.plan_id, 'plan_id')
-  if ('option_id' in quote) nstr(quote.option_id, 'option_id')
-  if ('revision' in quote) nint(quote.revision, 'revision', 1)
-  const status = oneOf(raw.status, PENDING_STATUSES, 'status')
-  return {
-    conversationId,
-    operationId: str(raw.operation_id, 'operation_id'),
-    status,
-    targets: arr(raw.targets, 'targets').map(item => str(item, 'targets')),
-    confirmed: bool(raw.confirmed, 'confirmed'),
-    expiresAt: nstr(raw.expires_at, 'expires_at'),
-    orderId: nstr(quote.order_id, 'order_id'),
-    orderNumber: nstr(quote.order_number, 'order_number'),
-    feeFen: nint(quote.fee_fen, 'fee_fen', 0),
-    totalAmountFen: nint(quote.total_amount_fen, 'total_amount_fen', 0),
-    differenceFen: nint(quote.difference_fen, 'difference_fen'),
-    ticketCount: nint(quote.ticket_count, 'ticket_count', 0),
-    passengerCount: nint(quote.passenger_count, 'passenger_count', 0),
-    ruleVersion: nstr(quote.fee_rule_version, 'fee_rule_version'),
-    ruleSource: nstr(quote.fee_rule_source, 'fee_rule_source'),
-    impactSummary: nstr(quote.impact_summary, 'impact_summary'),
-    sources: arr(quote.sources, 'sources').map(item => oneOf(item, SOURCES, 'sources')),
-    segmentPositions: arr(quote.segment_positions, 'segment_positions').map(item =>
-      int(item, 'segment_positions', 1),
-    ),
-  }
-}
-
-export function parseConversationPendingChange(
-  value: unknown,
-  conversationId: string,
-): PendingChange | null {
-  const raw = obj(value, '会话详情')
-  const state = obj(raw.state, '会话状态')
-  const focus = obj(state.focus, '会话焦点')
-  const working = focus.working_memory
-  if (working === undefined || working === null) return null
-  const workingObject = obj(working, '工作记忆')
-  const pending = workingObject.pending_operation
-  if (pending === undefined || pending === null) return null
-  return parsePendingOperation(pending, conversationId)
 }

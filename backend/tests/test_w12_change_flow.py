@@ -130,6 +130,8 @@ def test_dialogue_change_estimate_prepare_confirm_cancel_repeat_and_write_guard(
             "plan_id", "revision", "option_id", "ticket_count", "passenger_count",
             "sources", "segment_positions", "impact_summary", "order_id",
             "order_number", "fee_rule_version", "fee_rule_source",
+            "change_fee_fen", "difference_refund_fee_fen",
+            "difference_fee_rule_version", "difference_fee_rule_source",
         }
         with database.session() as session:
             row = session.get(PendingOperationRecord, uuid.UUID(pending.operation_id))

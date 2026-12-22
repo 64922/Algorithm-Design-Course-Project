@@ -56,7 +56,7 @@ class ResolvedReplacement:
     remaining: int
 
 
-def _station_snapshot(station: Station) -> StationSnapshot:
+def station_snapshot(station: Station) -> StationSnapshot:
     return StationSnapshot(
         id=station.id,
         station_code=station.station_code,
@@ -182,8 +182,8 @@ def resolve_replacement(
     arrival_at = to_utc(service.arrival_at)
     if arrival_at <= departure_at:
         return None, "DATA_UNAVAILABLE", "替代车次时刻数据无效"
-    origin_snapshot = _station_snapshot(origin_station)
-    destination_snapshot = _station_snapshot(destination_station)
+    origin_snapshot = station_snapshot(origin_station)
+    destination_snapshot = station_snapshot(destination_station)
     return (
         ResolvedReplacement(
             ticket=ticket,
@@ -353,8 +353,8 @@ def list_change_candidates(
             .order_by(SimulatedService.departure_at.asc(), SimulatedService.train_number.asc())
         )
     )
-    origin_snapshot = _station_snapshot(origin)
-    destination_snapshot = _station_snapshot(destination)
+    origin_snapshot = station_snapshot(origin)
+    destination_snapshot = station_snapshot(destination)
     items: list[ChangeCandidate] = []
     for service in services:
         departure_at = to_utc(service.departure_at)
@@ -414,5 +414,6 @@ __all__ = [
     "replacement_map",
     "resolve_change_targets",
     "resolve_replacement",
+    "station_snapshot",
     "validate_change_inventory_feasibility",
 ]

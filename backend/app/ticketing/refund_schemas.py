@@ -13,6 +13,7 @@ from app.ticketing.change_schemas import (
     ChangeImpact,
     ChangeSegmentImpact,
     TicketReplacement,
+    ensure_replacements_match,
 )
 from app.ticketing.inventory_schemas import InventoryRestoration
 from app.tool_contract import ToolResult
@@ -58,11 +59,24 @@ class FeeItem(BaseModel):
     new_arrival_at: datetime | None = None
     new_seat_type: SeatType | None = None
     new_source: DataSource | None = None
+    change_fee_fen: int | None = Field(default=None, ge=0)
+    difference_refund_fee_fen: int | None = Field(default=None, ge=0)
 
     @field_validator("departure_at", "new_departure_at", "new_arrival_at")
     @classmethod
     def _aware(cls, value: datetime | None) -> datetime | None:
         return None if value is None else _utc(value)
+
+    @model_validator(mode="after")
+    def _fee_breakdown(self) -> FeeItem:
+        if self.change_fee_fen is not None or self.difference_refund_fee_fen is not None:
+            if self.change_fee_fen is None or self.difference_refund_fee_fen is None:
+                raise ValueError("改签手续费构成字段必须同时出现")
+            if self.fee_fen is None:
+                raise ValueError("改签手续费未知时不能给出费用构成")
+            if self.fee_fen != self.change_fee_fen + self.difference_refund_fee_fen:
+                raise ValueError("手续费不等于改签手续费与差额退票费之和")
+        return self
 
 
 class RefundSegmentImpact(BaseModel):
@@ -128,13 +142,7 @@ class EstimateFeeInput(BaseModel):
             if self.replacements is not None:
                 if self.replacement_id is not None or self.replacement_seat_type is not None:
                     raise ValueError("逐票替换对象不能与统一替代车次混用")
-                replaced = [item.ticket_id for item in self.replacements]
-                if (
-                    len(set(replaced)) != len(replaced)
-                    or set(replaced) != set(self.ticket_ids)
-                    or len(replaced) != len(self.ticket_ids)
-                ):
-                    raise ValueError("逐票替换对象必须与目标票集一一对应")
+                ensure_replacements_match(self.ticket_ids, self.replacements)
             elif self.replacement_id is None:
                 raise ValueError("改签试算必须指定替代车次")
         elif self.replacements is not None or self.replacement_seat_type is not None:
@@ -161,6 +169,46 @@ class EstimateFeeData(BaseModel):
     settlement_direction: Literal["PAY", "REFUND", "EVEN"] | None = None
     change_segments: list[ChangeSegmentImpact] = Field(default_factory=list)
     change_impact: ChangeImpact | None = None
+    total_change_fee_fen: int | None = Field(default=None, ge=0)
+    total_difference_refund_fee_fen: int | None = Field(default=None, ge=0)
+    difference_fee_rule_version: str | None = None
+    difference_fee_rule_source: str | None = None
+
+    @model_validator(mode="after")
+    def _change_fee_breakdown(self) -> EstimateFeeData:
+        if self.action == "CHANGE":
+            if (
+                self.total_change_fee_fen is None
+                or self.total_difference_refund_fee_fen is None
+            ):
+                if (
+                    self.total_change_fee_fen is not None
+                    or self.total_difference_refund_fee_fen is not None
+                ):
+                    raise ValueError("改签手续费构成合计不完整")
+            elif (
+                self.total_fee_fen is None
+                or self.total_fee_fen
+                != self.total_change_fee_fen + self.total_difference_refund_fee_fen
+            ):
+                raise ValueError("手续费合计不等于改签手续费与差额退票费之和")
+            if (self.difference_fee_rule_version is None) != (
+                self.difference_fee_rule_source is None
+            ):
+                raise ValueError("差额退票费规则版本与来源必须同时出现")
+            if (
+                self.total_fee_fen is None
+                and self.total_change_fee_fen is not None
+            ):
+                raise ValueError("手续费合计未知时不能给出费用构成合计")
+        elif (
+            self.total_change_fee_fen is not None
+            or self.total_difference_refund_fee_fen is not None
+            or self.difference_fee_rule_version is not None
+            or self.difference_fee_rule_source is not None
+        ):
+            raise ValueError("退票试算不接受改签手续费构成字段")
+        return self
 
 
 class EstimateFeeOutput(ToolResult[EstimateFeeData]):

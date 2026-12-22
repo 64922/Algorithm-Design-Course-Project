@@ -135,6 +135,10 @@ class QuoteData(BaseModel):
     refund_impact: RefundImpact | None = None
     change_items: list[ChangeQuoteTicket] = Field(default_factory=list)
     change_impact: ChangeImpact | None = None
+    change_fee_fen: int | None = Field(default=None, ge=0)
+    difference_refund_fee_fen: int | None = Field(default=None, ge=0)
+    difference_fee_rule_version: str | None = None
+    difference_fee_rule_source: str | None = None
 
     @field_validator("expires_at")
     @classmethod

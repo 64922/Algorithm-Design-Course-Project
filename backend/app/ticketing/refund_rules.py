@@ -8,16 +8,18 @@
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from fractions import Fraction
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.time import SHANGHAI_TZ, to_utc
-from app.rag.models import KnowledgeChunk, KnowledgeDocument
+from app.core.time import to_utc
+from app.ticketing.fee_rounding import round_fee_to_rule_unit
+from app.ticketing.rule_document import (
+    VerifiedRuleDocumentSpec,
+    verify_verified_rule_document,
+)
 
 RULE_DOCUMENT_SOURCE_URL = "https://kyfw.12306.cn/otn/gonggao/windowRefund.html"
 RULE_DOCUMENT_TITLE = "售票窗口退票"
@@ -31,6 +33,15 @@ RULE_VERSION = "12306-window-refund@2026-12-20#qa-5"
 RULE_SOURCE_LABEL = (
     f"{RULE_DOCUMENT_TITLE}（{RULE_PUBLISHER}，版本 {RULE_DOCUMENT_VERSION}，"
     f"{RULE_CHUNK_LOCATION}）"
+)
+_RULE_DOCUMENT_SPEC = VerifiedRuleDocumentSpec(
+    topic="退票",
+    source_url=RULE_DOCUMENT_SOURCE_URL,
+    title=RULE_DOCUMENT_TITLE,
+    version=RULE_DOCUMENT_VERSION,
+    chunk_position=RULE_CHUNK_POSITION,
+    section_prefix=RULE_CHUNK_SECTION_PREFIX,
+    chunk_sha256=RULE_CHUNK_SHA256,
 )
 
 
@@ -84,6 +95,13 @@ class RefundFeeAssessment:
     message: str | None = None
 
 
+@dataclass(frozen=True)
+class DifferenceRefundFeeAssessment:
+    fee_fen: int
+    tier_key: str
+    rule_version: str
+
+
 def _rule_unavailable(message: str, code: str = "REFUND_RULE_UNAVAILABLE") -> RefundRuleResolution:
     return RefundRuleResolution(rule=None, reason_code=code, message=message)
 
@@ -93,53 +111,22 @@ def load_verified_refund_rule(
 ) -> RefundRuleResolution:
     """核对数据库中的官方文档版本、启用/核验状态与片段内容哈希。"""
 
-    local_date: date = to_utc(now).astimezone(SHANGHAI_TZ).date()
-    document = session.scalar(
-        select(KnowledgeDocument).where(
-            KnowledgeDocument.source_url == RULE_DOCUMENT_SOURCE_URL,
-            KnowledgeDocument.version == RULE_DOCUMENT_VERSION,
-        )
-    )
-    if document is None:
-        return _rule_unavailable(
-            "退票费率规则版本未导入或未核验（未找到已核验的《售票窗口退票》版本），"
-            "无法给出确定金额"
-        )
-    if not document.enabled or document.unavailable_reason:
-        return _rule_unavailable("退票费率规则版本当前不可用或未启用，无法给出确定金额")
-    if document.verified_at is None or document.verified_at > local_date:
-        return _rule_unavailable("退票费率规则版本尚未完成核验，无法给出确定金额")
-    if document.effective_at is not None and document.effective_at > local_date:
-        return _rule_unavailable("退票费率规则版本尚未生效，无法给出确定金额")
-    if document.expires_at is not None and document.expires_at < local_date:
-        return _rule_unavailable("退票费率规则版本已失效，无法给出确定金额")
-    if document.title != RULE_DOCUMENT_TITLE:
-        return _rule_unavailable("退票费率规则来源标题与已核验版本不一致，无法给出确定金额")
-    chunk = session.scalar(
-        select(KnowledgeChunk).where(
-            KnowledgeChunk.document_id == document.id,
-            KnowledgeChunk.position == RULE_CHUNK_POSITION,
-        )
-    )
-    if chunk is None:
-        return _rule_unavailable("退票费率规则原文片段缺失，无法给出确定金额")
-    if not chunk.section.startswith(RULE_CHUNK_SECTION_PREFIX):
-        return _rule_unavailable("退票费率规则原文定位与已核验版本不一致，无法给出确定金额")
-    digest = hashlib.sha256(chunk.content.encode("utf-8")).hexdigest()
-    if digest != RULE_CHUNK_SHA256:
-        return _rule_unavailable("退票费率规则原文内容与已核验版本不一致，无法给出确定金额")
+    check = verify_verified_rule_document(session, now, _RULE_DOCUMENT_SPEC)
+    if not check.ok:
+        return _rule_unavailable(check.message or "退票费率规则不可用，无法给出确定金额")
     return RefundRuleResolution(rule=RULE)
 
 
-def _round_to_rule_unit(raw_fen: Fraction, rule: RefundFeeRule) -> int:
-    unit = rule.rounding_unit_fen
-    whole_units = int(raw_fen // unit)
-    tail = raw_fen - whole_units * unit
-    if tail < rule.rounding_drop_below_fen:
-        return whole_units * unit
-    if tail < rule.rounding_round_up_at_fen:
-        return whole_units * unit + unit
-    return (whole_units + 1) * unit
+def _rounded_charged_fee(base_fen: int, rate_basis_points: int, rule: RefundFeeRule) -> int:
+    raw_fee = Fraction(base_fen * rate_basis_points, 10000)
+    rounded = round_fee_to_rule_unit(
+        raw_fee,
+        unit_fen=rule.rounding_unit_fen,
+        drop_below_fen=rule.rounding_drop_below_fen,
+        round_up_at_fen=rule.rounding_round_up_at_fen,
+    )
+    fee_fen = max(rounded, rule.min_fee_fen)
+    return min(fee_fen, base_fen)
 
 
 def assess_refund_fee(
@@ -193,10 +180,7 @@ def assess_refund_fee(
             rule_version=rule.version,
             tier_key=tier.tier_key,
         )
-    raw_fee = Fraction(price_fen * tier.rate_basis_points, 10000)
-    rounded = _round_to_rule_unit(raw_fee, rule)
-    fee_fen = max(rounded, rule.min_fee_fen)
-    fee_fen = min(fee_fen, price_fen)
+    fee_fen = _rounded_charged_fee(price_fen, tier.rate_basis_points, rule)
     return RefundFeeAssessment(
         eligible=True,
         fee_fen=fee_fen,
@@ -206,12 +190,46 @@ def assess_refund_fee(
     )
 
 
+def assess_difference_refund_fee(
+    *,
+    difference_fen: int,
+    original_departure_at: datetime,
+    now: datetime,
+    rule: RefundFeeRule,
+) -> DifferenceRefundFeeAssessment:
+    """改签新票低于原票时，对差额按退票规则核收的退票费。
+
+    原票已过发站开车时刻时，按退票规则问答 5“开车后办理车票改签产生票价差额需退还时，
+    按开车前不足 24 小时标准”计 20%；否则按原票距开车时间的退票费档位计算。
+    """
+
+    if difference_fen < 0:
+        raise ValueError("差额基数不能为负")
+    if difference_fen == 0:
+        return DifferenceRefundFeeAssessment(0, "NO_DIFFERENCE", rule.version)
+    now_utc = to_utc(now)
+    departure_utc = to_utc(original_departure_at)
+    if now_utc >= departure_utc:
+        tier_key, rate_basis_points = "AFTER_DEPARTURE_LT_24H", 2000
+    else:
+        seconds = int((departure_utc - now_utc).total_seconds())
+        tier = next(
+            item for item in rule.tiers if seconds >= item.min_seconds_before_departure
+        )
+        tier_key, rate_basis_points = tier.tier_key, tier.rate_basis_points
+    if rate_basis_points == 0:
+        return DifferenceRefundFeeAssessment(0, tier_key, rule.version)
+    fee_fen = _rounded_charged_fee(difference_fen, rate_basis_points, rule)
+    return DifferenceRefundFeeAssessment(fee_fen, tier_key, rule.version)
+
+
 def tier_window_label(tier_key: str | None) -> str:
     return {
         "FREE": "开车前8天（含）以上免收退票费",
         "GE_48H": "开车前48小时以上按票价5%计",
         "GE_24H": "开车前24小时以上、不足48小时按票价10%计",
         "LT_24H": "开车前不足24小时按票价20%计",
+        "AFTER_DEPARTURE_LT_24H": "开车后办理改签产生差额退还按不足24小时20%计",
     }.get(tier_key or "", "退票费按已核验规则核实")
 
 
@@ -224,10 +242,12 @@ __all__ = [
     "RULE_DOCUMENT_VERSION",
     "RULE_SOURCE_LABEL",
     "RULE_VERSION",
+    "DifferenceRefundFeeAssessment",
     "RefundFeeAssessment",
     "RefundFeeRule",
     "RefundFeeTier",
     "RefundRuleResolution",
+    "assess_difference_refund_fee",
     "assess_refund_fee",
     "load_verified_refund_rule",
     "tier_window_label",

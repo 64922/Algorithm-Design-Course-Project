@@ -26,15 +26,16 @@ from app.ticketing.change_schemas import (
 from app.ticketing.change_support import (
     ResolvedReplacement,
     local_change_inventory_entries,
+    station_snapshot,
     validate_change_inventory_feasibility,
 )
 from app.ticketing.common import _local_inventory
 from app.ticketing.errors import OrderDataError, QuoteConditionError
 from app.ticketing.inventory_schemas import InventoryRestoration
 from app.ticketing.models import Order, Ticket
+from app.ticketing.refund_rules import load_verified_refund_rule
 from app.ticketing.refund_support import ResolvedTicket, load_ticket_snapshot
 from app.ticketing.schemas import TicketSnapshot
-from app.trips.schemas import StationSnapshot
 
 
 def snapshot_matches_old(
@@ -90,15 +91,6 @@ def build_new_snapshot(quoted: ChangeQuoteTicket, issued_at: datetime) -> Ticket
     )
 
 
-def _station_snapshot(station: Station) -> StationSnapshot:
-    return StationSnapshot(
-        id=station.id,
-        station_code=station.station_code,
-        name=station.name,
-        city=station.city,
-    )
-
-
 def _verify_replacement(
     session: Session,
     resolved: ResolvedTicket,
@@ -119,8 +111,8 @@ def _verify_replacement(
         raise ConditionsChanged(
             "REPLACEMENT_CHANGED", "替代车次站点数据缺失，请重新报价并再次确认"
         )
-    origin_snapshot = _station_snapshot(origin)
-    destination_snapshot = _station_snapshot(destination)
+    origin_snapshot = station_snapshot(origin)
+    destination_snapshot = station_snapshot(destination)
     old = resolved.snapshot
     if (
         origin_snapshot.station_code != old.origin_station.station_code
@@ -324,6 +316,7 @@ def validate_change_conditions(
         raise ConditionsChanged(
             "CHANGE_RULE_CHANGED", "改签费率规则版本已变化，请重新报价并再次确认"
         )
+    refund_resolution = load_verified_refund_rule(session, now)
     replacements: list[ResolvedReplacement] = []
     for ticket, quoted in zip(resolved_list, quote.tickets, strict=True):
         resolved_repl = _verify_replacement(session, ticket, quoted)
@@ -334,27 +327,59 @@ def validate_change_conditions(
             new_departure_at=quoted.new_departure_at,
             now=now,
             rule=rule,
+            refund_rule=refund_resolution.rule,
         )
         if (
             not assessed.eligible
             or assessed.fee_fen is None
+            or assessed.change_fee_fen is None
+            or assessed.difference_refund_fee_fen is None
             or assessed.price_difference_fen is None
             or assessed.settlement_fen is None
         ):
+            message = assessed.message or "改签条件已变化，请重新报价并再次确认"
+            if (
+                assessed.reason_code == "REFUND_RULE_UNAVAILABLE"
+                and refund_resolution.message
+            ):
+                message = refund_resolution.message
             raise ConditionsChanged(
                 assessed.reason_code or "CHANGE_FEE_CHANGED",
-                assessed.message or "改签条件已变化，请重新报价并再次确认",
+                message,
             )
         if (
             assessed.fee_fen != quoted.fee_fen
+            or assessed.change_fee_fen != quoted.change_fee_fen
+            or assessed.difference_refund_fee_fen
+            != quoted.difference_refund_fee_fen
             or assessed.price_difference_fen != quoted.price_difference_fen
             or assessed.settlement_fen != quoted.settlement_fen
             or assessed.rule_version != quoted.rule_version
         ):
             raise ConditionsChanged(
                 "CHANGE_FEE_CHANGED",
-                "改签费、价差或时间条件已变化，请重新报价并再次确认",
+                "改签费、差额退票费、价差或时间条件已变化，请重新报价并再次确认",
             )
+        charged = (
+            assessed.difference_refund_fee_fen > 0
+            or quoted.difference_refund_fee_fen > 0
+        )
+        if charged:
+            if refund_resolution.rule is None:
+                raise ConditionsChanged(
+                    "REFUND_RULE_UNAVAILABLE",
+                    refund_resolution.message
+                    or "差额退票费规则当前不可用，请重新报价",
+                )
+            if (
+                quote.difference_fee_rule_version != refund_resolution.rule.version
+                or quote.difference_fee_rule_source
+                != refund_resolution.rule.source_label
+            ):
+                raise ConditionsChanged(
+                    "CHANGE_FEE_CHANGED",
+                    "差额退票费规则版本或来源已变化，请重新报价并再次确认",
+                )
         replacements.append(resolved_repl)
     count_by_key: dict[tuple[uuid.UUID, str], int] = {}
     for item in replacements:

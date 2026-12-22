@@ -41,6 +41,7 @@ from app.ticketing.errors import (
 )
 from app.ticketing.models import Order
 from app.ticketing.orders import compute_order_status
+from app.ticketing.refund_rules import load_verified_refund_rule
 from app.ticketing.refund_schemas import FeeItem
 from app.ticketing.refund_support import _all_order_ticket_statuses
 
@@ -80,6 +81,7 @@ def build_change_quote(
             resolution.message or "改签费率规则不可用，无法给出确定金额",
             retryable=False,
         )
+    refund_resolution = load_verified_refund_rule(session, now_utc)
     resolved_replacements: list[ResolvedReplacement] = []
     for ticket in resolved:
         resolved_repl, error_code, error_message = resolve_replacement(
@@ -114,13 +116,24 @@ def build_change_quote(
             new_departure_at=to_utc(item.service.departure_at),
             now=now_utc,
             rule=rule,
+            refund_rule=refund_resolution.rule,
         )
         if (
             not assessed.eligible
             or assessed.fee_fen is None
+            or assessed.change_fee_fen is None
+            or assessed.difference_refund_fee_fen is None
             or assessed.price_difference_fen is None
             or assessed.settlement_fen is None
         ):
+            if assessed.reason_code == "REFUND_RULE_UNAVAILABLE":
+                raise QuoteConditionError(
+                    assessed.reason_code,
+                    refund_resolution.message
+                    or assessed.message
+                    or "差额退票费规则不可用，无法给出确定金额",
+                    retryable=False,
+                )
             raise TicketValidationError(
                 assessed.message or "改签条件不完整，无法给出确定金额",
                 assessed.reason_code or "CHANGE_FEE_UNKNOWN",
@@ -129,6 +142,8 @@ def build_change_quote(
             change_fee_item(
                 item,
                 fee_fen=assessed.fee_fen,
+                change_fee_fen=assessed.change_fee_fen,
+                difference_refund_fee_fen=assessed.difference_refund_fee_fen,
                 price_difference_fen=assessed.price_difference_fen,
                 settlement_fen=assessed.settlement_fen,
                 rule_version=rule.version,
@@ -168,6 +183,8 @@ def build_change_quote(
                 new_price_fen=item.new_price_fen,
                 new_queried_at=now_utc,
                 fee_fen=assessed.fee_fen,
+                change_fee_fen=assessed.change_fee_fen,
+                difference_refund_fee_fen=assessed.difference_refund_fee_fen,
                 price_difference_fen=assessed.price_difference_fen,
                 settlement_fen=assessed.settlement_fen,
                 rule_version=rule.version,
@@ -188,8 +205,15 @@ def build_change_quote(
     total_old = sum(ticket.snapshot.price_fen for ticket in resolved)
     total_new = sum(item.new_price_fen for item in quote_tickets)
     total_fee = sum(item.fee_fen for item in quote_tickets)
+    total_change_fee = sum(item.change_fee_fen for item in quote_tickets)
+    total_difference_fee = sum(item.difference_refund_fee_fen for item in quote_tickets)
     total_diff = sum(item.price_difference_fen for item in quote_tickets)
     total_settlement = sum(item.settlement_fen for item in quote_tickets)
+    difference_fee_rule_version: str | None = None
+    difference_fee_rule_source: str | None = None
+    if refund_resolution.rule is not None and total_difference_fee > 0:
+        difference_fee_rule_version = refund_resolution.rule.version
+        difference_fee_rule_source = refund_resolution.rule.source_label
     impact = build_change_impact(
         resolved=resolved,
         order_before=order_before,
@@ -200,6 +224,10 @@ def build_change_quote(
         total_fee=total_fee,
         total_diff=total_diff,
         total_settlement=total_settlement,
+        total_change_fee=total_change_fee,
+        total_difference_refund_fee=total_difference_fee,
+        difference_fee_rule_version=difference_fee_rule_version,
+        difference_fee_rule_source=difference_fee_rule_source,
     )
     passengers: list[ChangeQuotePassenger] = []
     seen: set[uuid.UUID] = set()
@@ -225,11 +253,15 @@ def build_change_quote(
         total_old_price_fen=total_old,
         total_new_price_fen=total_new,
         total_fee_fen=total_fee,
+        total_change_fee_fen=total_change_fee,
+        total_difference_refund_fee_fen=total_difference_fee,
         total_price_difference_fen=total_diff,
         total_settlement_fen=total_settlement,
         settlement_direction=settlement_direction(total_settlement),
         rule_version=rule.version,
         rule_source=rule.source_label,
+        difference_fee_rule_version=difference_fee_rule_version,
+        difference_fee_rule_source=difference_fee_rule_source,
         segments=segments,
         impact=impact,
         evaluated_at=now_utc,
