@@ -85,13 +85,16 @@ const TODAY = '2026-12-20'
 describe('正式我的行程视图纯逻辑', () => {
   it('按真实日期与保存状态分类：规划中/待出发/已结束/进行中/今天出发', () => {
     expect(tripStatus(ITEMS[0], TODAY)).toBe(2)
-    expect(tripStatus(ITEMS[1], TODAY)).toBe(3)
+    expect(tripStatus(ITEMS[1], TODAY)).toBe(1)
+    expect(tripStatus({...ITEMS[1], ticketState: 'INCOMPLETE'}, TODAY)).toBe(2)
+    expect(tripStatus({...ITEMS[1], ticketState: 'COMPLETED' as const}, TODAY)).toBe(3)
+    expect(tripStatus({...ITEMS[2], ticketState: 'COMPLETED' as const}, TODAY)).toBe(1)
     expect(tripStatus(ITEMS[2], TODAY)).toBe(1)
     const todayTrip = {status: 'SAVED' as const, departureDate: '2026-12-20', endDate: '2026-12-20'}
     const ongoing = {status: 'SAVED' as const, departureDate: '2026-12-19', endDate: '2026-12-21'}
     expect(tripStatus(todayTrip, TODAY)).toBe(4)
     expect(tripStatus(ongoing, TODAY)).toBe(4)
-    expect(tripStatus({status: 'SAVED', departureDate: '2026-12-19', endDate: '2026-12-19'}, TODAY)).toBe(3)
+    expect(tripStatus({...ongoing, ticketState: 'COMPLETED' as const}, TODAY)).toBe(3)
     expect(tripBadgeLabel(todayTrip, TODAY)).toBe('今天出发')
     expect(tripBadgeLabel(ongoing, TODAY)).toBe('进行中')
     expect(tripBannerLabel(ongoing, TODAY)).toBe('进行中')
@@ -121,11 +124,13 @@ describe('正式我的行程视图纯逻辑', () => {
     expect(filterTrips(ITEMS, base).map(row => row.id)).toEqual([
       'draft', 'future-far', 'future-near', 'past',
     ])
-    expect(filterTrips(ITEMS, {...base, filter: 1}).map(row => row.id)).toEqual(['draft'])
+    expect(filterTrips(ITEMS, {...base, filter: 1}).map(row => row.id)).toEqual(['draft', 'past'])
     expect(filterTrips(ITEMS, {...base, filter: 2}).map(row => row.id)).toEqual([
       'future-far', 'future-near',
     ])
-    expect(filterTrips(ITEMS, {...base, filter: 3}).map(row => row.id)).toEqual(['past'])
+    expect(filterTrips(ITEMS, {...base, filter: 3})).toEqual([])
+    const completed = [{...ITEMS[1], ticketState: 'COMPLETED' as const}, ITEMS[0]]
+    expect(filterTrips(completed, {...base, filter: 3}).map(row => row.id)).toEqual(['past'])
     expect(filterTrips(ITEMS, {...base, query: ' 上海 '}).map(row => row.id)).toEqual([
       'future-far', 'future-near',
     ])

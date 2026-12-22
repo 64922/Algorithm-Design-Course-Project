@@ -244,7 +244,7 @@ def test_change_pending_survives_plan_rename_and_history_after_plan_delete(
                 {"id": env.ticketing.plan.id.hex},
             )
         with env.database.session() as session:
-            detail = ticketing_service.get_order_details(session, env.order.order_id)
+            detail = ticketing_service.get_order_details(session, env.order.order_id, now=NOW)
         assert detail is not None
         assert detail.trip_id is None
         old_row = next(item for item in detail.tickets if item.ticket_id == target)

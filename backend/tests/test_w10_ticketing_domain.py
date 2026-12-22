@@ -36,7 +36,7 @@ def test_compute_order_status_excludes_changed_and_matches_contract() -> None:
     assert compute_order_status(["ISSUED", "REFUNDED"]) == "PARTIALLY_REFUNDED"
     assert compute_order_status(["REFUNDED", "REFUNDED"]) == "REFUNDED"
     assert compute_order_status(["COMPLETED", "COMPLETED"]) == "COMPLETED"
-    assert compute_order_status(["REFUNDED", "COMPLETED"]) == "PARTIALLY_REFUNDED"
+    assert compute_order_status(["REFUNDED", "COMPLETED"]) == "COMPLETED"
     assert compute_order_status(["CHANGED", "ISSUED"]) == "ISSUED"
     assert compute_order_status(["CHANGED", "REFUNDED"]) == "REFUNDED"
     assert compute_order_status(["CHANGED", "COMPLETED"]) == "COMPLETED"

@@ -52,7 +52,7 @@ def _ticket_app(
         seed_simulated_railway(
             session, start_date=TODAY - timedelta(days=1), end_date=TODAY + timedelta(days=8)
         )
-    clock_now = [NOW]
+    clock_now = [datetime.now(UTC)]
 
     def clock() -> datetime:
         return clock_now[0]
@@ -426,7 +426,7 @@ def test_dialogue_subset_ambiguous_selection_and_expired_confirm(settings: Setti
             assert old_row is not None and old_row.status == "INVALIDATED"
             assert new_row is not None and new_row.status == "PENDING"
         pending = refreshed
-        clock_now[0] = NOW + timedelta(minutes=11)
+        clock_now[0] += timedelta(minutes=11)
         expired_post = _send(client, conversation_id, "确认模拟购票", "sub-expired")
         expired_events = read_all_events(client, expired_post["run_id"])
         assert "confirm_pending_operation" in _tools(expired_events)

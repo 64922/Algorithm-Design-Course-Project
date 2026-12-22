@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, datetime
+from typing import cast
 
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.time import SHANGHAI_TZ, to_utc
+from app.core.time import SHANGHAI_TZ, to_utc, utc_now
 from app.ticketing.errors import OrderDataError, TicketValidationError
 from app.ticketing.models import Order, OrderEvent, Ticket
 from app.ticketing.schemas import (
@@ -32,23 +33,57 @@ def compute_order_status(ticket_statuses: Sequence[str]) -> OrderStatus:
         return "ISSUED"
     if all(status == "REFUNDED" for status in active):
         return "REFUNDED"
-    if all(status == "COMPLETED" for status in active):
+    if all(status in {"REFUNDED", "COMPLETED"} for status in active):
         return "COMPLETED"
     if any(status == "REFUNDED" for status in active):
         return "PARTIALLY_REFUNDED"
     return "ISSUED"
 
 
-def _ticket_record(row: Ticket) -> OrderTicketSnapshot:
+def ticket_has_arrived(snapshot: TicketSnapshot, now: datetime) -> bool:
+    return to_utc(snapshot.arrival_at) <= to_utc(now)
+
+
+def load_ticket_snapshot(row: Ticket) -> TicketSnapshot:
     try:
-        snapshot = TicketSnapshot.model_validate(row.snapshot)
+        return TicketSnapshot.model_validate(row.snapshot)
     except ValidationError as error:
         raise OrderDataError("票据快照数据无效") from error
+
+
+def _ticket_status(row: Ticket, snapshot: TicketSnapshot, now: datetime) -> TicketStatus:
+    if (
+        row.status == "ISSUED"
+        and to_utc(row.issued_at) <= to_utc(snapshot.departure_at)
+        and ticket_has_arrived(snapshot, now)
+    ):
+        return "COMPLETED"
+    return cast(TicketStatus, row.status)
+
+
+def all_order_ticket_statuses(
+    session: Session, order_id: uuid.UUID, now: datetime,
+) -> list[tuple[uuid.UUID, str]]:
+    rows = session.scalars(
+        select(Ticket).where(Ticket.order_id == order_id).execution_options(populate_existing=True)
+    )
+    return [
+        (
+            row.id,
+            _ticket_status(row, load_ticket_snapshot(row), now)
+            if row.status == "ISSUED" else row.status,
+        )
+        for row in rows
+    ]
+
+
+def _ticket_record(row: Ticket, now: datetime) -> OrderTicketSnapshot:
+    snapshot = load_ticket_snapshot(row)
     if row.price_fen != snapshot.price_fen:
         raise OrderDataError("票据金额与快照不一致")
     if row.passenger_id != snapshot.passenger_id:
         raise OrderDataError("票据乘车人与快照不一致")
-    status: TicketStatus = row.status  # type: ignore[assignment]
+    status = _ticket_status(row, snapshot, now)
     try:
         return OrderTicketSnapshot(
             ticket_id=row.id,
@@ -168,7 +203,7 @@ def _event_record(row: OrderEvent) -> OrderEventRecord:
 
 
 def _tickets_for_orders(
-    session: Session, order_ids: Sequence[uuid.UUID]
+    session: Session, order_ids: Sequence[uuid.UUID], now: datetime
 ) -> dict[uuid.UUID, list[OrderTicketSnapshot]]:
     grouped: dict[uuid.UUID, list[OrderTicketSnapshot]] = {
         order_id: [] for order_id in order_ids
@@ -183,7 +218,7 @@ def _tickets_for_orders(
         )
     )
     for row in rows:
-        grouped.setdefault(row.order_id, []).append(_ticket_record(row))
+        grouped.setdefault(row.order_id, []).append(_ticket_record(row, now))
     return grouped
 
 
@@ -239,6 +274,7 @@ def list_orders(
     status: OrderStatus | None = None,
     departure_date: date | None = None,
     trip_id: uuid.UUID | None = None,
+    now: datetime | None = None,
 ) -> list[OrderSummary]:
     normalized_query = query.strip().lower() if query is not None else None
     if normalized_query is not None and len(normalized_query) > 200:
@@ -248,7 +284,7 @@ def list_orders(
             select(Order).order_by(Order.created_at.desc(), Order.id.desc())
         )
     )
-    tickets_map = _tickets_for_orders(session, [item.id for item in orders])
+    tickets_map = _tickets_for_orders(session, [item.id for item in orders], now or utc_now())
     items: list[OrderSummary] = []
     for order in orders:
         tickets = tickets_map.get(order.id, [])
@@ -274,12 +310,12 @@ def list_orders(
 
 
 def get_order_details(
-    session: Session, order_id: uuid.UUID
+    session: Session, order_id: uuid.UUID, *, now: datetime | None = None
 ) -> GetOrderDetailsData | None:
     order = session.get(Order, order_id)
     if order is None:
         return None
-    tickets_map = _tickets_for_orders(session, [order.id])
+    tickets_map = _tickets_for_orders(session, [order.id], now or utc_now())
     events_map = _events_for_orders(session, [order.id])
     return _detail(order, tickets_map.get(order.id, []), events_map.get(order.id, []))
 
@@ -294,8 +330,11 @@ def list_order_events(
 
 
 __all__ = [
+    "all_order_ticket_statuses",
     "compute_order_status",
     "get_order_details",
     "list_order_events",
     "list_orders",
+    "load_ticket_snapshot",
+    "ticket_has_arrived",
 ]

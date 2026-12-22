@@ -35,10 +35,9 @@ from app.ticketing.change_view import (
     status_after_change,
 )
 from app.ticketing.errors import QuoteConditionError
-from app.ticketing.orders import compute_order_status
+from app.ticketing.orders import all_order_ticket_statuses, compute_order_status, ticket_has_arrived
 from app.ticketing.refund_rules import load_verified_refund_rule
 from app.ticketing.refund_schemas import EstimateFeeData, FeeItem
-from app.ticketing.refund_support import _all_order_ticket_statuses
 
 
 def _direction(settlement_fen: int | None) -> str | None:
@@ -73,18 +72,20 @@ def estimate_change(
     rule_resolution: ChangeRuleResolution = load_verified_change_rule(session, now_utc)
     rule = rule_resolution.rule
     refund_resolution = load_verified_refund_rule(session, now_utc)
-    statuses = _all_order_ticket_statuses(session, order.id)
+    statuses = all_order_ticket_statuses(session, order.id, now_utc)
     order_before = compute_order_status([status for _, status in statuses])
     items_by_id: dict[uuid.UUID, FeeItem] = {}
     resolved_replacements: list[ResolvedReplacement] = []
     for ticket in resolved:
         row = ticket.row
-        if row.status != "ISSUED":
+        arrived = ticket_has_arrived(ticket.snapshot, now_utc)
+        if row.status != "ISSUED" or arrived:
             items_by_id[row.id] = change_error_item(
                 ticket,
                 rule_version=None,
                 reason_code="TICKET_NOT_CHANGEABLE",
-                message=f"票据当前状态为 {row.status}，只有已出票（ISSUED）的票可办理改签",
+                message=("目标车次已到达，不能办理改签" if row.status == "ISSUED" else
+                         f"票据当前状态为 {row.status}，只有已出票（ISSUED）的票可办理改签"),
             )
             continue
         if row.replaces_ticket_id is not None:

@@ -6,19 +6,21 @@ import {
 import {CityGallery,cityImage} from '../Cities'
 import {ApiError} from '../services/conversations'
 import {formatYuan} from '../services/canvas'
+import {listOrders, orderErrorMessage} from '../services/orders'
 import {
   copyTrip, deleteTrip, getTripDetail, listTrips, renameTrip, tripErrorMessage,
-  type TripDetail, type TripListItem,
+  type TripDetail, type TripListResult,
 } from '../services/trips'
 import {ServerTripDetail} from './ServerTripDetail'
+import {ServerFootprints} from './ServerFootprints'
 import {
   ManageTripDialog, type ManageKind, type ManageTarget,
 } from './ServerTripDialogs'
 import {
   bannerTrip, buildCompareMetrics, compareLine, emptyCopy,
   filterTrips, formatDateRange, matchesTripFilter, todayLabel, TRIP_FILTERS,
-  tripBadgeLabel, tripBannerLabel, tripPhotoCity, tripStatus, tripStateLabel,
-  type TripFilter,
+  tripBadgeLabel, tripBannerLabel, tripPhotoCity, tripStatus, tripStateLabel, tripTicketStates,
+  type TripDisplayItem, type TripFilter,
 } from './serverTripsModel'
 import './trips.css'
 
@@ -34,7 +36,7 @@ function RouteLine({cities}: {cities: string[]}) {
     <span key={index}>{index > 0 && <ArrowRight/>}{city}</span>)}</div>
 }
 
-function itemFromDetail(detail: TripDetail, fallback?: TripListItem): TripListItem {
+function itemFromDetail(detail: TripDetail, fallback?: TripDisplayItem): TripDisplayItem {
   const {canvas, plan} = detail
   const segments = [...canvas.segments].sort((a, b) => a.position - b.position)
   const cities = segments.length
@@ -46,6 +48,7 @@ function itemFromDetail(detail: TripDetail, fallback?: TripListItem): TripListIt
     status: plan.status,
     tripType: plan.tripType,
     revision: plan.revision,
+    ticketState: fallback?.ticketState,
     createdAt: fallback?.createdAt ?? plan.updatedAt,
     updatedAt: plan.updatedAt,
     originCity: segments[0]?.origin.city ?? null,
@@ -61,9 +64,11 @@ function itemFromDetail(detail: TripDetail, fallback?: TripListItem): TripListIt
 }
 
 export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
-  const [data, setData] = useState<{today: string; items: TripListItem[]} | null>(null)
+  const [data, setData] = useState<TripListResult | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [ticketStates, setTicketStates] = useState<ReturnType<typeof tripTicketStates> | null>(null)
+  const [orderError, setOrderError] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<TripFilter>(0)
   const [sort, setSort] = useState<0 | 1>(0)
@@ -82,11 +87,27 @@ export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
   const [dialogError, setDialogError] = useState('')
   const [resumingId, setResumingId] = useState<string | null>(null)
   const listToken = useRef(0)
+  const orderToken = useRef(0)
   const detailToken = useRef(0)
   const compareToken = useRef(0)
 
+  async function reloadOrderStates() {
+    const token = ++orderToken.current
+    setOrderError('')
+    try {
+      const orders = await listOrders()
+      if (token === orderToken.current) setTicketStates(tripTicketStates(orders))
+    } catch (caught) {
+      if (token !== orderToken.current) return
+      setTicketStates(null)
+      setFilter(0)
+      setOrderError(orderErrorMessage(caught, '请稍后重试'))
+    }
+  }
+
   async function reloadList(silent = false) {
     const token = ++listToken.current
+    void reloadOrderStates()
     if (!silent) {
       setLoading(true)
       setError('')
@@ -139,6 +160,7 @@ export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
     closeDetail()
     setCompare(false)
     setMap(false)
+    if (map) void reloadList(true)
   }
 
   function showDetail(id: string) {
@@ -291,28 +313,19 @@ export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
     }
   }
 
-  if (loading && !data) {
-    return <div className="scroll trPage"><div className="trWrap trC">
-      <div className="trEmpty" role="status"><h2>正在加载行程…</h2></div>
-    </div></div>
-  }
-  if (error && !data) {
-    return <div className="scroll trPage"><div className="trWrap trC">
-      <div className="trEmpty"><TrainFront/><h2>行程列表加载失败</h2><p>{error}</p>
-        <button className="primary" onClick={() => void reloadList()}>重试</button></div>
-    </div></div>
-  }
   const today = data?.today ?? ''
-  const items = data?.items ?? []
+  const items: TripDisplayItem[] = data?.items.map(item => ({
+    ...item, ticketState: ticketStates ? ticketStates.get(item.id) : 'UNKNOWN',
+  })) ?? []
   const options = {query, filter, sort, today}
   const filtered = filterTrips(items, options)
   const banner = bannerTrip(items, options)
   const selectedDetailItem = detail
     ? itemFromDetail(detail, items.find(item => item.id === detail.plan.id))
     : undefined
-  const main = !map && !detailId && !compare
+  const main = !map && !detailId && !compare && !!data
 
-  function renderBanner(item: TripListItem, featured: boolean, detailMode = false) {
+  function renderBanner(item: TripDisplayItem, featured: boolean, detailMode = false) {
     const photo = cityImage(tripPhotoCity(item))
     const checked = chosen.includes(item.id)
     return <div className="trBanner">
@@ -352,17 +365,22 @@ export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
         {detailId || compare
           ? <button className="trBack" onClick={backToList}><ArrowLeft/>返回行程列表</button>
           : <div className="trTabs">
-            <button aria-pressed={!map} onClick={() => { setMap(false); closeDetail(); setCompare(false) }}><MapPinned/>行程计划</button>
+            <button aria-pressed={!map} onClick={backToList}><MapPinned/>行程计划</button>
             <button aria-pressed={map} onClick={() => { setMap(true); closeDetail(); setCompare(false) }}><Steps/>旅行足迹</button>
           </div>}
-        <span className="grow"/><small>模拟日期　{todayLabel(today)}</small>
+        <span className="grow"/>{today && <small>模拟日期　{todayLabel(today)}</small>}
         {main && <button className="primary" onClick={onStart}><CalendarPlus/>规划新行程</button>}
       </div>
 
-      {map ? <div className="trEmpty"><h2>还没有已完成的旅行</h2>
-        <p>完成模拟乘车后，足迹会按已保存订单统计。</p>
-        <button className="primary" onClick={() => setMap(false)}>返回行程计划</button>
-      </div> : detailId ? (
+      {!!data && !map && orderError && <div role="alert" className="trSelection">
+        订单状态加载失败，{orderError}
+        <button onClick={() => void reloadOrderStates()}>重试</button>
+      </div>}
+      {map ? <ServerFootprints onBack={backToList}/>
+      : loading && !data ? <div className="trEmpty" role="status"><h2>正在加载行程…</h2></div>
+      : error && !data ? <div className="trEmpty"><TrainFront/><h2>行程列表加载失败</h2><p>{error}</p>
+        <button className="primary" onClick={() => void reloadList()}>重试</button></div>
+      : detailId ? (
         detailLoading ? <div className="trEmpty" role="status"><h2>正在加载计划详情…</h2></div>
           : detailError ? <div className="trEmpty"><h2>计划详情加载失败</h2><p>{detailError}</p>
             <button className="primary" onClick={() => void openDetail(detailId)}>重试</button></div>
@@ -402,8 +420,9 @@ export function ServerTrips({onResume, onStart, notice, onOpenOrder}: Props) {
         {banner && renderBanner(banner.item, true)}
         {!!items.length && <div className="trFilters">
           {TRIP_FILTERS.map((label, index) => <button key={label} aria-pressed={filter === index}
-            onClick={() => setFilter(index as TripFilter)}>{label} <small>{items.filter(item =>
-              matchesTripFilter(item, today, index as TripFilter)).length}</small></button>)}
+            disabled={index !== 0 && !ticketStates}
+            onClick={() => setFilter(index as TripFilter)}>{label} <small>{!ticketStates && index !== 0
+              ? '—' : items.filter(item => matchesTripFilter(item, today, index as TripFilter)).length}</small></button>)}
           <span className="grow"/>
           <label><Search/><input aria-label="搜索行程" placeholder="搜索名称或城市" value={query}
             onChange={event => setQuery(event.target.value)}/></label>

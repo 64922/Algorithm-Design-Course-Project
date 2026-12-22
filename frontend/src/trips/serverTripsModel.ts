@@ -1,29 +1,46 @@
 // 正式“我的行程”纯逻辑：分类/搜索/排序/倒计时/比较指标与空态文案（可 Vitest 直接覆盖）。
 import {formatYuan, type CanvasData} from '../services/canvas'
 import type {TripDetail, TripListItem} from '../services/trips'
+import type {OrderSummary} from '../services/orders'
 
 export const TRIP_FILTERS = ['全部', '规划中', '待出发', '已结束'] as const
 export type TripFilter = 0 | 1 | 2 | 3
-export type TripState = 1 | 2 | 3 | 4
+export type TripState = 1 | 2 | 3 | 4 | 5
+type TripTicketState = 'COMPLETED' | 'INCOMPLETE'
+export type TripDisplayItem = TripListItem & {ticketState?: TripTicketState | 'UNKNOWN'}
+type TripStatusItem = Pick<TripDisplayItem, 'status' | 'departureDate' | 'endDate' | 'ticketState'>
+
+export function tripTicketStates(orders: OrderSummary[]): Map<string, TripTicketState> {
+  const states = new Map<string, TripTicketState>()
+  for (const {tripId, status} of orders) {
+    if (tripId === null || status === 'REFUNDED') continue
+    if (states.get(tripId) === 'INCOMPLETE') continue
+    states.set(tripId, status === 'COMPLETED' ? 'COMPLETED' : 'INCOMPLETE')
+  }
+  return states
+}
 
 export function tripStatus(
-  item: Pick<TripListItem, 'status' | 'departureDate' | 'endDate'>,
+  item: TripStatusItem,
   today: string,
 ): TripState {
   if (item.status === 'DRAFT') return 1
+  if (item.ticketState === 'UNKNOWN') return 5
+  if (item.ticketState === 'COMPLETED') return 3
   const first = item.departureDate ?? ''
   const last = item.endDate ?? first
-  if (first !== '' && last < today) return 3
+  if (last && last < today && !item.ticketState) return 1
   if (first !== '' && first <= today && last >= today) return 4
   return 2
 }
 
 export function tripStateLabel(state: TripState): string {
+  if (state === 5) return '票务状态待确认'
   return state === 1 ? '规划中' : state === 2 ? '待出发' : state === 3 ? '已结束' : '进行中'
 }
 
 export function tripBadgeLabel(
-  item: Pick<TripListItem, 'status' | 'departureDate' | 'endDate'>,
+  item: TripStatusItem,
   today: string,
 ): string {
   const state = tripStatus(item, today)
@@ -32,7 +49,7 @@ export function tripBadgeLabel(
 }
 
 export function tripBannerLabel(
-  item: Pick<TripListItem, 'status' | 'departureDate' | 'endDate'>,
+  item: TripStatusItem,
   today: string,
 ): string | null {
   const state = tripStatus(item, today)
@@ -44,7 +61,7 @@ export function tripBannerLabel(
 }
 
 export function matchesTripFilter(
-  item: Pick<TripListItem, 'status' | 'departureDate' | 'endDate'>,
+  item: TripStatusItem,
   today: string,
   filter: TripFilter,
 ): boolean {
@@ -67,7 +84,7 @@ export function searchMatches(item: Pick<TripListItem, 'title' | 'cities'>, quer
   return [item.title, ...item.cities].some(value => value.toLowerCase().includes(needle))
 }
 
-export function filterTrips(items: TripListItem[], options: TripQuery): TripListItem[] {
+export function filterTrips(items: TripDisplayItem[], options: TripQuery): TripDisplayItem[] {
   const filtered = items.filter(item =>
     matchesTripFilter(item, options.today, options.filter) &&
     searchMatches(item, options.query),
@@ -90,20 +107,17 @@ export function countdownDays(item: Pick<TripListItem, 'departureDate'>, today: 
 }
 
 export function bannerTrip(
-  items: TripListItem[],
+  items: TripDisplayItem[],
   options: TripQuery,
-): {item: TripListItem; days: number | null} | null {
+): {item: TripDisplayItem; days: number | null} | null {
   if (options.query.length > 0 || options.sort !== 0) return null
   const filtered = filterTrips(items, options)
   const next = filtered.filter(item => {
     const state = tripStatus(item, options.today)
-    return state === 2 || state === 4
+    return state === 4 || (state === 2 && countdownDays(item, options.today) !== null)
   }).at(-1)
   if (!next) return null
-  const state = tripStatus(next, options.today)
-  const days = countdownDays(next, options.today)
-  if (state === 2 && days === null) return null
-  return {item: next, days}
+  return {item: next, days: countdownDays(next, options.today)}
 }
 
 export function formatDateRange(

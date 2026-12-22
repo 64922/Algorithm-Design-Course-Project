@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
-from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -18,7 +17,7 @@ from app.ticketing.errors import (
     TicketValidationError,
 )
 from app.ticketing.models import Order, Ticket
-from app.ticketing.orders import compute_order_status
+from app.ticketing.orders import compute_order_status, load_ticket_snapshot
 from app.ticketing.refund_schemas import (
     FeeItem,
     InventoryRestoration,
@@ -47,13 +46,6 @@ def money_text(fen: int | None) -> str:
 
 def order_status_label(status: str) -> str:
     return _ORDER_STATUS_LABELS.get(status, status)
-
-
-def load_ticket_snapshot(row: Ticket) -> TicketSnapshot:
-    try:
-        return TicketSnapshot.model_validate(row.snapshot)
-    except ValidationError as error:
-        raise OrderDataError("票据快照数据无效") from error
 
 
 def resolve_refund_targets(
@@ -95,15 +87,6 @@ def resolve_refund_targets(
         )
     )
     return order, resolved
-
-
-def _all_order_ticket_statuses(
-    session: Session, order_id: uuid.UUID
-) -> list[tuple[uuid.UUID, str]]:
-    rows = session.execute(
-        select(Ticket.id, Ticket.status).where(Ticket.order_id == order_id)
-    ).all()
-    return [(row[0], str(row[1])) for row in rows]
 
 
 def _status_after_refund(
@@ -207,11 +190,9 @@ def local_restoration_entries(
 
 __all__ = [
     "ResolvedTicket",
-    "_all_order_ticket_statuses",
     "_fee_item",
     "_item_metadata",
     "_status_after_refund",
-    "load_ticket_snapshot",
     "local_restoration_entries",
     "money_text",
     "order_status_label",
